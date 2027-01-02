@@ -95,13 +95,13 @@ cargo run --locked -p unleash-gui -- --socket "${DATA_ROOT:-$HOME/.unleash-dev}/
 
 ## Quel mode lancer ? (Quick Start OSS → `Makefile`)
 
-Consultez `make help` pour la liste complète des cibles. Le profil par défaut se trouve dans [`.env.example`](.env.example) et chaque mode dispose d'un modèle dédié sous `examples/env/` (`0` secret) :
+Consultez `make help` pour la liste complète des cibles. Le profil par défaut se trouve dans [`.env.example`](.env.example) et chaque mode dispose d'un modèle dédié sous `examples/env/` (`0` secret) ; un fichier `.env` à la racine est chargé automatiquement par `make` (sans écraser les variables déjà fournies dans l'environnement ou sur la ligne de commande) :
 
 | Mode souhaité | Commande `make` | Profil `.env` exemple | Cas d'usage & frontière technique |
 | --- | --- | --- | --- |
 | **Local SQLite (Démarrage 5 min)** | `make quickstart` / `make up` | [`.env.example`](.env.example) · [`examples/env/local-sqlite.env.example`](examples/env/local-sqlite.env.example) | `unleashd` + `unleash web serve` sur `127.0.0.1:7432` (`auth_mode = none` + jeton de lancement `0600`) avec données sous `$(HOME)/.unleash-dev` |
 | **Terminal TUI interactif (Local SQLite)** | `make up-tui` | [`examples/env/local-sqlite.env.example`](examples/env/local-sqlite.env.example) | Ouvre `unleash-tui` en parité fonctionnelle complète avec la GUI |
-| **Local MySQL (`ADR-21` / HA)** | `make up-mysql` | [`examples/env/local-mysql.env.example`](examples/env/local-mysql.env.example) | Valide la barrière MySQL (`t_f001_006_startup_barrier`) et documente la baseline `crates/unleash-store/src/mysql/schema.sql` (`10` tables InnoDB) |
+| **Local MySQL (`ADR-21` / HA)** | `make up-mysql` | [`examples/env/local-mysql.env.example`](examples/env/local-mysql.env.example) | En V1, SQLite WAL est l'unique moteur runtime local actif (`StorageBackend::MySql` échoue fail-closed). `make up-mysql` ne démarre pas de daemon MySQL : il valide la barrière (`t_f001_006_startup_barrier`) et documente la baseline `crates/unleash-store/src/mysql/schema.sql` (`10` tables InnoDB, tests qualifiés / HA) |
 | **Docker Compose autonome (SQLite)** | `make up-web-docker` | [`examples/env/docker-compose.env.example`](examples/env/docker-compose.env.example) | Pile conteneurisée [`deploy/web/compose.local.yaml`](deploy/web/compose.local.yaml) (`unleashd` `network_mode: none`, Web sur `127.0.0.1:17433`) |
 | **Docker Compose + SSO OIDC Keycloak** | `make up-oidc` | [`examples/env/docker-compose.env.example`](examples/env/docker-compose.env.example) | Pile [`deploy/web/compose.ovtp-ops.yaml`](deploy/web/compose.ovtp-ops.yaml) raccordée au réseau `ovtp-identity` (`https://unleash.ovpt.localhost:17432`) |
 | **Temps réel SSE & Contrat `ADR-26`** | `make up-nats` | [`examples/env/local-sqlite.env.example`](examples/env/local-sqlite.env.example) | Zéro dépendance NATS dans Unleash (`INV-032`). Valide `/api/v1/events` SSE et qualifie `worker_missions_v2_batch` |

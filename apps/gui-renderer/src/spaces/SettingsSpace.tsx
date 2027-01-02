@@ -20,6 +20,7 @@ import { MaintenanceSettings } from "./settings/MaintenanceSettings";
 import { NativeSecretsSettings } from "./settings/NativeSecretsSettings";
 import "../styles/settings-terminals.css";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 const categories = [
   {
@@ -667,15 +668,15 @@ export function SettingsSpace({
                   onMutation={onMutation}
                 />
               ) : null}
-              <details
+              <UiDisclosure
                 className="ovpt-disclosure local-disclosure space-mt-3"
                 data-testid="remote-access-disclosure"
               >
-                <summary data-testid="settings-disclosure-mode-demonstration-donnees-s">
+                <UiDisclosureSummary data-testid="settings-disclosure-mode-demonstration-donnees-s">
                   {isDemoMode
                     ? t("ui.spaces.SettingsSpace.mode_demonstration_donnees_s_637220")
                     : t("ui.spaces.SettingsSpace.acces_distant_et_appairage_35fe9a")}
-                </summary>
+                </UiDisclosureSummary>
                 {isDemoMode ? (
                   <section
                     className="panel-card space-panel space-mt-2"
@@ -720,7 +721,7 @@ export function SettingsSpace({
                     <RemoteAccessWizard />
                   </div>
                 )}
-              </details>
+              </UiDisclosure>
             </>
           )}
         </TabPanel>

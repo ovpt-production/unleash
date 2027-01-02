@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Contrôles automatisés d'hygiène pour README.md, docs/, examples/, Makefile et deploy/web/compose.local.yaml."""
+"""Contrôles automatisés d'hygiène pour README.md, CONTRIBUTING.md, docs/, examples/, Makefile et deploy/web/compose.local.yaml."""
 
 from __future__ import annotations
 
@@ -76,6 +76,7 @@ MAKE_TARGET_RE = re.compile(r"^([A-Za-z0-9_.-]+):(?:\s|$)")
 def _iter_doc_and_code_files() -> list[Path]:
     files: list[Path] = [
         REPO_ROOT / "README.md",
+        REPO_ROOT / "CONTRIBUTING.md",
         REPO_ROOT / "Makefile",
         REPO_ROOT / "deploy" / "web" / "compose.local.yaml",
     ]
@@ -110,7 +111,7 @@ class TestDocsAndExamples(unittest.TestCase):
                 )
 
     def test_markdown_relative_links_exist(self) -> None:
-        md_files = [REPO_ROOT / "README.md"]
+        md_files = [REPO_ROOT / "README.md", REPO_ROOT / "CONTRIBUTING.md"]
         md_files.extend(sorted((REPO_ROOT / "docs").rglob("*.md")))
         md_files.extend(sorted((REPO_ROOT / "examples").rglob("*.md")))
         self.assertGreaterEqual(len(md_files), 18)

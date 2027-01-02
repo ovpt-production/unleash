@@ -56,6 +56,7 @@ import {
   useSpaceCommand,
   useUrlSearchParamSync,
 } from "./shared";
+import { UiFileInput } from "../components/ui/UiFileInput";
 
 // AUI-1091 : mémoriser le dernier createRequest fermé par transport pour survivre aux démontages d'espace.
 const dismissedCreateRequestByTransport = new WeakMap<TransportAdapter, number>();
@@ -1106,8 +1107,7 @@ export function WorkspacesSpace({
                 <div className="space-actions space-mt-1">
                   <label className="control-button control-button-primary">
                     <span>{t("m321.workspaces.inlineImportChoose")}</span>
-                    <input
-                      type="file"
+                    <UiFileInput
                       multiple
                       className="sr-only"
                       data-testid="workspace-inline-import-input"

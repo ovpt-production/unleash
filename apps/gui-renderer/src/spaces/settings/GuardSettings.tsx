@@ -47,6 +47,8 @@ import {
 } from "../shared";
 import { decodeDaemonMeta } from "./settingsReads";
 import { t, useI18n, createLocalizedMap } from "../../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../../components/ui/UiDisclosure";
+import { UiSelect } from "../../components/ui/UiSelect";
 
 const LOCAL_FALLBACK_POLICY = "policy.local.fallback.v1";
 const DEFAULT_EVALUATE_TIMEOUT_MS = 2000;
@@ -1486,10 +1488,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                     </div>
                   ) : null}
                 </dl>
-                <details className="local-disclosure">
-                  <summary data-testid="guard-settings-disclosure-details-techniques-de-la-gar">
+                <UiDisclosure className="local-disclosure">
+                  <UiDisclosureSummary data-testid="guard-settings-disclosure-details-techniques-de-la-gar">
                     {t("ui.spaces.settings.GuardSettings.details_techniques_de_la_gar_812afb")}
-                  </summary>
+                  </UiDisclosureSummary>
                   <dl className="space-kv-list">
                     <div>
                       <dt>{t("ui.spaces.settings.GuardSettings.profil_669fe2")}</dt>
@@ -1500,7 +1502,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                       <dd className="mono">{guard.capabilities.join(", ") || "Aucune"}</dd>
                     </div>
                   </dl>
-                </details>
+                </UiDisclosure>
               </>
             )}
           </QueryStateView>
@@ -1613,7 +1615,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             />
             <label className="space-field">
               <span>{t("ui.spaces.settings.GuardSettings.portee_de_l_isolation_65e918")}</span>
-              <select
+              <UiSelect
                 className="control-input ovpt-select"
                 value={policyScopeKind}
                 onChange={(event) => {
@@ -1631,11 +1633,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 <option value="global">
                   {t("ui.components.AgentGovernanceActions.tous_les_projets_92b88c")}
                 </option>
-              </select>
+              </UiSelect>
             </label>
             <label className="space-field">
               <span>{t("ui.spaces.settings.GuardSettings.mode_d_isolation_cible_1485b2")}</span>
-              <select
+              <UiSelect
                 className="control-input ovpt-select"
                 value={targetIsolation}
                 onChange={(e) => {
@@ -1650,7 +1652,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   {t("ui.spaces.settings.GuardSettings.strict_confinement_os_3300c0")}
                 </option>
                 <option value="standard">Standard</option>
-              </select>
+              </UiSelect>
             </label>
           </div>
 
@@ -1706,14 +1708,14 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             </p>
           ) : null}
 
-          <details className="space-subcard local-disclosure space-mt-3">
-            <summary data-testid="guard-settings-disclosure-configuration-ai-guard">
+          <UiDisclosure className="space-subcard local-disclosure space-mt-3">
+            <UiDisclosureSummary data-testid="guard-settings-disclosure-configuration-ai-guard">
               {t("ui.spaces.settings.GuardSettings.configuration_ai_guard_97dcb1")}
-            </summary>
+            </UiDisclosureSummary>
             <div className="space-form-grid">
               <label className="space-field">
                 <span>{t("ui.spaces.settings.GuardSettings.mode_ai_guard_ecee51")}</span>
-                <select
+                <UiSelect
                   aria-label={t("ui.spaces.settings.GuardSettings.mode_ai_guard_ecee51")}
                   className="control-input ovpt-select mono"
                   value={effectiveGuardMode}
@@ -1735,11 +1737,11 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   <option value="guard_required">
                     {t("ui.spaces.settings.GuardSettings.garde_obligatoire_ai_guard_3037bf")}
                   </option>
-                </select>
+                </UiSelect>
               </label>
               <label className="space-field">
                 <span>{t("ui.spaces.settings.GuardSettings.transport_ai_guard_51d65f")}</span>
-                <select
+                <UiSelect
                   aria-label={t("ui.spaces.settings.GuardSettings.transport_ai_guard_51d65f")}
                   className="control-input ovpt-select"
                   value={effectiveGuardMode === "broker_only" ? "none" : effectiveGuardTransport}
@@ -1763,7 +1765,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   <option value="http">
                     {t("ui.spaces.settings.GuardSettings.http_local_uniquement_8e70cc")}
                   </option>
-                </select>
+                </UiSelect>
                 {guardTransportError ? (
                   <span
                     role="alert"
@@ -1778,7 +1780,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 <span>
                   {t("ui.spaces.settings.GuardSettings.traitement_des_approbations__9ebdfc")}
                 </span>
-                <select
+                <UiSelect
                   aria-label={t(
                     "ui.spaces.settings.GuardSettings.traitement_des_approbations__9ebdfc",
                   )}
@@ -1800,7 +1802,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   <option value="unleash.guard_mapping.approval_v1">
                     {t("ui.spaces.settings.GuardSettings.approbation_humaine_v1_0bbaf4")}
                   </option>
-                </select>
+                </UiSelect>
               </label>
               <label className="space-field">
                 <span>
@@ -1924,10 +1926,10 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 />
               </label>
             </div>
-            <details className="local-disclosure space-mt-2">
-              <summary data-testid="guard-settings-disclosure-delais-et-cache-ai-guard">
+            <UiDisclosure className="local-disclosure space-mt-2">
+              <UiDisclosureSummary data-testid="guard-settings-disclosure-delais-et-cache-ai-guard">
                 {t("ui.spaces.settings.GuardSettings.delais_et_cache_ai_guard_39a171")}
-              </summary>
+              </UiDisclosureSummary>
               <div className="space-form-grid space-mt-1">
                 <label className="space-field">
                   <span>
@@ -1990,7 +1992,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                   {t("ui.spaces.settings.GuardSettings.verifiez_les_bornes_des_dela_cd91ba")}{" "}
                 </p>
               ) : null}
-            </details>
+            </UiDisclosure>
             <div className="space-actions space-mt-2">
               <Button
                 className="control-button"
@@ -2081,7 +2083,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                               )}
               </p>
             ) : null}
-          </details>
+          </UiDisclosure>
         </>
       )}
 
@@ -2190,7 +2192,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
       />
 
       {!isEnterpriseMode ? (
-        <details
+        <UiDisclosure
           className="space-subcard local-disclosure space-mt-3"
           open={suspendOpen}
           onToggle={(event) => {
@@ -2201,9 +2203,9 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
             }
           }}
         >
-          <summary data-testid="guard-settings-disclosure-suspension-d-un-sujet">
+          <UiDisclosureSummary data-testid="guard-settings-disclosure-suspension-d-un-sujet">
             {t("ui.spaces.settings.GuardSettings.suspension_d_un_sujet_ae06fb")}
-          </summary>
+          </UiDisclosureSummary>
           {readOnlySession ? (
             <p
               className="space-warning-box space-mt-1"
@@ -2222,7 +2224,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
           <div className="space-form-grid space-mt-2">
             <label className="space-field">
               <span>{t("ui.spaces.settings.GuardSettings.type_de_sujet_6984c3")}</span>
-              <select
+              <UiSelect
                 aria-label={t("ui.spaces.settings.GuardSettings.type_de_sujet_a_suspendre_e5785d")}
                 className="control-input ovpt-select"
                 value={subjectKind}
@@ -2260,7 +2262,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 </option>
                 <option value="client">Client</option>
                 <option value="workflow">Workflow</option>
-              </select>
+              </UiSelect>
             </label>
             <SmartField
               label={t("ui.spaces.settings.GuardSettings.rechercher_un_sujet_par_nom_b8ca86")}
@@ -2391,7 +2393,7 @@ export function GuardSettings({ transport }: { transport: TransportAdapter }) {
                 : "Renseignez un motif de suspension."}
             </p>
           ) : null}
-        </details>
+        </UiDisclosure>
       ) : null}
 
       <CommandFeedbackBox

@@ -16,6 +16,8 @@ import {
 } from "../shared";
 import { decodeDaemonMeta, decodeSettings } from "./settingsReads";
 import { t, useI18n } from "../../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../../components/ui/UiDisclosure";
+import { UiCheckbox } from "../../components/ui/UiCheckbox";
 
 const STATUS_REQUEST = { project_id: null, payload: {} };
 const USER_SETTINGS_REQUEST = {
@@ -208,7 +210,7 @@ export function MaintenanceSettings({
           <span>{t("workspaceScope.instanceAdminUnavailable")} </span>
         </div>
       ) : (
-        <details
+        <UiDisclosure
           className="local-disclosure"
           open={advancedOpen}
           onToggle={(event) => {
@@ -219,9 +221,9 @@ export function MaintenanceSettings({
             }
           }}
         >
-          <summary data-testid="maintenance-settings-disclosure-entretien-avance">
+          <UiDisclosureSummary data-testid="maintenance-settings-disclosure-entretien-avance">
             {t("ui.spaces.settings.MaintenanceSettings.entretien_avance_dc041d")}
-          </summary>
+          </UiDisclosureSummary>
           <div className="space-warning-box space-mt-3" data-testid="maintenance-purge-scope-box">
             <p className="space-muted">
               <strong>
@@ -253,8 +255,7 @@ export function MaintenanceSettings({
               </div>
             ) : null}
             <label className="space-checkbox">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={confirmPurgeHistory}
                 disabled={readOnlySession || !retentionReady}
                 onChange={(e) => {
@@ -302,8 +303,7 @@ export function MaintenanceSettings({
               {t("ui.spaces.settings.MaintenanceSettings.l_arret_controle_interrompt__7ff0ac")}{" "}
             </p>
             <label className="space-checkbox">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={confirmStopDaemon}
                 onChange={(e) => {
                   setConfirmStopDaemon(e.currentTarget.checked);
@@ -339,10 +339,10 @@ export function MaintenanceSettings({
             </Button>
           </div>
 
-          <details className="local-disclosure space-mt-2">
-            <summary data-testid="maintenance-settings-disclosure-details-techniques-de-retent">
+          <UiDisclosure className="local-disclosure space-mt-2">
+            <UiDisclosureSummary data-testid="maintenance-settings-disclosure-details-techniques-de-retent">
               {t("ui.spaces.settings.MaintenanceSettings.details_techniques_de_retent_d200da")}
-            </summary>
+            </UiDisclosureSummary>
             <p className="space-muted" data-testid="maintenance-retention-details">
               {t("ui.spaces.settings.MaintenanceSettings.politique_de_retention_activ_ba8c0b")}{" "}
               {settingsRead.state === "ready"
@@ -354,8 +354,8 @@ export function MaintenanceSettings({
                   : t("ui.spaces.settings.MaintenanceSettings.indisponible_la_lecture_de_l_30585c")}
               .
             </p>
-          </details>
-        </details>
+          </UiDisclosure>
+        </UiDisclosure>
       )}
 
       <CommandFeedbackBox

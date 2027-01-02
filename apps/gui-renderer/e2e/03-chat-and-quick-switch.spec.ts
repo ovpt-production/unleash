@@ -4,6 +4,19 @@ import { loginViaOidc, waitForDaemonConnected } from "./helpers/auth";
 import { navigateToSpace } from "./helpers/navigation";
 import { expect, test } from "./helpers/strictFixture";
 
+async function readOptionalDownloadStream(
+  stream: NodeJS.ReadableStream | null,
+): Promise<string | null> {
+  if (stream === null) {
+    return null;
+  }
+  let content = "";
+  for await (const chunk of stream) {
+    content += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+  }
+  return content;
+}
+
 test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), export Markdown & modale structurée", () => {
   test("bascule modèle rapide dans la barre Chat, palette ⌘K, composer, export Markdown et F5", async ({
     page,
@@ -12,7 +25,7 @@ test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), e
     const { user } = await loginViaOidc(page, "unleash-operator");
     await navigateToSpace(page, "chat");
 
-    // 1) Sélecteur rapide de modèle en 1–2 clics dans la barre Chat.
+    // 1) Sélecteur rapide de modèle en 1–2 clics dans la barre Chat (échoue si 0 option disponible).
     const quickModelTrigger = page.getByTestId("chat-quick-model-trigger");
     await expect(quickModelTrigger).toBeVisible({ timeout: 15_000 });
     await quickModelTrigger.click();
@@ -21,16 +34,11 @@ test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), e
       .getByTestId("chat-model-picker-dialog-preference-de-modele-indispo")
       .or(page.getByTestId("chat-model-picker-dialog-actualisation-echouee-la-lis"));
     await expect(modelDialog).toBeVisible({ timeout: 10_000 });
-    const comboboxOption = modelDialog.locator('[data-testid^="model-combobox-option-"]').first();
-    if ((await comboboxOption.count()) > 0) {
-      await expect(comboboxOption).toBeVisible({ timeout: 5_000 });
-      await comboboxOption.click();
-    } else {
-      await page.keyboard.press("Escape");
-    }
-    if (await modelDialog.isVisible()) {
-      await page.keyboard.press("Escape");
-    }
+    const modelOptions = modelDialog.locator('[data-testid^="model-combobox-option-"]');
+    expect(await modelOptions.count()).toBeGreaterThan(0);
+    const comboboxOption = modelOptions.first();
+    await expect(comboboxOption).toBeVisible({ timeout: 5_000 });
+    await comboboxOption.click();
     await expect(modelDialog).toBeHidden({ timeout: 10_000 });
 
     // 2) Palette de commandes (⌘K / bouton palette) avec entrée rapide "Changer de modèle".
@@ -46,26 +54,24 @@ test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), e
     await paletteModelSwitch.click();
     await expect(paletteDialog).toBeHidden({ timeout: 10_000 });
 
-    // Ferme le sélecteur de modèle ouvert par l'action ⌘K ("Changer de modèle").
+    // Sélectionne un modèle réel dans le sélecteur ouvert par l'action ⌘K ("Changer de modèle").
     await expect(modelDialog).toBeVisible({ timeout: 10_000 });
-    const quickOption = modelDialog.locator('[data-testid^="model-combobox-option-"]').first();
-    if ((await quickOption.count()) > 0) {
-      await expect(quickOption).toBeVisible({ timeout: 5_000 });
-      await quickOption.click();
-    } else {
-      await page.keyboard.press("Escape");
-    }
-    if (await modelDialog.isVisible()) {
-      await page.keyboard.press("Escape");
-    }
+    const quickOptions = modelDialog.locator('[data-testid^="model-combobox-option-"]');
+    expect(await quickOptions.count()).toBeGreaterThan(0);
+    const quickOption = quickOptions.first();
+    await expect(quickOption).toBeVisible({ timeout: 5_000 });
+    await quickOption.click();
     await expect(modelDialog).toBeHidden({ timeout: 10_000 });
 
-    // 3) Interaction composer + export Markdown (.md).
+    // 3) Interaction composer + soumission + export Markdown (.md) non vide.
     await navigateToSpace(page, "chat");
     const composer = page.getByTestId("chat-composer-input");
     await expect(composer).toBeVisible();
     await composer.fill("Résume les vérifications effectuées sur cet espace de travail.");
-    await expect(page.getByTestId("chat-composer-send")).toBeVisible();
+    const sendBtn = page.getByTestId("chat-composer-send");
+    await expect(sendBtn).toBeVisible();
+    await expect(sendBtn).toBeEnabled();
+    await sendBtn.click();
 
     const exportMarkdown = page.getByTestId("chat-export-markdown");
     await expect(exportMarkdown).toBeVisible();
@@ -73,11 +79,14 @@ test.describe("03 — Chat, changement rapide de modèle (1–2 clics & ⌘K), e
     await exportMarkdown.click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toMatch(/\.md$/i);
+    const exportedMarkdown = await readOptionalDownloadStream(await download.createReadStream());
+    expect(exportedMarkdown !== null).toBe(true);
+    expect((exportedMarkdown ?? "").trim().length).toBeGreaterThan(0);
 
-    // 4) Persistance après rechargement F5.
+    // 4) Persistance après rechargement F5 (sans réparation silencieuse de route).
     await page.reload({ waitUntil: "domcontentloaded" });
     await waitForDaemonConnected(page);
-    await navigateToSpace(page, "chat");
+    await expect(page.getByTestId("space-panel-chat")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("chat-composer-input")).toBeVisible();
 
     await strictGuard.assertSurfaceClean({

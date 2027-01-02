@@ -15,6 +15,7 @@ export default tseslint.config(
       "playwright-report/**",
       "src/generated/**",
       "src/generated-gui/**",
+      "tests/*.mjs",
       "vite.config.ts",
       "eslint.config.js",
     ],

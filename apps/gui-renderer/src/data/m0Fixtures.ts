@@ -145,7 +145,16 @@ export function buildAgentTree(totalAgents = 1000): AgentNode[] {
     workerIndex += 1;
   }
 
-  return nodes;
+  const parentsWithChildren = new Set<string>();
+  for (const node of nodes) {
+    if (node.parentId !== null) {
+      parentsWithChildren.add(node.parentId);
+    }
+  }
+  return nodes.map((node) => ({
+    ...node,
+    hasChildren: parentsWithChildren.has(node.id),
+  }));
 }
 
 const EVENT_TYPES = [

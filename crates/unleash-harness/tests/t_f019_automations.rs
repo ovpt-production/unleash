@@ -2260,7 +2260,7 @@ fn t_f019_001_replay_vs_supervised_block_frequency_and_decisions() {
     let fm2 = ses_mech.fence();
     let unknown_obs = ObservationReport {
         schema_version: "unleash.automation-observation.v1".to_owned(),
-        run_id: "run-mech-1".to_owned(),
+        run_id: "run-sup-1".to_owned(),
         step_activation_id: "mech-act-0".to_owned(),
         observed_revision: 1,
         outcome: ObservationOutcome::Unknown,
@@ -2292,7 +2292,7 @@ fn t_f019_001_replay_vs_supervised_block_frequency_and_decisions() {
 
     // Réobservation explicite des postconditions scelle mech-0 sans ré-exécuter les actions
     ses_mech
-        .reobserve_reconciled_block(fm2, observed_ok("mech-reobs-0", 2, vec![]))
+        .reobserve_reconciled_block(fm2, observed_ok("mech-act-0", 2, vec![]))
         .expect("réobservation explicite scelle mech-0 sans rejeu");
     assert_eq!(ses_mech.next_block_index(), 1);
     assert_eq!(ses_mech.completed_blocks().len(), 1);

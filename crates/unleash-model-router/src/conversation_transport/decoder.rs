@@ -19,15 +19,18 @@ pub(super) fn decode(
 ) -> Result<ConversationOutcome, StreamError> {
     let (terminal, text, reported_model, usage, usage_incoherent) = match dialect {
         ConversationDialect::OpenaiResponses => {
-            let mut parser = OpenAiStream::new(BTreeMap::new())?;
+            let mut parser = OpenAiStream::new_with_usage_diagnostics(BTreeMap::new())?;
             parser.push(bytes)?;
             let native = parser.finish()?.ok_or(StreamError::Interrupted)?;
             let model = parser.reported_model().map(str::to_owned);
+            let stream_incoherent = parser.usage_incoherent();
             let (terminal, text, usage) = match native {
                 OpenAiOutcome::Success { text, tools, usage } if tools.is_empty() => {
                     (ConversationTerminal::Complete, text, usage)
                 }
-                OpenAiOutcome::Success { usage, .. } | OpenAiOutcome::InvalidSchema { usage } => {
+                OpenAiOutcome::Success { usage, .. }
+                | OpenAiOutcome::Empty { usage }
+                | OpenAiOutcome::InvalidSchema { usage } => {
                     (ConversationTerminal::InvalidContract, String::new(), usage)
                 }
                 OpenAiOutcome::Refusal { reason, usage } => {
@@ -38,12 +41,10 @@ pub(super) fn decode(
                 }
             };
             let (usage, incoherent) = match usage {
-                None => (None, false),
+                None => (None, stream_incoherent),
                 Some(u) => {
                     let input = u.input.checked_sub(u.cache.unwrap_or(0));
-                    let coherent = input.is_some()
-                        && u.input.checked_add(u.output) == Some(u.total)
-                        && u.reasoning.is_none_or(|r| r <= u.output);
+                    let coherent = !stream_incoherent && input.is_some() && u.is_coherent();
                     if coherent {
                         (
                             Some(ConversationUsage {
@@ -72,6 +73,7 @@ pub(super) fn decode(
                     text, tools, usage, ..
                 } if tools.is_empty() => (ConversationTerminal::Complete, text, usage),
                 AnthropicOutcome::Success { usage, .. }
+                | AnthropicOutcome::Empty { usage, .. }
                 | AnthropicOutcome::InvalidSchema { usage } => {
                     (ConversationTerminal::InvalidContract, String::new(), usage)
                 }
@@ -126,6 +128,11 @@ pub(super) fn decode(
                     (ConversationTerminal::Truncated, text, model_version, usage)
                 }
                 GeminiOutcome::Complete {
+                    usage,
+                    model_version,
+                    ..
+                }
+                | GeminiOutcome::Empty {
                     usage,
                     model_version,
                     ..

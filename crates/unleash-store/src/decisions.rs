@@ -4613,17 +4613,17 @@ fn load_manager_wakeup_chain_context_conn(
     };
 
     let cost_raw: i64 = conn.query_row(
-        "SELECT COALESCE(
-            SUM(CASE
+        "SELECT COALESCE(SUM(action_cost), 0)
+           FROM (SELECT MAX(CASE
                 WHEN br.state = 'settled' THEN COALESCE(br.settled_micros, br.reserved_micros)
                 WHEN br.state IN ('held', 'unknown') THEN br.reserved_micros
                 ELSE 0
-            END),
-            0
-         )
+            END)
+             AS
+                action_cost
            FROM budget_reservations br
            JOIN actions a ON a.action_id = br.action_id
-          WHERE a.invocation_id = ?1",
+          WHERE a.invocation_id = ?1 GROUP BY br.action_id)",
         [invocation_id.to_string()],
         |r| r.get(0),
     )?;

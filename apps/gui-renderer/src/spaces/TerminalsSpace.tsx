@@ -45,6 +45,9 @@ import {
   type ReconcileOutcomeChoice,
 } from "./terminals/terminalReads";
 import "../styles/settings-terminals.css";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
+import { UiSelect } from "../components/ui/UiSelect";
+import { UiCheckbox } from "../components/ui/UiCheckbox";
 
 const EMPTY_TERMINAL_LINES: string[] = [];
 const MAX_PROCESS_AUTO_HOPS = 10;
@@ -69,6 +72,8 @@ type RecoveryReportView = {
 
 type EvidenceOption = {
   readonly ref: string;
+  readonly evidenceId: string | null;
+  readonly digest: string | null;
   readonly label: string;
   readonly description: string;
 };
@@ -81,6 +86,7 @@ type EvidenceOptionsPage = {
 type EvidenceCheckView = {
   readonly availability: string;
   readonly evidenceId: string | null;
+  readonly actionId: string | null;
   readonly digest: string | null;
 };
 
@@ -145,6 +151,8 @@ function decodeEvidenceOptionsPage(
     const occurredAt = readOptionalString(rec, "occurred_at");
     byRef.set(ref, {
       ref,
+      evidenceId: evidenceId && isValidUuid(evidenceId) ? evidenceId : null,
+      digest: digest ?? null,
       label: `${summary} · ${ref.slice(0, 14)}`,
       description: occurredAt
         ? t("ui.spaces.TerminalsSpace.observee_le_p0_6d8f1b", { p0: occurredAt })
@@ -185,6 +193,9 @@ function decodeEvidenceCheck(value: unknown): EvidenceCheckView {
   return {
     availability,
     evidenceId: source ? readOptionalString(source, "evidence_id") : null,
+    actionId:
+      (source ? readOptionalString(source, "action_id") : null) ??
+      (rec ? readOptionalString(rec, "action_id") : null),
     digest: source ? readOptionalString(source, "digest") : null,
   };
 }
@@ -192,6 +203,23 @@ function decodeEvidenceCheck(value: unknown): EvidenceCheckView {
 function isValidEvidenceRef(ref: string): boolean {
   const trimmed = ref.trim();
   return isValidUuid(trimmed) || SHA256_REF_RE.test(trimmed);
+}
+
+function resolveEvidenceQueryUuid(
+  trimmedRef: string,
+  options: readonly EvidenceOption[],
+): string | null {
+  if (isValidUuid(trimmedRef)) {
+    return trimmedRef;
+  }
+  if (SHA256_REF_RE.test(trimmedRef)) {
+    const normalized = trimmedRef.toLowerCase();
+    const match = options.find(
+      (opt) => opt.digest?.toLowerCase() === normalized && opt.evidenceId !== null,
+    );
+    return match?.evidenceId ?? null;
+  }
+  return null;
 }
 
 function parseStrictDimension(raw: string, min: number, max: number): number | null {
@@ -578,8 +606,81 @@ export function TerminalsSpace({
     };
   }, [daemonReady, selectedTerminalId, selectedProcess, processesRead.state, logRead, refreshLive]);
 
-  const cmd = useSpaceCommand(transport, (op) => {
+  const pendingTerminalInputRef = useRef<{
+    readonly terminalKey: string;
+    readonly text: string;
+    readonly sentSeq: number;
+  } | null>(null);
+  const finalizedInputCommandIdsRef = useRef<Set<string>>(new Set());
+  const [pendingAutoSend, setPendingAutoSend] = useState<{
+    readonly projectId: string;
+    readonly terminalId: string;
+    readonly processRunUuid: string;
+    readonly originTerminalKey: string;
+    readonly text: string;
+    readonly minControlRevision: number;
+  } | null>(null);
+  const currentTerminalKeyRef = useRef(terminalKey);
+  currentTerminalKeyRef.current = terminalKey;
+
+  const finalizeAcceptedTerminalInput = useCallback((commandId: string) => {
+    if (finalizedInputCommandIdsRef.current.has(commandId)) return;
+    const pending = pendingTerminalInputRef.current;
+    if (!pending) return;
+    finalizedInputCommandIdsRef.current.add(commandId);
+    pendingTerminalInputRef.current = null;
+    const activeKey = currentTerminalKeyRef.current;
+    setDrafts((previous) => {
+      const next = { ...previous };
+      let changed = false;
+      if (next[pending.terminalKey] === pending.text) {
+        next[pending.terminalKey] = "";
+        changed = true;
+      }
+      if (activeKey && activeKey !== pending.terminalKey && next[activeKey] === pending.text) {
+        next[activeKey] = "";
+        changed = true;
+      }
+      return changed ? next : previous;
+    });
+    setInputSeqs((previous) => ({
+      ...previous,
+      [pending.terminalKey]: Math.max(previous[pending.terminalKey] ?? 1, pending.sentSeq + 1),
+      ...(activeKey && activeKey !== pending.terminalKey
+        ? { [activeKey]: Math.max(previous[activeKey] ?? 1, pending.sentSeq + 1) }
+        : {}),
+    }));
+  }, []);
+
+  const queueAutoSendAfterAcquire = useCallback(
+    (entry: {
+      readonly projectId: string;
+      readonly terminalId: string;
+      readonly processRunUuid: string;
+      readonly text: string;
+      readonly minControlRevision: number;
+    }) => {
+      setPendingAutoSend({
+        ...entry,
+        originTerminalKey: currentTerminalKeyRef.current,
+      });
+    },
+    [],
+  );
+
+  const trackTerminalInputSubmission = useCallback((text: string, sentSeq: number) => {
+    pendingTerminalInputRef.current = {
+      terminalKey: currentTerminalKeyRef.current,
+      text,
+      sentSeq,
+    };
+  }, []);
+
+  const cmd = useSpaceCommand(transport, (op, receipt) => {
     setAbandonedCommandId(null);
+    if (op === "SendTerminalInput") {
+      finalizeAcceptedTerminalInput(receipt.command_id);
+    }
     if (op === "ReconcileAction" || op === "ResolveActionOutcome" || op === "StopProcess") {
       onMutation?.();
     }
@@ -850,18 +951,22 @@ export function TerminalsSpace({
         : t("ui.spaces.TerminalsSpace.aucune_observation_enregistr_f300ce");
 
   const reconcileEvidenceTrimmed = reconcileEvidenceRef.trim();
+  const reconcileResolvedEvidenceId = useMemo(
+    () => resolveEvidenceQueryUuid(reconcileEvidenceTrimmed, evidenceOptions),
+    [evidenceOptions, reconcileEvidenceTrimmed],
+  );
   const reconcileEvidenceCheckReq = useMemo<GuiQueryInput | null>(
     () =>
       daemonReady &&
       selectedRecoveryItem &&
       reconcileNeedsEvidence &&
-      isValidEvidenceRef(reconcileEvidenceTrimmed)
+      reconcileResolvedEvidenceId !== null
         ? {
             project_id: selectedRecoveryItem.projectId,
-            payload: { evidence_id: reconcileEvidenceTrimmed },
+            payload: { evidence_id: reconcileResolvedEvidenceId },
           }
         : null,
-    [daemonReady, reconcileEvidenceTrimmed, reconcileNeedsEvidence, selectedRecoveryItem],
+    [daemonReady, reconcileNeedsEvidence, reconcileResolvedEvidenceId, selectedRecoveryItem],
   );
   const reconcileEvidenceCheck = useIpcRead(
     transport,
@@ -872,23 +977,30 @@ export function TerminalsSpace({
   );
   const reconcileEvidenceReady =
     !reconcileNeedsEvidence ||
-    (isValidEvidenceRef(reconcileEvidenceTrimmed) &&
+    (reconcileResolvedEvidenceId !== null &&
+      selectedRecoveryItem !== null &&
       reconcileEvidenceCheck.state === "ready" &&
-      reconcileEvidenceCheck.data.availability === "available");
+      reconcileEvidenceCheck.data.availability === "available" &&
+      reconcileEvidenceCheck.data.evidenceId === reconcileResolvedEvidenceId &&
+      reconcileEvidenceCheck.data.actionId === selectedRecoveryItem.actionId);
 
   const resolveEvidenceTrimmed = resolveEvidenceRef.trim();
+  const resolveResolvedEvidenceId = useMemo(
+    () => resolveEvidenceQueryUuid(resolveEvidenceTrimmed, evidenceOptions),
+    [evidenceOptions, resolveEvidenceTrimmed],
+  );
   const resolveEvidenceCheckReq = useMemo<GuiQueryInput | null>(
     () =>
       daemonReady &&
       selectedRecoveryItem &&
       resolveNeedsEvidence &&
-      isValidEvidenceRef(resolveEvidenceTrimmed)
+      resolveResolvedEvidenceId !== null
         ? {
             project_id: selectedRecoveryItem.projectId,
-            payload: { evidence_id: resolveEvidenceTrimmed },
+            payload: { evidence_id: resolveResolvedEvidenceId },
           }
         : null,
-    [daemonReady, resolveEvidenceTrimmed, resolveNeedsEvidence, selectedRecoveryItem],
+    [daemonReady, resolveNeedsEvidence, resolveResolvedEvidenceId, selectedRecoveryItem],
   );
   const resolveEvidenceCheck = useIpcRead(
     transport,
@@ -899,9 +1011,12 @@ export function TerminalsSpace({
   );
   const resolveEvidenceReady =
     !resolveNeedsEvidence ||
-    (isValidEvidenceRef(resolveEvidenceTrimmed) &&
+    (resolveResolvedEvidenceId !== null &&
+      selectedRecoveryItem !== null &&
       resolveEvidenceCheck.state === "ready" &&
-      resolveEvidenceCheck.data.availability === "available");
+      resolveEvidenceCheck.data.availability === "available" &&
+      resolveEvidenceCheck.data.evidenceId === resolveResolvedEvidenceId &&
+      resolveEvidenceCheck.data.actionId === selectedRecoveryItem.actionId);
 
   const effectiveInputSeq = Math.max(
     inputSeqs[terminalKey] ?? 1,
@@ -955,6 +1070,51 @@ export function TerminalsSpace({
   const hasControlLease = Boolean(selectedProcess?.leaseId);
   const canUseLease =
     !readOnlySession && !commandLocked && hasTerminalTarget && isProcessActive && hasControlLease;
+
+  useEffect(() => {
+    if (!pendingAutoSend) return;
+    if (
+      !canUseLease ||
+      !activeProject ||
+      !selectedProcess?.terminalId ||
+      !selectedProcess.leaseId ||
+      activeProject !== pendingAutoSend.projectId ||
+      selectedProcess.terminalId !== pendingAutoSend.terminalId ||
+      selectedProcess.processRunUuid !== pendingAutoSend.processRunUuid ||
+      selectedProcess.controlRevision < pendingAutoSend.minControlRevision
+    ) {
+      return;
+    }
+    const queued = pendingAutoSend;
+    setPendingAutoSend(null);
+    const sentSeq = Math.max(
+      inputSeqs[terminalKey] ?? 1,
+      inputSeqs[queued.originTerminalKey] ?? 1,
+      selectedProcess.nextInputSeq,
+    );
+    const built = buildSendTerminalInputCommand({
+      projectId: activeProject,
+      terminalId: selectedProcess.terminalId,
+      processRunUuid: selectedProcess.processRunUuid,
+      leaseId: selectedProcess.leaseId,
+      fence: selectedProcess.fence,
+      controlRevision: selectedProcess.controlRevision,
+      inputSeq: sentSeq,
+      inputText: queued.text,
+    });
+    if (!built) return;
+    pendingTerminalInputRef.current = {
+      terminalKey: queued.originTerminalKey,
+      text: queued.text,
+      sentSeq,
+    };
+    void cmd.submit("SendTerminalInput", {
+      projectId: built.project_id,
+      aggregateId: built.aggregate_id,
+      expectedRevision: built.expected_revision,
+      payload: built.payload,
+    });
+  }, [activeProject, canUseLease, cmd, inputSeqs, pendingAutoSend, selectedProcess, terminalKey]);
 
   useEffect(() => {
     if (
@@ -1013,6 +1173,7 @@ export function TerminalsSpace({
 
   const renderEvidenceStatusMessage = (
     trimmedRef: string,
+    resolvedId: string | null,
     checkRead: typeof reconcileEvidenceCheck,
   ): string | null => {
     if (!trimmedRef) {
@@ -1020,6 +1181,9 @@ export function TerminalsSpace({
     }
     if (!isValidEvidenceRef(trimmedRef)) {
       return t("ui.spaces.TerminalsSpace.reference_de_preuve_invalide_fe7e7d");
+    }
+    if (resolvedId === null) {
+      return t("ui.spaces.TerminalsSpace.preuve_uuid_requis");
     }
     if (checkRead.state === "loading") {
       return t("ui.spaces.TerminalsSpace.verification_de_la_disponibi_73836c");
@@ -1032,14 +1196,28 @@ export function TerminalsSpace({
         p0: formatEnumLabel(checkRead.data.availability),
       });
     }
+    if (
+      checkRead.data.evidenceId !== resolvedId ||
+      (selectedRecoveryItem !== null && checkRead.data.actionId !== selectedRecoveryItem.actionId)
+    ) {
+      return t("ui.spaces.TerminalsSpace.preuve_non_correspondante");
+    }
     return null;
   };
 
   const reconcileEvidenceError = reconcileNeedsEvidence
-    ? renderEvidenceStatusMessage(reconcileEvidenceTrimmed, reconcileEvidenceCheck)
+    ? renderEvidenceStatusMessage(
+        reconcileEvidenceTrimmed,
+        reconcileResolvedEvidenceId,
+        reconcileEvidenceCheck,
+      )
     : null;
   const resolveEvidenceError = resolveNeedsEvidence
-    ? renderEvidenceStatusMessage(resolveEvidenceTrimmed, resolveEvidenceCheck)
+    ? renderEvidenceStatusMessage(
+        resolveEvidenceTrimmed,
+        resolveResolvedEvidenceId,
+        resolveEvidenceCheck,
+      )
     : null;
 
   const renderEvidencePagination = (prefix: "reconcile" | "resolve") => (
@@ -1449,10 +1627,10 @@ export function TerminalsSpace({
               </p>
             ) : null}
 
-            <details className="local-disclosure">
-              <summary data-testid="terminals-disclosure-dimensions-du-terminal">
+            <UiDisclosure className="local-disclosure">
+              <UiDisclosureSummary data-testid="terminals-disclosure-dimensions-du-terminal">
                 {t("ui.spaces.TerminalsSpace.dimensions_du_terminal_01bb4e")}
-              </summary>
+              </UiDisclosureSummary>
               <div className="space-inline-form space-mt-2">
                 <label className="space-field">
                   <span>{t("ui.components.workflows.AutomationDataTools.lignes_41c702")}</span>
@@ -1471,7 +1649,7 @@ export function TerminalsSpace({
                   />
                 </label>
                 <label className="space-field">
-                  <span>Colonnes</span>
+                  <span>{t("ui.spaces.TerminalsSpace.colonnes")}</span>
                   <input
                     type="number"
                     min={1}
@@ -1518,8 +1696,11 @@ export function TerminalsSpace({
                   data-testid="terminals-btn-item-l1462"
                 >
                   {dimensionsValid
-                    ? `Redimensionner (${String(parsedRows)}×${String(parsedCols)})`
-                    : "Redimensionner"}
+                    ? t("ui.spaces.TerminalsSpace.redimensionner_dimensions", {
+                        p0: String(parsedRows),
+                        p1: String(parsedCols),
+                      })
+                    : t("ui.spaces.TerminalsSpace.redimensionner")}
                 </Button>
               </div>
               {!dimensionsValid ? (
@@ -1531,7 +1712,7 @@ export function TerminalsSpace({
                   {t("ui.spaces.TerminalsSpace.saisissez_des_entiers_valide_a70bbc")}{" "}
                 </p>
               ) : null}
-            </details>
+            </UiDisclosure>
           </div>
         ) : null}
 
@@ -1549,9 +1730,6 @@ export function TerminalsSpace({
                 if (!canUseLease && !canAutoAcquire) return;
                 const sentSeq = effectiveInputSeq;
                 void (async () => {
-                  let leaseIdToUse = selectedProcess.leaseId;
-                  let fenceToUse = selectedProcess.fence;
-                  let controlRevToUse = selectedProcess.controlRevision;
                   if (
                     !canUseLease &&
                     canAutoAcquire &&
@@ -1570,25 +1748,32 @@ export function TerminalsSpace({
                       },
                     });
                     if (!acqReceipt) return;
-                    leaseIdToUse =
-                      acqReceipt.result_ref?.replace(/^terminal-lease:/, "") ??
-                      selectedProcess.leaseId ??
-                      acqReceipt.aggregate_id;
-                    controlRevToUse = acqReceipt.new_revision;
-                    fenceToUse = selectedProcess.fence;
+                    if (typeof queueAutoSendAfterAcquire === "function") {
+                      queueAutoSendAfterAcquire({
+                        projectId: activeProject,
+                        terminalId: selectedProcess.terminalId,
+                        processRunUuid: selectedProcess.processRunUuid,
+                        text: ptyInput,
+                        minControlRevision: acqReceipt.new_revision,
+                      });
+                    }
+                    return;
                   }
                   const built = buildSendTerminalInputCommand({
                     projectId: activeProject,
                     terminalId: selectedProcess.terminalId,
                     processRunUuid: selectedProcess.processRunUuid,
-                    leaseId: leaseIdToUse,
-                    fence: fenceToUse,
-                    controlRevision: controlRevToUse,
+                    leaseId: selectedProcess.leaseId,
+                    fence: selectedProcess.fence,
+                    controlRevision: selectedProcess.controlRevision,
                     inputSeq: sentSeq,
                     inputText: ptyInput,
                   });
                   if (!built) {
                     return;
+                  }
+                  if (typeof trackTerminalInputSubmission === "function") {
+                    trackTerminalInputSubmission(ptyInput, sentSeq);
                   }
                   const ok = await cmd.submit("SendTerminalInput", {
                     projectId: built.project_id,
@@ -1596,14 +1781,7 @@ export function TerminalsSpace({
                     expectedRevision: built.expected_revision,
                     payload: built.payload,
                   });
-                  if (ok) {
-                    setDrafts((previous) =>
-                      previous[terminalKey] === ptyInput
-                        ? { ...previous, [terminalKey]: "" }
-                        : previous,
-                    );
-                    setInputSeqs((previous) => ({ ...previous, [terminalKey]: sentSeq + 1 }));
-                  } else {
+                  if (!ok) {
                     pendingPtyFocusRef.current = true;
                     if (ptyInputRef.current && !ptyInputRef.current.disabled) {
                       pendingPtyFocusRef.current = false;
@@ -1623,7 +1801,7 @@ export function TerminalsSpace({
                   value={ptyInput}
                   placeholder={
                     canUseLease
-                      ? "Saisir une commande"
+                      ? t("ui.spaces.TerminalsSpace.saisir_une_commande")
                       : canAutoAcquireLease
                         ? t("m321.terminals.autoLeasePlaceholder")
                         : undefined
@@ -1647,10 +1825,10 @@ export function TerminalsSpace({
                 {t("ui.components.TerminalPanel.envoyer_au_terminal_ca5742")}{" "}
               </Button>
             </form>
-            <details className="local-disclosure">
-              <summary data-testid="terminals-disclosure-historique-du-terminal">
+            <UiDisclosure className="local-disclosure">
+              <UiDisclosureSummary data-testid="terminals-disclosure-historique-du-terminal">
                 {t("ui.spaces.TerminalsSpace.historique_du_terminal_b71f64")}
-              </summary>
+              </UiDisclosureSummary>
               <QueryStateView
                 reading={logRead}
                 emptyCheck={(page) => page.lines.length === 0 && page.nextOffset === null}
@@ -1687,11 +1865,7 @@ export function TerminalsSpace({
                           className="control-button control-button-primary"
                           data-testid="terminal-log-back-live"
                           onPress={() => {
-                            setLogs({
-                              key: terminalKey,
-                              processRunUuid: selectedProcess.processRunUuid,
-                              offset: 0,
-                            });
+                            setLogs(null);
                             refreshLive();
                           }}
                         >
@@ -1751,7 +1925,7 @@ export function TerminalsSpace({
                   </>
                 )}
               </QueryStateView>
-            </details>
+            </UiDisclosure>
           </div>
         ) : null}
 
@@ -1793,15 +1967,15 @@ export function TerminalsSpace({
         />
       </section>
 
-      <details className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support">
-        <summary data-testid="terminals-disclosure-actions-a-reconcilier-p0-en">
+      <UiDisclosure className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support">
+        <UiDisclosureSummary data-testid="terminals-disclosure-actions-a-reconcilier-p0-en">
           {t("ui.spaces.TerminalsSpace.actions_a_reconcilier_87d8f3")}{" "}
           {recoveryItems.length > 0
             ? t("ui.spaces.TerminalsSpace.p0_en_attente_de_verificatio_b2ceb0", {
                 p0: String(recoveryItems.length),
               })
             : " (aucune en attente)"}
-        </summary>
+        </UiDisclosureSummary>
         <section
           className="terminal-recovery"
           aria-label={t("ui.spaces.TerminalsSpace.reconciliation_des_actions_e_19ebea")}
@@ -1908,10 +2082,10 @@ export function TerminalsSpace({
                           <p className="space-subtitle">
                             {recoveryProjectLabel} · {formatEnumLabel(item.classification)}
                           </p>
-                          <details className="ovpt-disclosure local-disclosure">
-                            <summary data-testid="terminals-disclosure-technical-details">
+                          <UiDisclosure className="ovpt-disclosure local-disclosure">
+                            <UiDisclosureSummary data-testid="terminals-disclosure-technical-details">
                               {t("topbar.technicalDetails")}
-                            </summary>
+                            </UiDisclosureSummary>
                             <p className="mono">
                               {item.actionId} · {formatEnumLabel(item.reconcileStrategy)}{" "}
                               {t("ui.spaces.TerminalsSpace.rev_814cd2")} {String(item.revision)}
@@ -1924,7 +2098,7 @@ export function TerminalsSpace({
                             {item.lastDispatchId ? (
                               <p className="mono">Envoi {item.lastDispatchId}</p>
                             ) : null}
-                          </details>
+                          </UiDisclosure>
                         </div>
                         <div className="header-meta">
                           <span
@@ -1955,7 +2129,7 @@ export function TerminalsSpace({
           <div className="space-form-grid">
             <label className="space-field">
               <span>{t("ui.spaces.TerminalsSpace.issue_constatee_8f7dde")}</span>
-              <select
+              <UiSelect
                 className="control-input"
                 value={reconcileOutcome}
                 onChange={(e) => {
@@ -1976,7 +2150,7 @@ export function TerminalsSpace({
                   {formatEnumLabel("confirmed_success")}{" "}
                   {t("ui.spaces.TerminalsSpace.avec_preuve_6b7b7b")}{" "}
                 </option>
-              </select>
+              </UiSelect>
             </label>
             <label className="space-field">
               <span>{t("ui.spaces.TerminalsSpace.motif_de_reconciliation_43cf29")}</span>
@@ -2060,11 +2234,10 @@ export function TerminalsSpace({
                 if (!canReconcileAction || !selectedRecoveryItem || !reconcileOutcome) {
                   return;
                 }
-                const evidencePayload = reconcileNeedsEvidence
-                  ? isValidUuid(reconcileEvidenceTrimmed)
-                    ? { observation_evidence_id: reconcileEvidenceTrimmed }
-                    : { evidence_ref: reconcileEvidenceTrimmed }
-                  : {};
+                const evidencePayload =
+                  reconcileNeedsEvidence && reconcileResolvedEvidenceId
+                    ? { observation_evidence_id: reconcileResolvedEvidenceId }
+                    : {};
                 void cmd.submit("ReconcileAction", {
                   projectId: selectedRecoveryItem.projectId,
                   aggregateId: selectedRecoveryItem.actionId,
@@ -2142,7 +2315,7 @@ export function TerminalsSpace({
           <div className="space-form-grid">
             <label className="space-field">
               <span>{t("ui.spaces.TerminalsSpace.decision_humaine_5086e8")}</span>
-              <select
+              <UiSelect
                 aria-label={t("ui.spaces.TerminalsSpace.decision_humaine_5086e8")}
                 className="control-input mono"
                 value={humanDisposition}
@@ -2166,7 +2339,7 @@ export function TerminalsSpace({
                 <option value="external_effect_confirmed_by_evidence">
                   {t("ui.spaces.TerminalsSpace.confirmer_par_une_preuve_ext_afa57a")}{" "}
                 </option>
-              </select>
+              </UiSelect>
             </label>
             <label className="space-field">
               <span>{t("ui.spaces.TerminalsSpace.motif_decision_humaine_9eca88")}</span>
@@ -2243,8 +2416,7 @@ export function TerminalsSpace({
 
           <div className="space-actions space-mt-2">
             <label className="space-checkbox">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={confirmResolveOutcome}
                 onChange={(e) => {
                   updateResolveDraft({ confirmed: e.currentTarget.checked });
@@ -2261,11 +2433,10 @@ export function TerminalsSpace({
                 if (!canResolveOutcome || !selectedRecoveryItem || humanDisposition === "") {
                   return;
                 }
-                const evidencePayload = resolveNeedsEvidence
-                  ? isValidUuid(resolveEvidenceTrimmed)
-                    ? { evidence_ids: [resolveEvidenceTrimmed] }
-                    : { evidence_ref: resolveEvidenceTrimmed }
-                  : {};
+                const evidencePayload =
+                  resolveNeedsEvidence && resolveResolvedEvidenceId
+                    ? { evidence_ids: [resolveResolvedEvidenceId] }
+                    : {};
                 void cmd
                   .submit("ResolveActionOutcome", {
                     projectId: selectedRecoveryItem.projectId,
@@ -2309,9 +2480,9 @@ export function TerminalsSpace({
             </p>
           ) : null}
         </section>
-      </details>
+      </UiDisclosure>
 
-      <details
+      <UiDisclosure
         className="ovpt-disclosure panel-card space-panel local-disclosure terminal-support"
         open={backupsOpened}
         onToggle={(event) => {
@@ -2322,9 +2493,9 @@ export function TerminalsSpace({
           }
         }}
       >
-        <summary data-testid="terminals-disclosure-sauvegardes-et-restauration">
+        <UiDisclosureSummary data-testid="terminals-disclosure-sauvegardes-et-restauration">
           {t("ui.spaces.TerminalsSpace.sauvegardes_et_restauration_3a551b")}
-        </summary>
+        </UiDisclosureSummary>
         <div className="space-actions space-mb-2">
           <span className="space-muted">{t("m321.backups.unifiedHint")}</span>
           <Button
@@ -2349,7 +2520,7 @@ export function TerminalsSpace({
             onMutation={onMutation}
           />
         ) : null}
-      </details>
+      </UiDisclosure>
 
       <ParityOperationDrawer
         requireDiagnosticMode

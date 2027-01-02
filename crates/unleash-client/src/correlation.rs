@@ -17,7 +17,7 @@ use unleash_platform::{
     assert_not_under_claude, read_private_file_to_string, write_private_file_atomic,
 };
 use unleash_protocol::{
-    CommandEnvelope, CommandReceipt, ErrorCode, IpcError, ReasonCode, RetryClass,
+    CommandEnvelope, CommandReceipt, ErrorCode, IpcError, ReasonCode, ReceiptState, RetryClass,
     compute_command_digest_v2, from_json_str_strict,
 };
 
@@ -271,7 +271,8 @@ impl CommandCorrelationQueue {
     ///
     /// # Errors
     /// Retourne [`ClientError::StaleLineageLocked`] si la commande était déjà verrouillée sur
-    /// conflit de lignée, ou [`ClientError::CorrelationMismatch`] si `receipt.command_id != command_id`.
+    /// conflit de lignée, ou [`ClientError::CorrelationMismatch`] si `receipt.command_id != command_id`
+    /// ou `receipt.aggregate_id != entry.envelope.aggregate_id`.
     pub fn record_receipt(
         &mut self,
         command_id: CommandId,
@@ -284,35 +285,53 @@ impl CommandCorrelationQueue {
                 actual: receipt.command_id.to_string(),
             });
         }
-        {
+        let changed = {
             let entry = self
                 .entries
                 .get_mut(&command_id)
                 .ok_or(ClientError::UnknownCommand { command_id })?;
+            if receipt.aggregate_id != entry.envelope.aggregate_id {
+                return Err(ClientError::CorrelationMismatch {
+                    expected: entry.envelope.aggregate_id.to_string(),
+                    actual: receipt.aggregate_id.to_string(),
+                });
+            }
             if matches!(entry.state, CorrelationState::StaleLineageRejected { .. }) {
                 return Err(ClientError::StaleLineageLocked {
                     command_id,
                     pinned_generation: entry.envelope.authority_generation,
                 });
             }
-            entry.updated_at_ms = now_ms;
-            entry.state = CorrelationState::Confirmed { receipt };
+            if let CorrelationState::Confirmed { receipt: existing } = &entry.state
+                && !receipt_advances(existing.state, receipt.state)
+            {
+                false
+            } else {
+                entry.updated_at_ms = now_ms;
+                entry.state = CorrelationState::Confirmed { receipt };
+                true
+            }
+        };
+        if changed {
+            self.evict_settled(Some(command_id));
+            self.persist_if_backed()?;
         }
-        self.evict_settled(Some(command_id));
-        self.persist_if_backed()
+        Ok(())
     }
 
     /// Enregistre une erreur [`IpcError`] retournée par le daemon pour `command_id`.
     ///
     /// - Si `StaleFence / STALE_AUTHORITY_GENERATION`, verrouille définitivement l'entrée dans
     ///   [`CorrelationState::StaleLineageRejected`] sans altérer `authority_generation` ni `command_id`.
+    /// - Si l'entrée est déjà confirmée par reçu durable (`Confirmed`), ignore toute erreur tardive
+    ///   et retourne [`ClientError::AlreadyTerminal`] sans altérer la confirmation.
     /// - Si `retry_class == AfterBackoff`, maintient l'état [`CorrelationState::Uncertain`].
     /// - Sinon, passe en [`CorrelationState::Failed`].
     ///
     /// # Errors
     /// Retourne [`ClientError::UnknownCommand`] si absente, [`ClientError::StaleLineageLocked`]
-    /// si l'entrée est déjà verrouillée en [`CorrelationState::StaleLineageRejected`], ou une
-    /// erreur de persistance.
+    /// si l'entrée est déjà verrouillée en [`CorrelationState::StaleLineageRejected`],
+    /// [`ClientError::AlreadyTerminal`] si déjà confirmée, ou une erreur de persistance.
     pub fn record_error(
         &mut self,
         command_id: CommandId,
@@ -330,6 +349,9 @@ impl CommandCorrelationQueue {
                     command_id,
                     pinned_generation: entry.envelope.authority_generation,
                 });
+            }
+            if matches!(entry.state, CorrelationState::Confirmed { .. }) {
+                return Err(ClientError::AlreadyTerminal { command_id });
             }
             entry.updated_at_ms = now_ms;
 
@@ -447,6 +469,17 @@ impl CommandCorrelationQueue {
         write_private_file_atomic(path, &bytes)?;
         Ok(())
     }
+}
+
+const fn receipt_advances(existing: ReceiptState, incoming: ReceiptState) -> bool {
+    const fn rank(state: ReceiptState) -> u8 {
+        match state {
+            ReceiptState::Accepted => 1,
+            ReceiptState::Blocked => 2,
+            _ => 3,
+        }
+    }
+    rank(incoming) > rank(existing)
 }
 
 #[cfg(test)]

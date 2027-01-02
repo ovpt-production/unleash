@@ -214,38 +214,58 @@ export function formatPlainTerminalLog(lines: readonly string[]): string {
   return out;
 }
 
+const MAX_UTF8_BOUNDARY_CARRY_ENTRIES = 64;
+const pendingUtf8TailByOffset = new Map<number, Uint8Array>();
+
+function splitTrailingIncompleteUtf8(bytes: Uint8Array): {
+  readonly complete: Uint8Array;
+  readonly trailing: Uint8Array;
+} {
+  const len = bytes.length;
+  if (len === 0) {
+    return { complete: bytes, trailing: new Uint8Array(0) };
+  }
+  let cont = 0;
+  while (cont < 3 && cont < len && ((bytes[len - 1 - cont] ?? 0) & 0xc0) === 0x80) {
+    cont += 1;
+  }
+  if (cont === len) {
+    return { complete: bytes, trailing: new Uint8Array(0) };
+  }
+  const leadIdx = len - 1 - cont;
+  const lead = bytes[leadIdx] ?? 0;
+  let expectedLen = 1;
+  if ((lead & 0xe0) === 0xc0) expectedLen = 2;
+  else if ((lead & 0xf0) === 0xe0) expectedLen = 3;
+  else if ((lead & 0xf8) === 0xf0) expectedLen = 4;
+  else return { complete: bytes, trailing: new Uint8Array(0) };
+  const available = len - leadIdx;
+  if (available < expectedLen) {
+    return {
+      complete: bytes.subarray(0, leadIdx),
+      trailing: bytes.slice(leadIdx),
+    };
+  }
+  return { complete: bytes, trailing: new Uint8Array(0) };
+}
+
+function storePendingUtf8Tail(nextOffset: number, trailing: Uint8Array): void {
+  if (trailing.length === 0) {
+    pendingUtf8TailByOffset.delete(nextOffset);
+    return;
+  }
+  if (pendingUtf8TailByOffset.size >= MAX_UTF8_BOUNDARY_CARRY_ENTRIES) {
+    const oldest = pendingUtf8TailByOffset.keys().next().value;
+    if (oldest !== undefined) pendingUtf8TailByOffset.delete(oldest);
+  }
+  pendingUtf8TailByOffset.set(nextOffset, trailing);
+}
+
 export function decodeTerminalLog(value: unknown): LogPage {
   const rec = asRecord(value);
   const logObj = asOptionalRecord(rec.log);
-  let lines: string[] | null = null;
-
-  if (typeof rec.text === "string") {
-    lines = rec.text.length > 0 ? rec.text.split("\n") : [];
-  } else if (Array.isArray(rec.lines)) {
-    lines = rec.lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
-  } else if (logObj && Array.isArray(logObj.segments)) {
-    const decoder = new TextDecoder();
-    const text = logObj.segments
-      .map((seg) => {
-        const s = asOptionalRecord(seg);
-        if (!s || !Array.isArray(s.bytes)) {
-          return "";
-        }
-        const bytes = new Uint8Array(
-          s.bytes.filter((b): b is number => typeof b === "number" && Number.isInteger(b)),
-        );
-        return decoder.decode(bytes);
-      })
-      .join("");
-    lines = text.length > 0 ? text.split("\n") : [];
-  }
-
-  if (lines === null) {
-    throw new Error(t("ui.spaces.terminals.terminalReads.journal_terminal_illisible_15222a"));
-  }
-
-  // Cursor units are bytes. durable_log_seq is a segment sequence, not an offset.
   const segments = logObj && Array.isArray(logObj.segments) ? logObj.segments : [];
+  const firstSegment = asOptionalRecord(segments[0]);
   const lastSegment = asOptionalRecord(segments.at(-1));
   const nextOffset =
     typeof rec.next_offset === "number"
@@ -261,6 +281,67 @@ export function decodeTerminalLog(value: unknown): LogPage {
           : null;
   const headOffset =
     logObj && typeof logObj.volatile_head_offset === "number" ? logObj.volatile_head_offset : null;
+
+  const hasRawSegmentBytes = segments.some((seg) => Array.isArray(asOptionalRecord(seg)?.bytes));
+  let lines: string[] | null = null;
+
+  if (hasRawSegmentBytes) {
+    const chunks: Uint8Array[] = [];
+    let totalLength = 0;
+    for (const seg of segments) {
+      const s = asOptionalRecord(seg);
+      if (!s || !Array.isArray(s.bytes)) continue;
+      const bytes = new Uint8Array(
+        s.bytes.filter((b): b is number => typeof b === "number" && Number.isInteger(b)),
+      );
+      if (bytes.length > 0) {
+        chunks.push(bytes);
+        totalLength += bytes.length;
+      }
+    }
+    const startOffset =
+      firstSegment && typeof firstSegment.start_offset === "number"
+        ? firstSegment.start_offset
+        : null;
+    const carried =
+      startOffset !== null ? (pendingUtf8TailByOffset.get(startOffset) ?? null) : null;
+    let combined = new Uint8Array(totalLength);
+    let cursor = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, cursor);
+      cursor += chunk.length;
+    }
+    if (
+      carried &&
+      carried.length > 0 &&
+      combined.length > 0 &&
+      ((combined[0] ?? 0) & 0xc0) === 0x80
+    ) {
+      pendingUtf8TailByOffset.delete(startOffset as number);
+      const joined = new Uint8Array(carried.length + combined.length);
+      joined.set(carried, 0);
+      joined.set(combined, carried.length);
+      combined = joined;
+    }
+    let bytesToDecode: Uint8Array = combined;
+    if (nextOffset !== null) {
+      const { complete, trailing } = splitTrailingIncompleteUtf8(combined);
+      storePendingUtf8Tail(nextOffset, trailing);
+      bytesToDecode = complete;
+    }
+    const text = new TextDecoder().decode(bytesToDecode);
+    lines = text.length > 0 ? text.split("\n") : [];
+  } else if (typeof rec.text === "string") {
+    lines = rec.text.length > 0 ? rec.text.split("\n") : [];
+  } else if (Array.isArray(rec.lines)) {
+    lines = rec.lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
+  } else if (logObj && Array.isArray(logObj.segments)) {
+    lines = [];
+  }
+
+  if (lines === null) {
+    throw new Error(t("ui.spaces.terminals.terminalReads.journal_terminal_illisible_15222a"));
+  }
 
   return {
     offset: readNumber(rec, "offset", readNumber(rec, "after_offset", 0)),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 import {
@@ -399,33 +399,42 @@ export function CloudProviderProfileForm({
       : `https://${safeRegion}-aiplatform.googleapis.com/v1/projects/PROJECT/locations/${safeRegion}/publishers/google`;
   }
 
-  function selectProvider(next: RemoteProviderPreset) {
-    setProvider(next);
-    setVertexProjectId("");
-    setVertexRegion("europe-west4");
-    setEndpoint(next.endpoint);
-    setPlacementClass(next.defaultPlacement);
-    setMaxInflightInput(String(next.defaultMaxInflight));
-    setModel("");
-    setInputPrice("");
-    setOutputPrice("");
-    setValidUntil("");
-    setCaCertFile("");
-    setClientCertFile("");
-    setClientKeyFile("");
-    setExtraHeadersText("");
-    setFieldErrors({});
-    if (submission.state === "editing" && submission.error) {
-      setSubmission({ state: "editing" });
+  const selectProvider = useCallback(
+    (next: RemoteProviderPreset) => {
+      setProvider(next);
+      setVertexProjectId("");
+      setVertexRegion("europe-west4");
+      setEndpoint(next.endpoint);
+      setPlacementClass(next.defaultPlacement);
+      setMaxInflightInput(String(next.defaultMaxInflight));
+      setModel("");
+      setInputPrice("");
+      setOutputPrice("");
+      setValidUntil("");
+      setCaCertFile("");
+      setClientCertFile("");
+      setClientKeyFile("");
+      setExtraHeadersText("");
+      setFieldErrors({});
+      setSubmission((prev) =>
+        prev.state === "editing" && prev.error ? { state: "editing" } : prev,
+      );
+      if (next.defaultPlacement === "self_hosted_private") {
+        setAuthMode("none");
+        setPricingMode("none_local");
+      } else {
+        setAuthMode("secret_ref");
+        setPricingMode("user_declared");
+      }
+    },
+    [setSubmission],
+  );
+
+  useEffect(() => {
+    if (activeProvider.kind !== provider.kind) {
+      selectProvider(activeProvider);
     }
-    if (next.defaultPlacement === "self_hosted_private") {
-      setAuthMode("none");
-      setPricingMode("none_local");
-    } else {
-      setAuthMode("secret_ref");
-      setPricingMode("user_declared");
-    }
-  }
+  }, [activeProvider, provider.kind, selectProvider]);
 
   function changePlacement(next: RemotePlacement) {
     setPlacementClass(next);

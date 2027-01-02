@@ -142,7 +142,7 @@ test.describe("02 — Wizards guidés, ModelCombobox live, Duplication, Export M
 
     const listbox = page.getByTestId("model-combobox-listbox");
     await expect(listbox).toBeVisible({ timeout: 10_000 });
-    const qwenOption = page.getByTestId("model-combobox-option-qwen2.5-coder:7b");
+    const qwenOption = listbox.locator('[data-testid^="model-combobox-option-qwen2-5-coder-7b-"]');
     await expect(qwenOption).toBeVisible({ timeout: 10_000 });
     await expect(qwenOption).toContainText(/Détecté/i);
     await qwenOption.click();

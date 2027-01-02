@@ -1543,38 +1543,56 @@ fn spec_workflow_draft_verify(state: &TuiState, op: OperationName) -> Option<Com
     let rev_num = i64::try_from(wf.draft_revision.as_u64().max(1)).unwrap_or(1);
 
     Some(match op {
-        OperationName::ValidateWorkflowDraft | OperationName::NormalizeWorkflowDraft => {
-            let summary = if op == OperationName::ValidateWorkflowDraft {
-                "Valider syntaxe et contrats du brouillon workflow sans créer de run"
-            } else {
-                "Normaliser l'AST du brouillon workflow"
-            };
-            CommandSpec {
-                summary,
-                project_id: pid,
-                aggregate_id: draft_uuid.unwrap_or_else(Uuid::nil),
-                expected_revision: wf.draft_revision.max(Revision::new(1)),
-                requires_confirmation: false,
-                fields: vec![
-                    uuid_f(
-                        "draft_id",
-                        "ID brouillon",
-                        &opt_uuid_str(draft_uuid),
-                        true,
-                        "UUID brouillon",
-                    ),
-                    int_f(
-                        "draft_revision",
-                        "Révision brouillon",
-                        rev_num,
-                        1,
-                        999_999,
-                        true,
-                        "Révision >= 1",
-                    ),
-                ],
-            }
-        }
+        OperationName::ValidateWorkflowDraft => CommandSpec {
+            summary: "Valider syntaxe et contrats du brouillon workflow sans créer de run",
+            project_id: pid,
+            aggregate_id: crate::backend::fresh_uuid(),
+            expected_revision: Revision::INITIAL,
+            requires_confirmation: false,
+            fields: vec![
+                uuid_f(
+                    "draft_id",
+                    "ID brouillon",
+                    &opt_uuid_str(draft_uuid),
+                    true,
+                    "UUID brouillon",
+                ),
+                int_f(
+                    "draft_revision",
+                    "Révision brouillon",
+                    rev_num,
+                    1,
+                    999_999,
+                    true,
+                    "Révision >= 1",
+                ),
+            ],
+        },
+        OperationName::NormalizeWorkflowDraft => CommandSpec {
+            summary: "Normaliser l'AST du brouillon workflow",
+            project_id: pid,
+            aggregate_id: draft_uuid.unwrap_or_else(Uuid::nil),
+            expected_revision: wf.draft_revision.max(Revision::new(1)),
+            requires_confirmation: false,
+            fields: vec![
+                uuid_f(
+                    "draft_id",
+                    "ID brouillon",
+                    &opt_uuid_str(draft_uuid),
+                    true,
+                    "UUID brouillon",
+                ),
+                int_f(
+                    "draft_revision",
+                    "Révision brouillon",
+                    rev_num,
+                    1,
+                    999_999,
+                    true,
+                    "Révision >= 1",
+                ),
+            ],
+        },
         OperationName::SimulateWorkflow => CommandSpec {
             summary: "Simuler la trajectoire workflow sans outil réel",
             project_id: pid,
@@ -1943,6 +1961,13 @@ fn spec_automation_draft_edit(state: &TuiState, op: OperationName) -> Option<Com
         .as_deref()
         .and_then(|s| s.parse::<Uuid>().ok())
         .filter(|u| !u.is_nil());
+    let draft_rev = state
+        .spaces
+        .automations
+        .workflow_draft
+        .draft_revision
+        .as_u64()
+        .max(1);
     let fresh = crate::backend::fresh_uuid();
 
     Some(match op {
@@ -1987,7 +2012,7 @@ fn spec_automation_draft_edit(state: &TuiState, op: OperationName) -> Option<Com
             summary: "Enregistrer les modifications d'un brouillon d'automatisation",
             project_id: pid,
             aggregate_id: draft_uuid.unwrap_or_else(Uuid::nil),
-            expected_revision: Revision::new(1),
+            expected_revision: Revision::new(draft_rev),
             requires_confirmation: false,
             fields: vec![
                 txt("content", "Contenu", "steps: []", false, "Contenu complet"),
@@ -2129,6 +2154,13 @@ fn spec_automation_design_pub(state: &TuiState, op: OperationName) -> Option<Com
         .as_deref()
         .and_then(|s| s.parse::<Uuid>().ok())
         .filter(|u| !u.is_nil());
+    let draft_rev = state
+        .spaces
+        .automations
+        .workflow_draft
+        .draft_revision
+        .as_u64()
+        .max(1);
 
     Some(match op {
         OperationName::LearnAutomation => CommandSpec {
@@ -2167,7 +2199,7 @@ fn spec_automation_design_pub(state: &TuiState, op: OperationName) -> Option<Com
             summary: "Publier une version immuable d'automatisation",
             project_id: pid,
             aggregate_id: draft_uuid.unwrap_or_else(Uuid::nil),
-            expected_revision: Revision::new(1),
+            expected_revision: Revision::new(draft_rev),
             requires_confirmation: true,
             fields: vec![
                 uuid_f(
@@ -2180,7 +2212,7 @@ fn spec_automation_design_pub(state: &TuiState, op: OperationName) -> Option<Com
                 int_f(
                     "draft_revision",
                     "Rév brouillon",
-                    1,
+                    i64::try_from(draft_rev).unwrap_or(1),
                     1,
                     999_999,
                     true,

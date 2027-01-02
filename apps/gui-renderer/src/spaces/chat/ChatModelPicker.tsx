@@ -50,6 +50,8 @@ import { CommandFeedbackBox, useSpaceCommand } from "../shared";
 import type { AssistantRequest, AssistantTurn, ChatReference } from "./chatViews";
 import { useChatProfilePreference } from "./useChatProfilePreference";
 import { t, useI18n } from "../../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../../components/ui/UiDisclosure";
+import { UiSelect } from "../../components/ui/UiSelect";
 
 export function formatFriendlyModelLabel(rawName: string, rawId?: string): string {
   const trimmed = rawName.trim();
@@ -1710,19 +1712,19 @@ function LocalChatModelPicker({
                 </p>
                 <ProviderProbeOutcome outcome={exact.latestProbeOutcome} />
                 {detectedModels?.length ? (
-                  <details className="chat-technical">
-                    <summary data-testid="chat-model-picker-disclosure-modele-detecte">
+                  <UiDisclosure className="chat-technical">
+                    <UiDisclosureSummary data-testid="chat-model-picker-disclosure-modele-detecte">
                       {detectedModels.length}{" "}
                       {detectedModels.length === 1
                         ? t("ui.components.ui.ModelCombobox.modele_detecte_5172a4")
                         : t("ui.components.ui.ModelCombobox.modeles_detectes_0db7a3")}
-                    </summary>
+                    </UiDisclosureSummary>
                     <ul aria-label={t("ui.spaces.chat.ChatModelPicker.modeles_detectes_3a8e05")}>
                       {detectedModels.map((name) => (
                         <li key={name}>{name}</li>
                       ))}
                     </ul>
-                  </details>
+                  </UiDisclosure>
                 ) : detectedModels !== null ? (
                   <p className="chat-muted">
                     {t("ui.spaces.chat.ChatModelPicker.aucun_modele_detecte_6ab5cd")}
@@ -1750,10 +1752,10 @@ function LocalChatModelPicker({
                     {t("ui.spaces.chat.ChatModelPicker.citer_ce_profil_2a8039")}{" "}
                   </Button>
                 )}
-                <details className="chat-technical" data-testid="chat-profile-admin">
-                  <summary data-testid="chat-model-picker-disclosure-administration-du-profil-inv">
+                <UiDisclosure className="chat-technical" data-testid="chat-profile-admin">
+                  <UiDisclosureSummary data-testid="chat-model-picker-disclosure-administration-du-profil-inv">
                     {t("ui.spaces.chat.ChatModelPicker.administration_du_profil_inv_4b8313")}
-                  </summary>
+                  </UiDisclosureSummary>
                   <p className="chat-muted">
                     {chatProviderLabel(selected.provider)} ·{" "}
                     {localityLabel(
@@ -1787,7 +1789,7 @@ function LocalChatModelPicker({
                   {available.length > 1 ? (
                     <label className="chat-probe-mandate">
                       {t("ui.spaces.chat.ChatModelPicker.autorisation_de_test_cdbbcd")}{" "}
-                      <select
+                      <UiSelect
                         className="control-input"
                         value={mandateReference}
                         onChange={(event) => {
@@ -1803,7 +1805,7 @@ function LocalChatModelPicker({
                             {item.principal}
                           </option>
                         ))}
-                      </select>
+                      </UiSelect>
                     </label>
                   ) : null}
                   <Button
@@ -1906,7 +1908,7 @@ function LocalChatModelPicker({
                       )}
                     </dd>
                   </dl>
-                </details>
+                </UiDisclosure>
               </>
             ) : selected ? (
               <p
@@ -1936,16 +1938,16 @@ function LocalChatModelPicker({
               onInspectReceipt={() => void command.inspectReceipt()}
               onRetryPreserved={() => void command.retryPreserved()}
             />
-            <details
+            <UiDisclosure
               className="chat-technical"
               open={optionsExpanded}
               onToggle={(event) => {
                 setOptionsExpanded(event.currentTarget.open);
               }}
             >
-              <summary data-testid="chat-model-picker-disclosure-options-de-reponse">
+              <UiDisclosureSummary data-testid="chat-model-picker-disclosure-options-de-reponse">
                 {t("ui.spaces.chat.ChatModelPicker.options_de_reponse_32a021")}
-              </summary>
+              </UiDisclosureSummary>
               <label className="chat-probe-mandate">
                 {t("ui.spaces.chat.ChatModelPicker.longueur_maximale_de_reponse_0c800a")}{" "}
                 <input
@@ -1970,7 +1972,7 @@ function LocalChatModelPicker({
                   {t("ui.spaces.chat.ChatModelPicker.choisissez_une_valeur_entier_9d3c22")}
                 </p>
               ) : null}
-            </details>
+            </UiDisclosure>
             <div className="chat-inline">
               {canCreateLocalProfile ? (
                 <Button

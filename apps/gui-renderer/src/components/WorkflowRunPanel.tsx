@@ -437,17 +437,29 @@ function ObservedCsvReports({ snapshot }: { snapshot: Record<string, unknown> })
 function classifyInspectedRunReceipt(
   receipt: unknown,
   expectedCommandId: string,
+  expectedAggregateId?: string,
 ): "applied" | "refused" | "inconclusive" {
   const outer = asOptionalRecord(receipt);
   if (!outer) return "inconclusive";
   const lineageStatus = readString(outer, "lineage_status");
-  if (lineageStatus && lineageStatus !== "current") {
+  if (lineageStatus !== "current") {
     return "inconclusive";
   }
-  const rec = asOptionalRecord(outer.receipt) ?? outer;
+  const rec = asOptionalRecord(outer.receipt);
+  if (!rec) return "inconclusive";
   const receiptCommandId = readString(rec, "command_id");
-  if (receiptCommandId && isValidUuid(receiptCommandId) && receiptCommandId !== expectedCommandId) {
+  if (
+    !receiptCommandId ||
+    !isValidUuid(receiptCommandId) ||
+    receiptCommandId !== expectedCommandId
+  ) {
     return "inconclusive";
+  }
+  if (expectedAggregateId) {
+    const receiptAggregateId = readString(rec, "aggregate_id");
+    if (!receiptAggregateId || receiptAggregateId !== expectedAggregateId) {
+      return "inconclusive";
+    }
   }
   const state = readString(rec, "state").toLowerCase();
   if (
@@ -628,7 +640,11 @@ function RunDetail({
   const outcomeUnknownLocked = controlStatus?.kind === "outcome_unknown";
   const inspectedReceiptVerdict =
     controlStatus?.kind === "outcome_unknown" && controlStatus.inspectionStatus === "loaded"
-      ? classifyInspectedRunReceipt(controlStatus.inspectedReceipt, controlStatus.commandId)
+      ? classifyInspectedRunReceipt(
+          controlStatus.inspectedReceipt,
+          controlStatus.commandId,
+          target.runId,
+        )
       : null;
 
   useEffect(() => {
@@ -683,7 +699,11 @@ function RunDetail({
 
   async function start() {
     if (readOnlySession || !verified || !canStart || sending.current) return;
-    const command = retry ?? {
+    const reusableRetry =
+      retry !== null && retry.aggregate_id === target.runId && retry.project_id === target.projectId
+        ? retry
+        : null;
+    const command = reusableRetry ?? {
       command_id: newUuid(),
       project_id: target.projectId,
       aggregate_id: target.runId,
@@ -1748,7 +1768,8 @@ function AllProjectsWorkflowRunList({
     readonly status: "loading" | "ready" | "error";
     readonly items: readonly AllProjectsRunItem[];
     readonly partialFailure: boolean;
-  }>({ status: "loading", items: [], partialFailure: false });
+    readonly hasMore: boolean;
+  }>({ status: "loading", items: [], partialFailure: false, hasMore: false });
 
   useEffect(() => {
     setShowActive(activeOnly);
@@ -1762,7 +1783,7 @@ function AllProjectsWorkflowRunList({
   useEffect(() => {
     let active = true;
     if (projects.length === 0) {
-      setState({ status: "ready", items: [], partialFailure: false });
+      setState({ status: "ready", items: [], partialFailure: false, hasMore: false });
       onRunCountChange?.(0);
       return;
     }
@@ -1786,19 +1807,28 @@ function AllProjectsWorkflowRunList({
             versionNames = null;
           }
         }
-        return { project: proj, items: decoded.items, versionNames };
+        return {
+          project: proj,
+          items: decoded.items,
+          versionNames,
+          hasMore: decoded.nextCursor !== null,
+        };
       }),
     ).then((results) => {
       if (!active) return;
       const aggregated: AllProjectsRunItem[] = [];
       let failures = 0;
+      let hasMore = false;
       let rowCounter = 0;
       for (const settled of results) {
         if (settled.status === "rejected") {
           failures += 1;
           continue;
         }
-        const { project, items, versionNames } = settled.value;
+        const { project, items, versionNames, hasMore: projectHasMore } = settled.value;
+        if (projectHasMore) {
+          hasMore = true;
+        }
         for (const run of items) {
           rowCounter += 1;
           const displayName =
@@ -1823,6 +1853,7 @@ function AllProjectsWorkflowRunList({
         status: allFailed ? "error" : "ready",
         items: aggregated,
         partialFailure: !allFailed && failures > 0,
+        hasMore,
       });
       if (!allFailed) {
         onRunCountChange?.(aggregated.length);
@@ -1901,6 +1932,15 @@ function AllProjectsWorkflowRunList({
           {t("ui.components.WorkflowRunPanel.certains_projets_n_ont_pas_p_03779a")}{" "}
         </p>
       ) : null}
+      {state.status === "ready" && state.hasMore ? (
+        <p
+          className="space-muted"
+          role="status"
+          data-testid="workflow-run-alert-pages-suivantes-partiel"
+        >
+          {t("ui.components.WorkflowRunPanel.couverture_partielle_pages_suivantes")}
+        </p>
+      ) : null}
       {showFilters ? (
         <div className="space-form-grid" data-testid="workflow-run-filters">
           <label className="space-checkbox">
@@ -1936,33 +1976,36 @@ function AllProjectsWorkflowRunList({
           compact
           icon={<GitBranch size={18} strokeWidth={1.75} />}
           title={
-            showActive
-              ? t("ui.components.WorkflowRunPanel.aucune_execution_active_sur__a30b55")
-              : t("ui.components.WorkflowRunPanel.aucune_execution_enregistree_597cca")
+            hasTextFilter
+              ? t("ui.components.WorkflowRunPanel.aucune_execution_correspondante")
+              : showActive
+                ? t("ui.components.WorkflowRunPanel.aucune_execution_active_sur__a30b55")
+                : t("ui.components.WorkflowRunPanel.aucune_execution_enregistree_597cca")
           }
-          description={t("ui.components.WorkflowRunPanel.lancez_une_execution_dans_un_235107")}
-          {...(!readOnlySession && (onDescribeWorkflow || onCreateWorkflow)
+          description={
+            hasTextFilter
+              ? t("ui.components.WorkflowRunPanel.aucune_execution_correspondante_desc")
+              : t("ui.components.WorkflowRunPanel.lancez_une_execution_dans_un_235107")
+          }
+          {...((showActive || hasTextFilter) && totalLoaded > 0
             ? {
                 action: (
                   <div className="space-actions">
-                    {showActive && totalLoaded > 0 ? (
-                      <Button
-                        className="control-button"
-                        onPress={() => {
-                          setShowActive(false);
-                        }}
-                        data-testid="workflow-run-btn-afficher-toutes-les-executio-2"
-                      >
-                        {t(
-                          "ui.components.WorkflowRunPanel.afficher_toutes_les_executio_3484cc",
-                        )}{" "}
-                      </Button>
-                    ) : null}
-                    {onDescribeWorkflow ? (
+                    <Button
+                      className="control-button"
+                      onPress={() => {
+                        setShowActive(false);
+                        setNameFilter("");
+                      }}
+                      data-testid="workflow-run-btn-afficher-toutes-les-executio-2"
+                    >
+                      {t("ui.components.WorkflowRunPanel.afficher_toutes_les_executio_3484cc")}{" "}
+                    </Button>
+                    {!readOnlySession && onDescribeWorkflow ? (
                       <Button
                         className="control-button control-button-primary"
                         onPress={onDescribeWorkflow}
-                        data-testid="workflow-run-btn-decrire-un-workflow-2"
+                        data-testid="workflow-run-btn-decrire-un-workflow-filter-empty"
                       >
                         {t("ui.components.WorkflowRunPanel.decrire_un_workflow_7879c0")}{" "}
                       </Button>
@@ -1970,7 +2013,23 @@ function AllProjectsWorkflowRunList({
                   </div>
                 ),
               }
-            : {})}
+            : !readOnlySession && (onDescribeWorkflow || onCreateWorkflow)
+              ? {
+                  action: (
+                    <div className="space-actions">
+                      {onDescribeWorkflow ? (
+                        <Button
+                          className="control-button control-button-primary"
+                          onPress={onDescribeWorkflow}
+                          data-testid="workflow-run-btn-decrire-un-workflow-2"
+                        >
+                          {t("ui.components.WorkflowRunPanel.decrire_un_workflow_7879c0")}{" "}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ),
+                }
+              : {})}
           testId="workflow-run-empty-aucune-execution-active-sur-3"
         />
       ) : null}
@@ -2533,6 +2592,7 @@ export function WorkflowRunViewer({
         </p>
       ) : null}
       <RunDetail
+        key={`${projectId}/${runId}`}
         headingId={heading}
         read={read}
         target={target}

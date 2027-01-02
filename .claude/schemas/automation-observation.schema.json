@@ -97,6 +97,9 @@
         "minLength": 1,
         "maxLength": 2048
       }
+    },
+    "mandatory_assertions_passed": {
+      "type": "boolean"
     }
   },
   "allOf": [
@@ -153,6 +156,25 @@
         "properties": {
           "action_refs": {
             "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "mandatory_assertions_passed"
+        ],
+        "properties": {
+          "mandatory_assertions_passed": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "safe_to_continue": {
+            "const": false
           }
         }
       }

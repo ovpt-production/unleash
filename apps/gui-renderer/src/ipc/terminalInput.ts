@@ -4,6 +4,15 @@ import type { GuiCommandInput } from "./types";
 import { newUuid, UUID_PATTERN } from "./uuid";
 
 const UUID_REGEX = new RegExp(`^${UUID_PATTERN}$`);
+export const MAX_TERMINAL_INPUT_BYTES = 65_536;
+
+export function measureTerminalInputBytes(inputText: string): number {
+  const trimmed = inputText.trim();
+  if (!trimmed) {
+    return 0;
+  }
+  return new TextEncoder().encode(`${trimmed}\n`).length;
+}
 
 export function buildSendTerminalInputCommand(args: {
   projectId: string | null;
@@ -27,7 +36,11 @@ export function buildSendTerminalInputCommand(args: {
     return null;
   }
 
-  const payloadBytes = Array.from(new TextEncoder().encode(`${trimmed}\n`));
+  const encoded = new TextEncoder().encode(`${trimmed}\n`);
+  if (encoded.length > MAX_TERMINAL_INPUT_BYTES) {
+    return null;
+  }
+  const payloadBytes = Array.from(encoded);
   return {
     project_id: args.projectId,
     aggregate_id: terminalId,

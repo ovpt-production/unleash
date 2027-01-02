@@ -48,6 +48,7 @@ struct GoTestEvent {
 }
 
 struct TestState {
+    package_idx: usize,
     package: String,
     name: String,
     outcome: Option<TestCaseOutcome>,
@@ -56,8 +57,10 @@ struct TestState {
 
 struct PackageState {
     name: String,
+    started: bool,
     outcome: Option<PackageOutcome>,
     build_failed: bool,
+    has_failed_test: bool,
 }
 
 /// Parse un flux NDJSON produit par `go test -json` en vérifiant la complétude
@@ -100,7 +103,7 @@ pub fn parse_go_test_json(bytes: &[u8]) -> ParsedTestReport {
     let mut packages: Vec<PackageState> = Vec::new();
     let mut pkg_index: BTreeMap<String, usize> = BTreeMap::new();
     let mut tests: Vec<TestState> = Vec::new();
-    let mut test_index: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut test_index: BTreeMap<(usize, String), usize> = BTreeMap::new();
     let mut retained_case_bytes: usize = 0;
     let mut build_failed = false;
 
@@ -136,7 +139,7 @@ pub fn parse_go_test_json(bytes: &[u8]) -> ParsedTestReport {
                 .map(|s| s.split(' ').next().unwrap_or(s))
                 .filter(|s| !s.is_empty())
             {
-                let p_idx = ensure_package(&mut packages, &mut pkg_index, pkg);
+                let p_idx = ensure_package(&mut packages, &mut pkg_index, pkg, false);
                 if let Some(pkg_entry) = packages.get_mut(p_idx) {
                     pkg_entry.build_failed = true;
                 }
@@ -151,13 +154,16 @@ pub fn parse_go_test_json(bytes: &[u8]) -> ParsedTestReport {
                 &format!("champ Package manquant à la ligne {}", line_idx + 1),
             );
         };
-        let p_idx = ensure_package(&mut packages, &mut pkg_index, pkg);
+        let is_pkg_start =
+            ev.test.as_deref().filter(|s| !s.is_empty()).is_none() && ev.action == "start";
+        let p_idx = ensure_package(&mut packages, &mut pkg_index, pkg, is_pkg_start);
 
         if let Some(test_name) = ev.test.as_deref().filter(|s| !s.is_empty()) {
             let Some(t_idx) = ensure_test(
                 &mut tests,
                 &mut test_index,
                 &mut retained_case_bytes,
+                p_idx,
                 pkg,
                 test_name,
                 ev.action == "run",
@@ -296,6 +302,9 @@ pub fn parse_go_test_json(bytes: &[u8]) -> ParsedTestReport {
             TestCaseOutcome::Passed => passed = passed.saturating_add(1),
             TestCaseOutcome::Failed | TestCaseOutcome::Errored => {
                 failed = failed.saturating_add(1);
+                if let Some(pkg_entry) = packages.get_mut(test.package_idx) {
+                    pkg_entry.has_failed_test = true;
+                }
             }
             TestCaseOutcome::Skipped => skipped = skipped.saturating_add(1),
         }
@@ -314,25 +323,15 @@ pub fn parse_go_test_json(bytes: &[u8]) -> ParsedTestReport {
     let mut has_package_failure = build_failed;
     for pkg in packages {
         if let Some(outcome) = pkg.outcome {
-            if outcome == PackageOutcome::Passed && failed > 0 {
-                // Vérifie si un test de ce paquet précis a échoué malgré un pass paquet.
-                let pkg_has_fail = cases.iter().any(|c| {
-                    c.suite.as_deref() == Some(pkg.name.as_str())
-                        && matches!(
-                            c.outcome,
-                            TestCaseOutcome::Failed | TestCaseOutcome::Errored
-                        )
-                });
-                if pkg_has_fail {
-                    return bad_report(
-                        report_sha256,
-                        ParseState::Incomplete,
-                        &format!(
-                            "flux go test incohérent : paquet {} déclaré pass malgré un test en échec",
-                            pkg.name
-                        ),
-                    );
-                }
+            if outcome == PackageOutcome::Passed && pkg.has_failed_test {
+                return bad_report(
+                    report_sha256,
+                    ParseState::Incomplete,
+                    &format!(
+                        "flux go test incohérent : paquet {} déclaré pass malgré un test en échec",
+                        pkg.name
+                    ),
+                );
             }
             if outcome == PackageOutcome::Failed {
                 has_package_failure = true;
@@ -374,29 +373,41 @@ fn ensure_package(
     packages: &mut Vec<PackageState>,
     pkg_index: &mut BTreeMap<String, usize>,
     pkg: &str,
+    is_start: bool,
 ) -> usize {
-    if let Some(&idx) = pkg_index.get(pkg) {
-        return idx;
+    if let Some(&idx) = pkg_index.get(pkg)
+        && let Some(entry) = packages.get_mut(idx)
+    {
+        if !is_start {
+            return idx;
+        }
+        if !entry.started && entry.outcome.is_none() {
+            entry.started = true;
+            return idx;
+        }
     }
     let idx = packages.len();
     packages.push(PackageState {
         name: truncate_bounded(pkg, MAX_GO_IDENT_BYTES),
+        started: is_start,
         outcome: None,
         build_failed: false,
+        has_failed_test: false,
     });
-    pkg_index.insert(pkg.to_owned(), idx);
+    let _ = pkg_index.insert(pkg.to_owned(), idx);
     idx
 }
 
 fn ensure_test(
     tests: &mut Vec<TestState>,
-    test_index: &mut BTreeMap<(String, String), usize>,
+    test_index: &mut BTreeMap<(usize, String), usize>,
     retained_case_bytes: &mut usize,
+    package_idx: usize,
     pkg: &str,
     name: &str,
     new_run: bool,
 ) -> Option<usize> {
-    let key = (pkg.to_owned(), name.to_owned());
+    let key = (package_idx, name.to_owned());
     // go test -count=N réutilise le même nom à chaque exécution.
     if !new_run && let Some(&idx) = test_index.get(&key) {
         return Some(idx);
@@ -416,12 +427,13 @@ fn ensure_test(
     *retained_case_bytes = next_bytes;
     let idx = tests.len();
     tests.push(TestState {
+        package_idx,
         package: bounded_pkg,
         name: bounded_name,
         outcome: None,
         output: String::new(),
     });
-    test_index.insert(key, idx);
+    let _ = test_index.insert(key, idx);
     Some(idx)
 }
 

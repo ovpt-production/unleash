@@ -39,6 +39,9 @@ import {
   UI_PREFERENCES_CHANGED_EVENT,
 } from "../ipc/uiPreferences";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
+import { UiSelect } from "../components/ui/UiSelect";
+import { UiCheckbox } from "../components/ui/UiCheckbox";
 
 const UUID_REGEX = new RegExp(`^${UUID_PATTERN}$`);
 
@@ -1351,30 +1354,55 @@ export async function executeRunControlWithRetry(
   });
   let nextRev = initialRevision;
   for (let attemptIdx = 0; attemptIdx < 12; attemptIdx += 1) {
-    let getRunTransportFailed = false;
+    let getRunErrorDetails: ReturnType<typeof extractErrorDetails> | null = null;
+    let incompatibleState: string | null = null;
+    let wrongRunId: string | null = null;
     try {
       const runSnap = await transport.executeQuery("GetRun", {
         project_id: projectId,
         payload: { run_id: runId },
       });
       const snapRec = asRecord(runSnap.result);
-      const latestRev = readOptionalNumber(snapRec, "revision");
-      if (latestRev !== null && latestRev > 0) {
-        nextRev = latestRev;
+      const snapRunId = readOptionalString(snapRec, "run_id");
+      if (snapRunId && snapRunId !== runId) {
+        wrongRunId = snapRunId;
+      } else {
+        const latestRev = readOptionalNumber(snapRec, "revision");
+        if (latestRev !== null && latestRev > 0) {
+          nextRev = latestRev;
+        }
+        const snapState = readOptionalString(snapRec, "state");
+        if (snapState) {
+          const stateCompatible =
+            (op === "PauseRun" && snapState === "running") ||
+            (op === "ResumeRun" && snapState === "paused") ||
+            (op === "CancelRun" && (snapState === "running" || snapState === "paused"));
+          if (!stateCompatible) {
+            incompatibleState = snapState;
+          }
+        }
       }
     } catch (snapErr) {
-      // AUD-P5-UNLEASH-015 : si la lecture d'état échoue sur perte de service, le signaler
-      // dès le premier essai au lieu de l'avaler silencieusement.
-      const snapDetails = extractErrorDetails(snapErr);
-      if (snapDetails.code === "ServiceUnavailable" || snapDetails.code === "DaemonUnavailable") {
-        getRunTransportFailed = true;
-      }
+      // AUD-P5-UNLEASH-015 / M338-UNL-B009 : après conflit 409, ne jamais réessayer
+      // sans relecture réussie et cohérente de l’état courant de l’exécution.
+      getRunErrorDetails = extractErrorDetails(snapErr);
     }
-    if (getRunTransportFailed && attemptIdx > 0) {
+    if (wrongRunId !== null || incompatibleState !== null) {
+      setFeedback({
+        kind: "error",
+        message: t("ui.spaces.shared.controle_run_interrompu_etat", {
+          p0: requestLabel,
+          p1: incompatibleState ?? wrongRunId ?? t("ui.spaces.shared.etat_inconnu"),
+        }),
+        details: `${op} · run=${runId}`,
+      });
+      return;
+    }
+    if (attemptIdx > 0 && getRunErrorDetails !== null) {
       setFeedback({
         kind: "error",
         message: t("ui.spaces.shared.p0_impossible_service_tempor_6f632e", { p0: requestLabel }),
-        details: `${op} · run=${runId}`,
+        details: `${op} · run=${runId} · ${getRunErrorDetails.message}`,
       });
       return;
     }
@@ -1396,6 +1424,18 @@ export async function executeRunControlWithRetry(
         p4: receipt.command_id,
         p5: receipt.receipt_id,
       });
+      if (receipt.command_id !== attemptCommandId || receipt.aggregate_id !== runId) {
+        setFeedback({
+          kind: "outcome_unknown",
+          operation: op,
+          commandId: attemptCommandId,
+          projectId,
+          expectedRevision: nextRev,
+          reason: t("ui.spaces.shared.recu_incoherent_avec_la_cible"),
+          inspectedReceipt: null,
+        });
+        return;
+      }
       if (receipt.state === "rejected" || receipt.state === "blocked") {
         setFeedback({
           kind: "error",
@@ -1491,9 +1531,20 @@ export async function inspectRunControlReceipt(
  * AUI-4516 : reconnaît un reçu d'inspection courant et définitif afin de réconcilier
  * `outcome_unknown` sans réémettre la commande ni débloquer sur une lignée historique ou incomplète.
  */
+const SERVER_ASSIGNED_AGGREGATE_OPS = new Set<OperationName>([
+  "ExportBundle",
+  "ImportAutomationData",
+  "ValidateAutomationData",
+  "EvaluateAutomationDraft",
+  "RequestBackup",
+  "ValidateWorkflowDraft",
+  "SimulateWorkflow",
+]);
+
 function extractCurrentTerminalReceipt(
   inspectedResult: unknown,
   expectedCommandId: string,
+  expectedAggregateId?: string,
 ): CommandReceipt | null {
   const inspection = asOptionalRecord(inspectedResult);
   if (!inspection || inspection.lineage_status !== "current") {
@@ -1505,12 +1556,20 @@ function extractCurrentTerminalReceipt(
     !receipt ||
     receipt.command_id !== expectedCommandId ||
     typeof receipt.receipt_id !== "string" ||
+    receipt.receipt_id.trim().length === 0 ||
     typeof receipt.aggregate_id !== "string" ||
+    (expectedAggregateId !== undefined && receipt.aggregate_id !== expectedAggregateId) ||
     typeof receipt.accepted_at !== "string" ||
+    receipt.accepted_at.trim().length === 0 ||
     typeof receipt.new_revision !== "number" ||
+    !Number.isSafeInteger(receipt.new_revision) ||
+    receipt.new_revision < 0 ||
     (receipt.operation_id !== null && typeof receipt.operation_id !== "string") ||
     typeof cursor?.stream_id !== "string" ||
-    typeof cursor.sequence !== "number"
+    cursor.stream_id.trim().length === 0 ||
+    typeof cursor.sequence !== "number" ||
+    !Number.isSafeInteger(cursor.sequence) ||
+    cursor.sequence < 0
   ) {
     return null;
   }
@@ -1652,6 +1711,23 @@ export function useSpaceCommand(
       setState({ kind: "submitting", operation, commandId: command.command_id });
       try {
         const receipt = await transport.submitCommand(operation, command);
+        if (!mountedRef.current) {
+          return null;
+        }
+        if (
+          receipt.command_id !== command.command_id ||
+          (!SERVER_ASSIGNED_AGGREGATE_OPS.has(operation) &&
+            receipt.aggregate_id !== command.aggregate_id)
+        ) {
+          setState({
+            kind: "outcome_unknown",
+            operation,
+            command,
+            reason: t("ui.spaces.shared.recu_incoherent_avec_la_cible"),
+            inspectedReceipt: null,
+          });
+          return null;
+        }
         setState({ kind: "receipt", operation, receipt, command });
         if (isSuccessReceiptState(receipt.state)) {
           onAfterReceipt?.(operation, receipt);
@@ -1660,6 +1736,9 @@ export function useSpaceCommand(
         onNonSuccessReceipt?.(operation, receipt);
         return null;
       } catch (error) {
+        if (!mountedRef.current) {
+          return null;
+        }
         const details = extractErrorDetails(error);
         if (details.code === "StaleFence" || details.reasonCode === "STALE_AUTHORITY_GENERATION") {
           setState({
@@ -1766,7 +1845,11 @@ export function useSpaceCommand(
         payload: { command_id: currentCommand.command_id },
       });
       if (request !== inspection.current || !mountedRef.current) return;
-      const reconciled = extractCurrentTerminalReceipt(response.result, currentCommand.command_id);
+      const reconciled = extractCurrentTerminalReceipt(
+        response.result,
+        currentCommand.command_id,
+        currentCommand.aggregate_id,
+      );
       if (reconciled !== null) {
         const stillMatches =
           stateRef.current.kind === "outcome_unknown" &&
@@ -2042,10 +2125,10 @@ function OutcomeUnknownReceiptCard({
             : t("ui.spaces.shared.inspecter_le_recu_27a736")}
         </Button>
       ) : null}
-      <details className="ovpt-disclosure space-muted space-mt-1">
-        <summary data-testid="shared-disclosure-technical-details">
+      <UiDisclosure className="ovpt-disclosure space-muted space-mt-1">
+        <UiDisclosureSummary data-testid="shared-disclosure-technical-details">
           {t("topbar.technicalDetails")}
-        </summary>
+        </UiDisclosureSummary>
         <div className="header-meta space-mt-1">
           <span className="mono">OutcomeUnknown</span>
           <span className="mono">{operation}</span>
@@ -2053,7 +2136,7 @@ function OutcomeUnknownReceiptCard({
           <span className="mono">expected_rev={String(expectedRevision)}</span>
           <span>{reason}</span>
         </div>
-      </details>
+      </UiDisclosure>
       {isLoading ? (
         <p
           className="space-muted space-mt-2"
@@ -2125,12 +2208,12 @@ export function RunControlFeedbackBanner({
     >
       <span>{feedback.message}</span>
       {feedback.details ? (
-        <details className="ovpt-disclosure space-muted space-mt-1">
-          <summary data-testid="shared-disclosure-details-de-la-demande">
+        <UiDisclosure className="ovpt-disclosure space-muted space-mt-1">
+          <UiDisclosureSummary data-testid="shared-disclosure-details-de-la-demande">
             {t("ui.spaces.shared.details_de_la_demande_5a0c2f")}
-          </summary>
+          </UiDisclosureSummary>
           <p className="mono">{feedback.details}</p>
-        </details>
+        </UiDisclosure>
       ) : null}
     </div>
   );
@@ -2219,15 +2302,15 @@ export function CommandFeedbackBox({
             {t("ui.spaces.shared.envoi_de_cbdfbf")} {formatOperationHumanLabel(state.operation)}{" "}
             {t("ui.spaces.shared.en_cours_2a487e")}{" "}
           </p>
-          <details className="ovpt-disclosure space-muted space-mt-1">
-            <summary data-testid="shared-disclosure-technical-details-2">
+          <UiDisclosure className="ovpt-disclosure space-muted space-mt-1">
+            <UiDisclosureSummary data-testid="shared-disclosure-technical-details-2">
               {t("topbar.technicalDetails")}
-            </summary>
+            </UiDisclosureSummary>
             <span className="mono">
               {state.operation} {t("ui.spaces.shared.cmd_17f038")}
               {state.commandId}
             </span>
-          </details>
+          </UiDisclosure>
         </div>
       ) : null}
       {state.kind === "receipt" ? (
@@ -2240,10 +2323,10 @@ export function CommandFeedbackBox({
               {t("ui.components.VersionBadge.revision_d6cbfa")} {String(state.receipt.new_revision)}
             </span>
           </div>
-          <details className="ovpt-disclosure space-muted space-mt-1">
-            <summary data-testid="shared-disclosure-technical-details-3">
+          <UiDisclosure className="ovpt-disclosure space-muted space-mt-1">
+            <UiDisclosureSummary data-testid="shared-disclosure-technical-details-3">
               {t("topbar.technicalDetails")}
-            </summary>
+            </UiDisclosureSummary>
             <div className="header-meta space-mt-1">
               <span className="mono">
                 {state.operation} · {state.receipt.state}
@@ -2255,7 +2338,7 @@ export function CommandFeedbackBox({
                 <span className="mono">ref={state.receipt.result_ref}</span>
               ) : null}
             </div>
-          </details>
+          </UiDisclosure>
         </div>
       ) : null}
       {state.kind === "outcome_unknown" ? (
@@ -2349,15 +2432,15 @@ export function CommandFeedbackBox({
         <div className="space-error-box" role="alert" data-testid="shared-alert-item-l2325">
           <div>
             <strong>{t("ui.spaces.shared.action_refusee_a19c0a")}</strong> {state.message}
-            <details className="ovpt-disclosure space-muted space-mt-1">
-              <summary data-testid="shared-disclosure-technical-details-4">
+            <UiDisclosure className="ovpt-disclosure space-muted space-mt-1">
+              <UiDisclosureSummary data-testid="shared-disclosure-technical-details-4">
                 {t("topbar.technicalDetails")}
-              </summary>
+              </UiDisclosureSummary>
               <span className="mono">
                 Refus {state.code}
                 {state.reasonCode ? `/${state.reasonCode}` : ""} sur {state.operation}
               </span>
-            </details>
+            </UiDisclosure>
           </div>
         </div>
       ) : null}
@@ -2400,12 +2483,12 @@ export function QueryStateView<T>({
                 ? "Le service est indisponible."
                 : t("ui.spaces.shared.impossible_de_charger_cette__7be414"))}
           {reading.code && (
-            <details className="space-muted">
-              <summary data-testid={`${testId}-error-details`}>
+            <UiDisclosure className="space-muted">
+              <UiDisclosureSummary data-testid={`${testId}-error-details`}>
                 {t("topbar.technicalDetails")}
-              </summary>
+              </UiDisclosureSummary>
               <code>{reading.code}</code>
-            </details>
+            </UiDisclosure>
           )}
         </div>
         {onRetry ? (
@@ -2769,6 +2852,7 @@ export function ParityOperationDrawer({
   const [guidedRunningId, setGuidedRunningId] = useState<string | null>(null);
   const [selectedOp, setSelectedOp] = useState<MappedOperation | null>(null);
   const [projectInput, setProjectInput] = useState(projectId ?? "");
+  const [projectInputTouched, setProjectInputTouched] = useState(false);
   const [aggregateInput, setAggregateInput] = useState(defaultAggregateId ?? "");
   const [revisionInput, setRevisionInput] = useState("0");
   const [payloadText, setPayloadText] = useState("{}");
@@ -2805,6 +2889,12 @@ export function ParityOperationDrawer({
       streamSubRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!projectInputTouched) {
+      setProjectInput(projectId ?? "");
+    }
+  }, [projectId, projectInputTouched]);
 
   const [diagnosticIpcEnabled, setDiagnosticIpcEnabled] = useState<boolean>(() => {
     if (!requireDiagnosticMode || typeof window === "undefined") return true;
@@ -2858,6 +2948,7 @@ export function ParityOperationDrawer({
     querySeqRef.current += 1;
     setSelectedOp(mapped);
     setProjectInput(projectId ?? "");
+    setProjectInputTouched(false);
     if (mapped.kind === "command") {
       setAggregateInput(
         isCreationOperation(mapped.operation) ? newUuid() : (defaultAggregateId ?? ""),
@@ -2993,6 +3084,12 @@ export function ParityOperationDrawer({
               return;
             }
             setStreamEvents((prev) => [...prev, notification].slice(-20));
+            if (notification.kind === "disconnected") {
+              streamSubRef.current = null;
+              setStreamState(null);
+              setStreamNotice(notification.reason || null);
+              return;
+            }
             const nextSeq = extractNotificationSequence(notification, streamSubRef.current);
             if (nextSeq !== null) {
               observedSeq.value =
@@ -3041,6 +3138,7 @@ export function ParityOperationDrawer({
     const reqSeq = ++querySeqRef.current;
     const opName = selectedOp.operation;
     const query: GuiQueryInput = { project_id: effectiveProject, payload: parsedPayload };
+    setQueryPreview(null);
     try {
       const response = await transport.executeQuery(opName, query);
       if (!mountedRef.current || reqSeq !== querySeqRef.current) {
@@ -3051,6 +3149,7 @@ export function ParityOperationDrawer({
       if (!mountedRef.current || reqSeq !== querySeqRef.current) {
         return;
       }
+      setQueryPreview(null);
       const details = extractErrorDetails(error);
       setValidationError(`${formatParityOperationTitle(opName)} → erreur : ${details.message}`);
     }
@@ -3067,6 +3166,7 @@ export function ParityOperationDrawer({
     if (guidedRunningId !== null) return;
     setValidationError(null);
     setFieldErrors({});
+    setQueryPreview(null);
     setGuidedRunningId(action.id);
     const reqSeq = ++querySeqRef.current;
     const rawValue = guidedInputs[action.id] ?? "";
@@ -3094,7 +3194,7 @@ export function ParityOperationDrawer({
   };
 
   return (
-    <details
+    <UiDisclosure
       className="space-parity-drawer"
       onToggle={(event) => {
         if (!event.currentTarget.open) {
@@ -3103,9 +3203,9 @@ export function ParityOperationDrawer({
         }
       }}
     >
-      <summary data-testid="shared-disclosure-commandes-avancees">
+      <UiDisclosureSummary data-testid="shared-disclosure-commandes-avancees">
         {t("ui.spaces.shared.commandes_avancees_5c01bb")}
-      </summary>
+      </UiDisclosureSummary>
       <div className="panel-header space-mt-1">
         <p className="space-muted">
           {t("ui.spaces.shared.actions_guidees_disponibles_5fa782")}{" "}
@@ -3118,8 +3218,7 @@ export function ParityOperationDrawer({
           <span className="sr-only"> {t("ui.spaces.shared.parite_catalogue_d1fafd")}</span>
         </p>
         <label className="space-checkbox">
-          <input
-            type="checkbox"
+          <UiCheckbox
             checked={expertMode}
             data-testid="parity-expert-mode-toggle"
             onChange={(event) => {
@@ -3270,12 +3369,13 @@ export function ParityOperationDrawer({
                 <legend>{t("ui.spaces.shared.projet_project_id_uuid_ou_vi_0f2fee")}</legend>
                 <label className="space-field" htmlFor={projectSelectId}>
                   <span>{t("ui.spaces.shared.choisir_un_projet_connu_709145")}</span>
-                  <select
+                  <UiSelect
                     id={projectSelectId}
                     className="control-input"
                     value={knownProjects.some((p) => p.id === projectInput) ? projectInput : ""}
                     onChange={(e) => {
                       setProjectInput(e.currentTarget.value);
+                      setProjectInputTouched(true);
                       setConfirmedSignature(null);
                     }}
                     data-testid="shared-select-item-l3226"
@@ -3288,7 +3388,7 @@ export function ParityOperationDrawer({
                         {p.name}
                       </option>
                     ))}
-                  </select>
+                  </UiSelect>
                 </label>
                 <label className="space-field" htmlFor={projectInputId}>
                   <span>{t("ui.spaces.shared.identifiant_libre_project_id_bffec6")}</span>
@@ -3301,6 +3401,7 @@ export function ParityOperationDrawer({
                     value={projectInput}
                     onChange={(e) => {
                       setProjectInput(e.currentTarget.value);
+                      setProjectInputTouched(true);
                       setConfirmedSignature(null);
                     }}
                     data-testid="shared-input-item-l3247"
@@ -3329,6 +3430,7 @@ export function ParityOperationDrawer({
                   value={projectInput}
                   onChange={(e) => {
                     setProjectInput(e.currentTarget.value);
+                    setProjectInputTouched(true);
                     setConfirmedSignature(null);
                   }}
                   data-testid="shared-input-item-l3269"
@@ -3447,8 +3549,7 @@ export function ParityOperationDrawer({
                 {t("ui.spaces.shared.toute_modification_d_un_cham_ae852d")}{" "}
               </p>
               <label className="space-checkbox">
-                <input
-                  type="checkbox"
+                <UiCheckbox
                   checked={destructiveConfirmed}
                   onChange={(e) => {
                     setConfirmedSignature(e.currentTarget.checked ? targetSignature : null);
@@ -3559,6 +3660,6 @@ export function ParityOperationDrawer({
         }}
         {...(cmd.clearStaleLineage ? { onClearStaleLineage: cmd.clearStaleLineage } : {})}
       />
-    </details>
+    </UiDisclosure>
   );
 }

@@ -21,7 +21,7 @@ import {
   buildUnleashToScribeDeepLink,
   resolveOvptSuiteContext,
 } from "../components/suite/ovptSuiteContext";
-import { publishArtifactToDam } from "../ipc/suiteApi";
+import { publishArtifactToDam, SuiteBridgeConflictError } from "../ipc/suiteApi";
 import {
   fetchSyncedSkills,
   isEnterprisePolicyLocked,
@@ -50,6 +50,7 @@ import {
   referenceKey,
   type AssistantRequest,
   type AssistantTurn,
+  type ChatAttachment,
   type ChatMessage,
   type ChatReference,
   type MessageCommit,
@@ -279,6 +280,7 @@ function formatTranscriptExportMarkdown({
     readonly speaker: string;
     readonly body: string;
     readonly createdAt: number;
+    readonly attachments?: readonly ChatAttachment[];
   }[];
 }): string {
   const formatTs = (value: number, exact = false): string => {
@@ -308,6 +310,15 @@ function formatTranscriptExportMarkdown({
       const when = ` · ${formatTs(msg.createdAt, true)}`;
       const safeBody = redactSecretsForAiPrompt(msg.body).redacted;
       lines.push(`## ${msg.speaker}${when}`, "", safeBody, "");
+      if (msg.attachments && msg.attachments.length > 0) {
+        const attachmentItems = msg.attachments.map(
+          (att) => `${att.kind}: ${att.id}${att.version ? ` (v${att.version})` : ""}`,
+        );
+        lines.push(
+          `_${t("ui.spaces.ChatSpace.pieces_jointes_export")} : ${attachmentItems.join(", ")}_`,
+          "",
+        );
+      }
     }
   }
   return lines.join("\n");
@@ -1475,63 +1486,52 @@ function ScopedChatInner({
       ? (modelSwitchRequest ?? 0) + localModelOpenRequest
       : undefined;
 
-  async function exportCurrentChatMarkdown() {
-    if (
-      threadId === null ||
-      reading.state !== "ready" ||
-      detail === undefined ||
-      exportingMarkdown
-    ) {
-      return;
+  async function collectFullTranscriptMarkdown(): Promise<{
+    readonly title: string;
+    readonly markdown: string;
+  } | null> {
+    if (threadId === null || reading.state !== "ready" || detail === undefined) {
+      return null;
     }
-    setExportError(null);
     let allMessages = detail.messages;
     let allTurns = detail.turns;
     let exportConversation = detail.conversation;
 
     if (hasOlderPages && olderCursor !== null) {
-      setExportingMarkdown(true);
-      try {
-        const olderPages: ReturnType<typeof conversationDetail>[] = [];
-        const seenCursors = new Set<string>();
-        let cursor: string | null = olderCursor;
-        while (cursor !== null) {
-          if (seenCursors.has(cursor)) {
-            throw new Error(t("ui.spaces.ChatSpace.curseur_de_pagination_repete_4e426e"));
-          }
-          seenCursors.add(cursor);
-          const { result } = await transport.executeQuery("GetConversation", {
-            project_id: projectId,
-            payload: {
-              conversation_id: threadId,
-              page_size: CHAT_PAGE_SIZE,
-              opaque_cursor: cursor,
-            },
-          });
-          const page = conversationDetail(result);
-          if (page.conversation.id !== threadId || page.conversation.projectId !== projectId) {
-            throw new Error(t("ui.spaces.ChatSpace.la_conversation_exportee_ne__afdead"));
-          }
-          olderPages.unshift(page);
-          exportConversation = page.conversation;
-          cursor = page.next !== null && page.next.startsWith("tail_before_") ? page.next : null;
+      const olderPages: ReturnType<typeof conversationDetail>[] = [];
+      const seenCursors = new Set<string>();
+      let cursor: string | null = olderCursor;
+      while (cursor !== null) {
+        if (seenCursors.has(cursor)) {
+          throw new Error(t("ui.spaces.ChatSpace.curseur_de_pagination_repete_4e426e"));
         }
-        const mergedMessages = new Map<string, ChatMessage>();
-        const mergedTurns = new Map<string, AssistantTurn>();
-        for (const page of olderPages) {
-          for (const msg of page.messages) mergedMessages.set(msg.id, msg);
-          for (const turn of page.turns) mergedTurns.set(turn.id, turn);
+        seenCursors.add(cursor);
+        const { result } = await transport.executeQuery("GetConversation", {
+          project_id: projectId,
+          payload: {
+            conversation_id: threadId,
+            page_size: CHAT_PAGE_SIZE,
+            opaque_cursor: cursor,
+          },
+        });
+        const page = conversationDetail(result);
+        if (page.conversation.id !== threadId || page.conversation.projectId !== projectId) {
+          throw new Error(t("ui.spaces.ChatSpace.la_conversation_exportee_ne__afdead"));
         }
-        for (const msg of detail.messages) mergedMessages.set(msg.id, msg);
-        for (const turn of detail.turns) mergedTurns.set(turn.id, turn);
-        allMessages = [...mergedMessages.values()];
-        allTurns = [...mergedTurns.values()];
-      } catch {
-        setExportError(t("ui.spaces.ChatSpace.impossible_de_recuperer_tout_8870d7"));
-        return;
-      } finally {
-        setExportingMarkdown(false);
+        olderPages.unshift(page);
+        exportConversation = page.conversation;
+        cursor = page.next !== null && page.next.startsWith("tail_before_") ? page.next : null;
       }
+      const mergedMessages = new Map<string, ChatMessage>();
+      const mergedTurns = new Map<string, AssistantTurn>();
+      for (const page of olderPages) {
+        for (const msg of page.messages) mergedMessages.set(msg.id, msg);
+        for (const turn of page.turns) mergedTurns.set(turn.id, turn);
+      }
+      for (const msg of detail.messages) mergedMessages.set(msg.id, msg);
+      for (const turn of detail.turns) mergedTurns.set(turn.id, turn);
+      allMessages = [...mergedMessages.values()];
+      allTurns = [...mergedTurns.values()];
     }
 
     const turnsByResp = new Map<string, AssistantTurn>();
@@ -1562,14 +1562,47 @@ function ScopedChatInner({
         speaker,
         body: msg.body,
         createdAt: msg.createdAt,
+        attachments: msg.attachments,
       };
     });
-    const md = formatTranscriptExportMarkdown({
+    const markdown = formatTranscriptExportMarkdown({
       title,
       modelLabel: allTurns.at(-1)?.model ?? pinnedProfile?.model ?? null,
       messages,
     });
-    downloadMarkdownFile(`unleash-chat-${sanitizeFilenameSegment(title, "session")}.md`, md);
+    return { title, markdown };
+  }
+
+  async function exportCurrentChatMarkdown() {
+    if (
+      threadId === null ||
+      reading.state !== "ready" ||
+      detail === undefined ||
+      exportingMarkdown
+    ) {
+      return;
+    }
+    setExportError(null);
+    let built: { readonly title: string; readonly markdown: string } | null = null;
+    if (hasOlderPages && olderCursor !== null) {
+      setExportingMarkdown(true);
+    }
+    try {
+      built = await collectFullTranscriptMarkdown();
+    } catch {
+      setExportError(t("ui.spaces.ChatSpace.impossible_de_recuperer_tout_8870d7"));
+      return;
+    } finally {
+      setExportingMarkdown(false);
+    }
+    if (!built) return;
+    const downloaded = downloadMarkdownFile(
+      `unleash-chat-${sanitizeFilenameSegment(built.title, "session")}.md`,
+      built.markdown,
+    );
+    if (!downloaded) {
+      setExportError(t("ui.spaces.ChatSpace.export_telechargement_echoue"));
+    }
   }
 
   return (
@@ -2060,31 +2093,23 @@ function ScopedChatInner({
                     onPress={() => {
                       if (damPublishBusy) return;
                       setDamPublishBusy(true);
-                      const title = conversation ? conversationLabel(conversation) : "Conversation";
-                      const markdown = formatTranscriptExportMarkdown({
-                        title,
-                        modelLabel: detail.turns.at(-1)?.model ?? null,
-                        messages: detail.messages.map((m) => ({
-                          speaker:
-                            m.author === "assistant" || m.author === "agent"
-                              ? "Assistant"
-                              : m.author,
-                          body: m.body,
-                          createdAt: m.createdAt,
-                        })),
-                      });
+                      setExportError(null);
                       const wsSlug = runtime.dataWorkspaceScope?.slug ?? projectId ?? "default";
                       const suiteCtx = resolveOvptSuiteContext({ currentApp: "unleash" });
                       const scribeBase = runtime.scribePublicUrl ?? suiteCtx.byId.scribe ?? null;
-                      void publishArtifactToDam({
-                        dam_workspace_id: wsSlug,
-                        title,
-                        format: "md",
-                        content_markdown: markdown,
-                        open_in_scribe: true,
-                      })
-                        .then((result) => {
+                      void (async () => {
+                        try {
+                          const built = await collectFullTranscriptMarkdown();
+                          if (!built) return;
+                          const result = await publishArtifactToDam({
+                            dam_workspace_id: wsSlug,
+                            title: built.title,
+                            format: "md",
+                            content_markdown: built.markdown,
+                            open_in_scribe: true,
+                          });
                           const scribeUrl = buildUnleashToScribeDeepLink(scribeBase, {
+                            ...(result.asset_id ? { docId: result.asset_id } : {}),
                             action: "publish",
                             query: result.title,
                             workspace: result.dam_workspace_id,
@@ -2097,10 +2122,21 @@ function ScopedChatInner({
                                 : t("m321.dam.publishedFallback"),
                             scribeUrl,
                           });
-                        })
-                        .finally(() => {
+                        } catch (error) {
+                          if (error instanceof SuiteBridgeConflictError) {
+                            setDamPublishStatus({
+                              text: t("m321.dam.conflictError"),
+                              scribeUrl: null,
+                            });
+                          } else {
+                            setExportError(
+                              t("ui.spaces.ChatSpace.impossible_de_recuperer_tout_8870d7"),
+                            );
+                          }
+                        } finally {
                           setDamPublishBusy(false);
-                        });
+                        }
+                      })();
                     }}
                   >
                     {damPublishBusy ? t("m321.dam.publishing") : t("m321.dam.publishAndScribe")}

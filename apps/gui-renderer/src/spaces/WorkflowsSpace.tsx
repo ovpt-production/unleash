@@ -26,6 +26,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 type WorkflowView = "runs" | "drafts" | "automations" | "timeline";
 
@@ -524,7 +525,7 @@ export function WorkflowsSpace({
             </Button>
           </div>
           {!readOnlySession ? (
-            <details
+            <UiDisclosure
               className="ovpt-disclosure workflow-start-disclosure"
               data-testid="workflow-start-choices-disclosure"
               open={startChoicesOpen}
@@ -532,15 +533,15 @@ export function WorkflowsSpace({
                 setStartChoicesOpen(event.currentTarget.open);
               }}
             >
-              <summary data-testid="workflows-disclosure-demarrer-un-nouveau-workflow">
+              <UiDisclosureSummary data-testid="workflows-disclosure-demarrer-un-nouveau-workflow">
                 {t("ui.spaces.WorkflowsSpace.demarrer_un_nouveau_workflow_e59a0a")}
-              </summary>
+              </UiDisclosureSummary>
               <WorkflowStartChoices
                 activeMode="neutral"
                 onIntent={describe}
                 onTemplate={templates}
               />
-            </details>
+            </UiDisclosure>
           ) : null}
         </div>
       ) : (

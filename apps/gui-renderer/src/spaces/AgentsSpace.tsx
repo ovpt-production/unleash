@@ -35,6 +35,7 @@ import {
 import { isOrchestrationCommandLocked, useOrchestrationCommand } from "./useOrchestrationCommand";
 import "./orchestrationSpaces.css";
 import { useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
 const TERMINAL_INVOCATION_STATES = new Set(["completed", "failed", "cancelled"]);
@@ -542,15 +543,15 @@ export function AgentsSpace({
         <div>
           <strong>{t("ui.spaces.AgentsSpace.l_action_a_ete_refusee_par_l_d0aade")}</strong>
           <p>{t("ui.spaces.AgentsSpace.verifiez_les_parametres_choi_d6f13d")}</p>
-          <details className="ovpt-disclosure space-muted">
-            <summary data-testid="agents-disclosure-details-du-refus">
+          <UiDisclosure className="ovpt-disclosure space-muted">
+            <UiDisclosureSummary data-testid="agents-disclosure-details-du-refus">
               {t("ui.spaces.AgentsSpace.details_du_refus_0bad8b")}
-            </summary>
+            </UiDisclosureSummary>
             <p>{command.state.message}</p>
             <p>
               {command.state.code} · {command.state.operation}
             </p>
-          </details>
+          </UiDisclosure>
         </div>
       </div>
     ) : (

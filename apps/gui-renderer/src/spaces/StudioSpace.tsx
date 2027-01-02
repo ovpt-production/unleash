@@ -55,6 +55,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, useI18n, createLocalizedMap } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 type RegistryEntry = {
   readonly id: string;
@@ -1683,7 +1684,7 @@ export function StudioSpace({
                       />
                     ) : null}
                     {isRoleDraft ? (
-                      <details
+                      <UiDisclosure
                         className="catalog-details"
                         open={lifecycleOpen}
                         data-testid={`role-draft-lifecycle-${entry.aggregateId}`}
@@ -1691,9 +1692,9 @@ export function StudioSpace({
                           setOpenRoleLifecycleKey(event.currentTarget.open ? key : null);
                         }}
                       >
-                        <summary data-testid="studio-disclosure-valider-et-publier">
+                        <UiDisclosureSummary data-testid="studio-disclosure-valider-et-publier">
                           {t("ui.spaces.StudioSpace.valider_et_publier_714b57")} {entry.id}
-                        </summary>
+                        </UiDisclosureSummary>
                         <div className="catalog-details-body">
                           <CatalogSteps
                             label={t("ui.spaces.StudioSpace.etapes_de_publication_du_rol_2094a9", {
@@ -1791,7 +1792,7 @@ export function StudioSpace({
                             </Button>
                           </div>
                         </div>
-                      </details>
+                      </UiDisclosure>
                     ) : null}
                   </>
                 ) : null}

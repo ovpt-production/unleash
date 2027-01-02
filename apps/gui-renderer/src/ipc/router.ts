@@ -187,6 +187,7 @@ function stripBasePath(pathname: string, basePath: string): string {
 const RESERVED_WORKFLOW_SEGMENTS: ReadonlySet<string> = new Set([
   "runs",
   "drafts",
+  "automations",
   "new",
   "timeline",
   "item",
@@ -253,7 +254,12 @@ function buildRelativeCanonicalPath(route: {
       if (subView === "runs") {
         return itemId ? buildItemSegments("/workflows/runs", itemId) : "/workflows/runs";
       }
-      if (subView === "drafts" || subView === "new" || subView === "timeline") {
+      if (
+        subView === "drafts" ||
+        subView === "automations" ||
+        subView === "new" ||
+        subView === "timeline"
+      ) {
         return `/workflows/${subView}`;
       }
       return itemId
@@ -348,7 +354,12 @@ function parseSegments(
         }
         return { destination: "workflows", itemId: runId, subView: "runs", usedAlias };
       }
-      if (secondLower === "drafts" || secondLower === "new" || secondLower === "timeline") {
+      if (
+        secondLower === "drafts" ||
+        secondLower === "automations" ||
+        secondLower === "new" ||
+        secondLower === "timeline"
+      ) {
         if (tail.length > 1) {
           return null;
         }
@@ -616,6 +627,16 @@ export function formatUnleashPageTitle(destination?: Destination | null): string
 /**
  * AUI-3451 : préserve le paramètre `?demo=...` entre navigation ordinaire et liens `href` du rail.
  */
+const PRESERVED_NAV_QUERY_KEYS = [
+  "demo",
+  "lang",
+  "from",
+  "action",
+  "inspect",
+  "ws",
+  "return",
+] as const;
+
 export function readDemoPreserveQuery(search?: string | null): URLSearchParams | undefined {
   const rawSearch =
     search !== undefined && search !== null
@@ -627,13 +648,16 @@ export function readDemoPreserveQuery(search?: string | null): URLSearchParams |
     return undefined;
   }
   const current = new URLSearchParams(rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch);
-  const demo = current.get("demo");
-  if (!demo) {
-    return undefined;
-  }
   const preserved = new URLSearchParams();
-  preserved.set("demo", demo);
-  return preserved;
+  let hasAny = false;
+  for (const key of PRESERVED_NAV_QUERY_KEYS) {
+    const value = current.get(key);
+    if (value) {
+      preserved.set(key, value);
+      hasAny = true;
+    }
+  }
+  return hasAny ? preserved : undefined;
 }
 
 export type RestoredRouteTarget = {

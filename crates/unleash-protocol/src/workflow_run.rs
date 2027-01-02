@@ -332,6 +332,14 @@ impl TryFrom<WireObject<RawRunPage>> for RunPage {
         if raw.items.len() > usize::from(MAX_RUN_PAGE_SIZE) {
             return Err("items exceed the ListRuns page size limit");
         }
+        let unsorted_or_duplicate = raw
+            .items
+            .iter()
+            .zip(raw.items.iter().skip(1))
+            .any(|(earlier, later)| earlier.run_id.as_uuid() >= later.run_id.as_uuid());
+        if unsorted_or_duplicate {
+            return Err("items must be strictly sorted by ascending run_id without duplicates");
+        }
         if let Some(cursor) = raw.next_cursor.as_deref() {
             if raw.items.is_empty() {
                 return Err("next_cursor must be null for an empty page");

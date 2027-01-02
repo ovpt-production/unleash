@@ -54,6 +54,13 @@ pub enum AnthropicOutcome {
         /// Observed cumulative token counters.
         usage: AnthropicUsage,
     },
+    /// Completed transport turn carrying neither non-blank text nor tool proposals.
+    Empty {
+        /// Observed stop reason.
+        stop: StopReason,
+        /// Observed cumulative token counters.
+        usage: AnthropicUsage,
+    },
     /// Provider classified this result as a refusal.
     Refusal {
         /// Provider explanation if present.
@@ -608,11 +615,15 @@ impl AnthropicStream {
                     Some(ModelOutcome::Success { tools, .. })
                         if tools.iter().all(|tool| tool.arguments.is_object()) =>
                     {
-                        AnthropicOutcome::Success {
-                            text,
-                            tools,
-                            stop,
-                            usage,
+                        if text.trim().is_empty() && tools.is_empty() {
+                            AnthropicOutcome::Empty { stop, usage }
+                        } else {
+                            AnthropicOutcome::Success {
+                                text,
+                                tools,
+                                stop,
+                                usage,
+                            }
                         }
                     }
                     Some(ModelOutcome::Success { .. } | ModelOutcome::InvalidSchema) => {

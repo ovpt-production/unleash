@@ -1598,23 +1598,27 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
 
     fn read_projection<'p>(&'p self, path: &ProjectionPath) -> ProjectionRead<'p> {
         let raw = path.as_str().strip_prefix('/').unwrap_or("");
-        let (root_seg, suffix) = raw.split_once('/').unwrap_or((raw, ""));
+        let (root_seg, suffix) = match raw.split_once('/') {
+            Some((head, rest)) => (head, Some(rest)),
+            None => (raw, None),
+        };
         let base: Option<&Value> = match (path.root(), root_seg) {
             (Root::Input, "input") => {
                 // Une révision active dessert la boucle et ses conditions, même en cas
                 // de réutilisation des paramètres d'un export antérieur.
                 if let Some(inputs) = self.pinned_inputs_value.as_ref()
                     && !(self.has_automation_rows
-                        && (suffix == "rows" || suffix.starts_with("rows/")))
+                        && (suffix == Some("rows")
+                            || suffix.is_some_and(|s| s.starts_with("rows/"))))
                 {
-                    if suffix.is_empty() {
+                    let Some(rel) = suffix else {
                         return ProjectionRead::Present(inputs);
-                    }
-                    if let Some(val) = resolve_json_pointer(inputs, suffix) {
+                    };
+                    if let Some(val) = resolve_json_pointer(inputs, rel) {
                         return ProjectionRead::Present(val);
                     }
                 }
-                if suffix == "rows" {
+                if suffix == Some("rows") {
                     // Sans révision ni lignes externes, les entrées épinglées font foi.
                     if self.pinned_inputs_value.is_some()
                         && !self.has_automation_rows
@@ -1624,7 +1628,7 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
                     }
                     return ProjectionRead::Present(&self.top_items_value);
                 }
-                if let Some(sub) = suffix.strip_prefix("rows/") {
+                if let Some(sub) = suffix.and_then(|s| s.strip_prefix("rows/")) {
                     return resolve_json_pointer(&self.top_items_value, sub)
                         .map_or(ProjectionRead::Absent, ProjectionRead::Present);
                 }
@@ -1635,10 +1639,10 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
             }
             (Root::Facts, "facts") => {
                 if let Some(facts) = self.admitted_facts_value.as_ref() {
-                    if suffix.is_empty() {
+                    let Some(rel) = suffix else {
                         return ProjectionRead::Present(facts);
-                    }
-                    if let Some(val) = resolve_json_pointer(facts, suffix) {
+                    };
+                    if let Some(val) = resolve_json_pointer(facts, rel) {
                         return ProjectionRead::Present(val);
                     }
                 }
@@ -1646,24 +1650,36 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
             }
             (Root::Facts, _) => return ProjectionRead::Unknown,
             (Root::Items, "items") => {
-                let (loop_id, rest) = suffix.split_once('/').unwrap_or((suffix, ""));
+                let Some(rel) = suffix else {
+                    return ProjectionRead::Absent;
+                };
+                let (loop_id, rest) = match rel.split_once('/') {
+                    Some((id, sub)) => (id, Some(sub)),
+                    None => (rel, None),
+                };
                 let Some(scope_val) = self.item_scopes.get(loop_id) else {
                     return ProjectionRead::Absent;
                 };
-                if rest.is_empty() {
+                let Some(sub) = rest else {
                     return ProjectionRead::Present(scope_val);
-                }
-                resolve_json_pointer(scope_val, rest)
+                };
+                resolve_json_pointer(scope_val, sub)
             }
             (Root::Results, "results") => {
-                let (node_id, rest) = suffix.split_once('/').unwrap_or((suffix, ""));
+                let Some(rel) = suffix else {
+                    return ProjectionRead::Absent;
+                };
+                let (node_id, rest) = match rel.split_once('/') {
+                    Some((id, sub)) => (id, Some(sub)),
+                    None => (rel, None),
+                };
                 let Some(res_val) = self.results.get(node_id) else {
                     return ProjectionRead::Absent;
                 };
-                if rest.is_empty() {
+                let Some(sub) = rest else {
                     return ProjectionRead::Present(res_val);
-                }
-                resolve_json_pointer(res_val, rest)
+                };
+                resolve_json_pointer(res_val, sub)
             }
             _ => None,
         };
@@ -2691,9 +2707,30 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
         scope_key: &str,
         key: &str,
     ) -> Result<Value, AutomationError> {
-        let outcome = self
+        let outcome = match self
             .action_port
-            .execute_item_with_key(leaf_id, item_index, item, scope_key, key)?;
+            .execute_item_with_key(leaf_id, item_index, item, scope_key, key)
+        {
+            Ok(outcome) => outcome,
+            Err(AutomationError::UnresolvedEffect { effect_key }) => {
+                self.effect_barrier
+                    .mark_unknown_with_alias(key, &effect_key);
+                return Err(AutomationError::UnresolvedEffect { effect_key });
+            }
+            Err(AutomationError::BusinessPostconditionFailed {
+                detail,
+                locked_effect_key,
+            }) => {
+                if let Some(logical) = &locked_effect_key {
+                    self.effect_barrier.mark_unknown_with_alias(key, logical);
+                }
+                return Err(AutomationError::BusinessPostconditionFailed {
+                    detail,
+                    locked_effect_key,
+                });
+            }
+            Err(other) => return Err(other),
+        };
 
         // R1 : évaluer EffectStatus::Unknown puis mutation_count > 0 AVANT validate_target_observation.
         if let EffectStatus::Unknown { effect_key } = outcome.effect {
@@ -2751,16 +2788,24 @@ impl<A: ReplayActionPort> ReplayAstContext<'_, A> {
 }
 
 fn resolve_json_pointer<'a>(root: &'a Value, suffix: &str) -> Option<&'a Value> {
-    if suffix.is_empty() {
-        return Some(root);
-    }
     let mut cur = root;
     for raw_seg in suffix.split('/') {
         let seg = raw_seg.replace("~1", "/").replace("~0", "~");
         match cur {
             Value::Object(map) => cur = map.get(&seg)?,
             Value::Array(arr) => {
-                let idx = seg.parse::<usize>().ok()?;
+                let idx = if seg == "0" {
+                    0
+                } else {
+                    let bytes = seg.as_bytes();
+                    if bytes.first().is_some_and(|b| matches!(b, b'1'..=b'9'))
+                        && bytes.iter().all(u8::is_ascii_digit)
+                    {
+                        seg.parse::<usize>().ok()?
+                    } else {
+                        return None;
+                    }
+                };
                 cur = arr.get(idx)?;
             }
             _ => return None,
@@ -2771,7 +2816,17 @@ fn resolve_json_pointer<'a>(root: &'a Value, suffix: &str) -> Option<&'a Value> 
 
 fn validate_target_observation(target: &TargetObservation) -> Result<(), AutomationError> {
     match target {
-        TargetObservation::UniqueMatch { .. } => Ok(()),
+        TargetObservation::UniqueMatch {
+            target_id,
+            business_identity,
+        } => {
+            if target_id.trim().is_empty() || business_identity.trim().is_empty() {
+                return Err(AutomationError::TargetMissing {
+                    target: "target_id/business_identity".to_owned(),
+                });
+            }
+            Ok(())
+        }
         TargetObservation::Missing => Err(AutomationError::TargetMissing {
             target: "selector".to_owned(),
         }),
@@ -3258,7 +3313,11 @@ fn resolve_compare_columns(
         }
     }
     if !config.compare_columns.is_empty() || !config.amount_columns.is_empty() {
-        return Ok(unique_columns(&config.compare_columns));
+        let amount_set: BTreeSet<&str> = config.amount_columns.iter().map(String::as_str).collect();
+        return Ok(unique_columns(&config.compare_columns)
+            .into_iter()
+            .filter(|col| !amount_set.contains(col.as_str()))
+            .collect());
     }
     let right_set: BTreeSet<&str> = right.headers.iter().map(String::as_str).collect();
     let common: Vec<String> = left

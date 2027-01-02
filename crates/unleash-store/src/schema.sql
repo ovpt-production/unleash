@@ -262,7 +262,7 @@ CREATE TABLE capacity_pools (
     revision INTEGER NOT NULL CHECK (revision >= 0),
     UNIQUE (pool_kind, scope_key, unit),
     CHECK (requested_limit <= hard_limit AND effective_limit <= hard_limit),
-    CHECK ((pool_kind = 'execution' AND hard_limit = 50 AND requested_limit BETWEEN 1 AND 50 AND effective_limit BETWEEN 1 AND 50 AND control_reserve_mode IS NOT NULL AND control_reserved_units IS NOT NULL AND control_burst_limit >= 1 AND checkpoint_escalation_s BETWEEN 10 AND 600)
+    CHECK ((pool_kind = 'execution' AND hard_limit = 50 AND requested_limit BETWEEN 1 AND 50 AND effective_limit BETWEEN 1 AND 50 AND control_reserve_mode IS NOT NULL AND control_reserved_units IS NOT NULL AND control_reserved_units >= 1 AND control_reserved_units <= MAX(1, requested_limit / 2) AND (control_reserve_mode != 'hard' OR requested_limit >= 2) AND control_burst_limit IS NOT NULL AND control_burst_limit >= 1 AND checkpoint_escalation_s IS NOT NULL AND checkpoint_escalation_s BETWEEN 10 AND 600)
         OR (pool_kind != 'execution' AND control_reserve_mode IS NULL AND control_reserved_units IS NULL AND control_burst_limit IS NULL AND checkpoint_escalation_s IS NULL))
 ) STRICT;
 
@@ -1064,7 +1064,7 @@ CREATE TABLE replay_workers (
     wait_reason TEXT,
     admission_class TEXT CHECK (admission_class IS NULL OR admission_class = 'work'),
     revision INTEGER NOT NULL CHECK (revision >= 0), queued_at_ms INTEGER,
-    CHECK (state NOT IN ('queued', 'admitted', 'running', 'checkpointing', 'reconciling') OR admission_class = 'work')
+    CHECK (state NOT IN ('queued', 'admitted', 'running', 'checkpointing', 'reconciling') OR (admission_class IS NOT NULL AND admission_class = 'work'))
 ) STRICT;
 
 CREATE TABLE resource_fences (

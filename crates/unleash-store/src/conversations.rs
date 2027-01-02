@@ -1119,7 +1119,7 @@ pub(crate) fn tx_send_human_message(
     )? {
         let message_id = parse_prefixed_uuid(receipt.result_ref.as_deref(), "message:")?;
         let message = read_message_conn(tx, message_id)?;
-        let conversation = read_conversation_conn(tx, message.conversation_id)?;
+        let conversation = replayed_conversation_snapshot(tx, &message, &receipt)?;
         return Ok(SendHumanMessageResult {
             receipt,
             conversation,
@@ -2378,7 +2378,7 @@ fn read_conversation_detail_conn(
                 scheduled_invocation_id, causation_event_id, command_receipt_id, created_at_ms
            FROM conversation_messages
           WHERE conversation_id = ?1
-          ORDER BY created_at_ms ASC, message_id ASC
+          ORDER BY created_at_ms ASC, rowid ASC
           LIMIT ?2 OFFSET ?3",
     )?;
     let messages = stmt
@@ -2426,7 +2426,7 @@ fn read_conversation_tail_conn(
                 scheduled_invocation_id, causation_event_id, command_receipt_id, created_at_ms
            FROM conversation_messages
           WHERE conversation_id = ?1
-          ORDER BY created_at_ms ASC, message_id ASC
+          ORDER BY created_at_ms ASC, rowid ASC
           LIMIT ?2 OFFSET ?3",
     )?;
     let messages = stmt
@@ -2520,9 +2520,9 @@ fn search_conversations_conn(
     let miss = query.mission_id.map(|id| id.to_string());
 
     let total: i64 = conn.query_row(
-        "SELECT COUNT(*)
+        "WITH matched_body_messages AS (SELECT * FROM conversation_messages WHERE body_text LIKE ?3 ESCAPE '\\') SELECT COUNT(*)
            FROM conversations c
-           LEFT JOIN conversation_messages m ON m.conversation_id = c.conversation_id
+           LEFT JOIN matched_body_messages m ON m.conversation_id = c.conversation_id
           WHERE (?1 IS NULL OR c.project_id = ?1)
             AND (?2 IS NULL OR c.mission_id = ?2)
             AND (c.title LIKE ?3 ESCAPE '\\' OR COALESCE(m.body_text, '') LIKE ?3 ESCAPE '\\')",
@@ -2531,13 +2531,13 @@ fn search_conversations_conn(
     )?;
 
     let mut stmt = conn.prepare(
-        "SELECT c.conversation_id, m.message_id
+        "WITH matched_body_messages AS (SELECT * FROM conversation_messages WHERE body_text LIKE ?3 ESCAPE '\\') SELECT c.conversation_id, m.message_id
            FROM conversations c
-           LEFT JOIN conversation_messages m ON m.conversation_id = c.conversation_id
+           LEFT JOIN matched_body_messages m ON m.conversation_id = c.conversation_id
           WHERE (?1 IS NULL OR c.project_id = ?1)
             AND (?2 IS NULL OR c.mission_id = ?2)
             AND (c.title LIKE ?3 ESCAPE '\\' OR COALESCE(m.body_text, '') LIKE ?3 ESCAPE '\\')
-          ORDER BY COALESCE(m.created_at_ms, c.updated_at_ms) DESC, c.conversation_id ASC
+          ORDER BY COALESCE(m.created_at_ms, c.updated_at_ms) DESC, c.conversation_id ASC, m.message_id ASC
           LIMIT ?4 OFFSET ?5",
     )?;
     let pairs: Vec<(String, Option<String>)> = stmt
@@ -3406,6 +3406,18 @@ pub(crate) fn parse_prefixed_uuid(raw: Option<&str>, prefix: &str) -> Result<Uui
         ))
     })?;
     parse_uuid(rest)
+}
+
+fn replayed_conversation_snapshot(
+    tx: &Transaction<'_>,
+    message: &ConversationMessageRecord,
+    receipt: &CommandReceipt,
+) -> Result<ConversationRecord, StoreError> {
+    let mut conversation = read_conversation_conn(tx, message.conversation_id)?;
+    conversation.revision = receipt.new_revision;
+    conversation.updated_at_ms = message.created_at_ms;
+    conversation.last_message_preview = message.body_text.chars().take(160).collect();
+    Ok(conversation)
 }
 
 #[cfg(test)]

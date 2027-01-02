@@ -17,7 +17,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::de::{self, Deserializer};
@@ -780,6 +780,7 @@ impl GeminiGenerateRequestBody {
             }
         }
         let mut total_decls = 0_usize;
+        let mut seen_decl_names = BTreeSet::new();
         if let Some(tools) = &self.tools {
             for tool in tools {
                 total_decls = total_decls.saturating_add(tool.function_declarations.len());
@@ -787,7 +788,11 @@ impl GeminiGenerateRequestBody {
                     return Err(StreamError::LimitExceeded);
                 }
                 for decl in &tool.function_declarations {
-                    if decl.name.trim().is_empty() || decl.name.len() > 256 {
+                    let trimmed_name = decl.name.trim();
+                    if trimmed_name.is_empty()
+                        || decl.name.len() > 256
+                        || !seen_decl_names.insert(trimmed_name)
+                    {
                         return Err(StreamError::InvalidContract);
                     }
                     if let Some(schema) = &decl.parameters {
@@ -898,6 +903,39 @@ pub struct GeminiUsage {
 }
 
 impl GeminiUsage {
+    /// Verifies internal coherence of reported cumulative token counters:
+    /// - `cached_content_tokens <= prompt_tokens` when both are reported;
+    /// - `total_tokens >= prompt_tokens + candidates_tokens + thoughts_tokens` (without overflow)
+    ///   and `total_tokens >= cached_content_tokens` when `total_tokens` is reported.
+    #[must_use]
+    pub fn is_coherent(&self) -> bool {
+        if let (Some(prompt), Some(cached)) = (self.prompt_tokens, self.cached_content_tokens)
+            && cached > prompt
+        {
+            return false;
+        }
+        if let Some(total) = self.total_tokens {
+            let Some(min_total) = self
+                .prompt_tokens
+                .unwrap_or(0)
+                .checked_add(self.candidates_tokens.unwrap_or(0))
+                .and_then(|sum| sum.checked_add(self.thoughts_tokens.unwrap_or(0)))
+            else {
+                return false;
+            };
+            if total < min_total {
+                return false;
+            }
+            if self
+                .cached_content_tokens
+                .is_some_and(|cached| total < cached)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     fn update(&mut self, wire: &WireUsageMetadata) -> Result<(), StreamError> {
         fn monotonic(old: &mut Option<u64>, new: Option<u64>) -> Result<(), StreamError> {
             if let Some(value) = new {
@@ -914,6 +952,9 @@ impl GeminiUsage {
         monotonic(&mut next.cached_content_tokens, wire.cached_content)?;
         monotonic(&mut next.thoughts_tokens, wire.thoughts)?;
         monotonic(&mut next.total_tokens, wire.total)?;
+        if !next.is_coherent() {
+            return Err(StreamError::InvalidEvent);
+        }
         *self = next;
         Ok(())
     }
@@ -951,6 +992,15 @@ pub enum GeminiOutcome {
         /// Schema-validated tool proposals (require separate broker authorization).
         tool_calls: Vec<ToolProposal>,
         /// Captured opaque `thoughtSignature` tokens for multi-tool turn replay.
+        thought_signatures: Vec<GeminiThoughtSignature>,
+        /// Observed cumulative usage metadata.
+        usage: GeminiUsage,
+        /// Reported `modelVersion`, if present.
+        model_version: Option<String>,
+    },
+    /// Completed generation (`finishReason == "STOP"`) carrying neither non-blank text nor tool proposals.
+    Empty {
+        /// Captured opaque `thoughtSignature` tokens, if any.
         thought_signatures: Vec<GeminiThoughtSignature>,
         /// Observed cumulative usage metadata.
         usage: GeminiUsage,
@@ -1219,16 +1269,28 @@ impl GeminiStream {
         wire: WireGenerateContentResponse,
         deltas: &mut Vec<GeminiStreamDelta>,
     ) -> Result<(), StreamError> {
+        if let Some(version) = &wire.model_version
+            && (!is_valid_reported_model(version)
+                || self
+                    .model_version
+                    .as_deref()
+                    .is_some_and(|known| known != version))
+        {
+            return Err(StreamError::InvalidEvent);
+        }
+        if let Some(resp_id) = &wire.response_id
+            && (!is_valid_response_id(resp_id)
+                || self
+                    .response_id
+                    .as_deref()
+                    .is_some_and(|known| known != resp_id))
+        {
+            return Err(StreamError::InvalidEvent);
+        }
         if let Some(version) = wire.model_version {
-            if !is_valid_reported_model(&version) {
-                return Err(StreamError::InvalidEvent);
-            }
             self.model_version = Some(version);
         }
         if let Some(resp_id) = wire.response_id {
-            if !is_valid_response_id(&resp_id) {
-                return Err(StreamError::InvalidEvent);
-            }
             self.response_id = Some(resp_id);
         }
         if let Some(usage_meta) = &wire.usage_metadata {
@@ -1400,6 +1462,13 @@ impl GeminiStream {
                 if let Some(detail) = &self.schema_violation {
                     return Ok(GeminiOutcome::InvalidSchema {
                         detail: detail.clone(),
+                        usage,
+                        model_version,
+                    });
+                }
+                if self.text.trim().is_empty() && self.tool_calls.is_empty() {
+                    return Ok(GeminiOutcome::Empty {
+                        thought_signatures: self.thought_signatures.clone(),
                         usage,
                         model_version,
                     });

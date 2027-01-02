@@ -5,6 +5,23 @@
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
+# Charge optionnellement `.env` (profils `examples/env/*.env.example`) sans écraser
+# les variables déjà transmises via l'environnement ou en argument de ligne de commande `make`.
+DOTENV_FILE ?= $(CURDIR)/.env
+ifneq ($(wildcard $(DOTENV_FILE)),)
+_DOTENV_KEYS := $(shell python3 -B -c 'import re, sys; from pathlib import Path; pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*="); print(" ".join(dict.fromkeys(m.group(1) for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if (m := pat.match(line)))))' "$(DOTENV_FILE)")
+define _LOAD_DOTENV_VAR
+ifeq ($$(origin $(1)),undefined)
+_DOTENV_VAL := $$(shell python3 -B -c 'import os, re, sys; from pathlib import Path; p, k = sys.argv[1], sys.argv[2]; pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)"); raw = next((m.group(2).strip() for line in reversed(Path(p).read_text(encoding="utf-8").splitlines()) if (m := pat.match(line)) and m.group(1) == k), ""); sq, dq, hsh, dlr = chr(39), chr(34), chr(35), chr(36); is_sq = len(raw) >= 2 and raw[0] == sq and raw[-1] == sq; v = raw[1:-1] if (is_sq or (len(raw) >= 2 and raw[0] == dq and raw[-1] == dq)) else raw.split(" " + hsh, 1)[0].strip(); v = v.replace(dlr + "{HOME}", os.environ.get("HOME", "")) if not is_sq else v; sys.stdout.write(v)' "$(DOTENV_FILE)" "$(1)")
+ifneq ($$(value _DOTENV_VAL),)
+$(1) := $$(value _DOTENV_VAL)
+export $(1)
+endif
+endif
+endef
+$(foreach _k,$(_DOTENV_KEYS),$(eval $(call _LOAD_DOTENV_VAR,$(_k))))
+endif
+
 # Variables surchargables
 DATA_ROOT       ?= $(HOME)/.unleash-dev
 WEB_PORT        ?= 7432
@@ -46,7 +63,7 @@ help: ## Affiche l'aide groupée (1 écran)
 	@echo "  make up-tui         Démarre unleashd et ouvre la TUI Ratatui"
 	@echo "  make up-web-docker  Démarre la stack Web SQLite Docker (127.0.0.1:$(DOCKER_WEB_PORT))"
 	@echo "  make up-oidc        Démarre la stack OIDC Keycloak (requiert OVTP_OPS_DIR)"
-	@echo "  make up-mysql       Affiche frontière ADR-21 & valide barrière MySQL V1"
+	@echo "  make up-mysql       Vérifie la barrière fail-closed MySQL V1 (ADR-21 ; SQLite WAL actif)"
 	@echo "  make up-nats        Démarre SSE /api/v1/events & qualifie ADR-26 worker-missions.v2"
 	@echo "  make up-guard       Lance Unleash sous garde GuardPort v1.1 (allow/deny/approval_v1)"
 	@echo "  make k8s-dry-run    Valide manifests Kustomize dev/qa (--dry-run=server si KUBECONFIG)"

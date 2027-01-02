@@ -41,6 +41,7 @@ import {
 } from "../components/workflows/workflowTierPresets";
 import {
   parseWorkflowSource,
+  disambiguateWorkflowAccessibleNames,
   workflowAccessibleName,
   workflowLabel,
   workflowStateLabel,
@@ -74,6 +75,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 const CATALOG_PAGE_SIZE = 60;
 
@@ -421,6 +423,33 @@ function decodeWorkflowValidationReport(
   };
 }
 
+const MAX_EXPECTED_PREV_VERSION = 4_294_967_295;
+
+function isValidExpectedPrevVersion(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_EXPECTED_PREV_VERSION;
+}
+
+function isValidWorkflowPublishId(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith(".") || trimmed.endsWith(".") || trimmed.includes("..")) {
+    return false;
+  }
+  return trimmed.split(".").every((segment) => segment.length > 0 && !/\s/.test(segment));
+}
+
+function extractWorkflowValidationReportId(
+  receipt: { readonly result_ref?: string | null; readonly aggregate_id: string },
+  fallbackId: string,
+): string {
+  const rawRef = receipt.result_ref?.trim() ?? "";
+  const stripped = rawRef.startsWith("workflow-validation:")
+    ? rawRef.slice("workflow-validation:".length).trim()
+    : rawRef;
+  if (isValidUuid(stripped)) return stripped;
+  if (isValidUuid(receipt.aggregate_id)) return receipt.aggregate_id;
+  return fallbackId;
+}
+
 function decodeWorkflowSimulationView(value: unknown, fallbackId: string): WorkflowSimulationView {
   const rec = asRecord(value);
   const traceRec = asOptionalRecord(rec.trace);
@@ -447,7 +476,7 @@ function decodeWorkflowSimulationView(value: unknown, fallbackId: string): Workf
     : [];
   return {
     simulationId: readOptionalString(rec, "simulation_id") ?? fallbackId,
-    resultStatus: readString(rec, "result_status", "completed"),
+    resultStatus: readOptionalString(rec, "result_status") ?? "unknown",
     completionSatisfied,
     failureCode,
     exploredPathsCount: readNumber(rec, "explored_paths_count", 0),
@@ -658,6 +687,20 @@ function WorkflowActionConfirmModal({
     }
     return undefined;
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose, open]);
 
   if (!open) return null;
 
@@ -886,6 +929,9 @@ export function WorkflowDraftsSection({
   const [expectedPrevVersion, setExpectedPrevVersion] = useState(
     () => initialSnapshot?.expectedPrevVersion ?? 0,
   );
+  const projectScopeRef = useRef(activeProject);
+  projectScopeRef.current = activeProject;
+  const oneClickLockRef = useRef(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [confirmCancelRunId, setConfirmCancelRunId] = useState<string | null>(null);
   const [validationReport, setValidationReport] = useState<WorkflowValidationReportView | null>(
@@ -1473,6 +1519,9 @@ export function WorkflowDraftsSection({
         const simId = receipt.result_ref?.startsWith("workflow-simulation:")
           ? receipt.result_ref.slice("workflow-simulation:".length).trim()
           : "";
+        const expectedSimId =
+          simId || (isValidUuid(receipt.aggregate_id) ? receipt.aggregate_id : "");
+        const expectedValId = validationReportId.trim();
         setSimulationReadError(null);
         setSimulationView(null);
         const currentDraftId = latestDraftIdRef.current;
@@ -1487,6 +1536,19 @@ export function WorkflowDraftsSection({
                 draftEpoch.current === simulationEpoch &&
                 simulationFixtureEpochRef.current === capturedFixtureEpoch
               ) {
+                const simRec = asRecord(resp.result);
+                const respSimId = readOptionalString(simRec, "simulation_id");
+                const respProjectId = readOptionalString(simRec, "project_id");
+                const respDraftId = readOptionalString(simRec, "draft_id");
+                const respValId = readOptionalString(simRec, "validation_report_id");
+                if (
+                  (expectedSimId && respSimId !== null && respSimId !== expectedSimId) ||
+                  (respProjectId !== null && respProjectId !== activeProject) ||
+                  (respDraftId !== null && respDraftId !== currentDraftId) ||
+                  (expectedValId && respValId !== null && respValId !== expectedValId)
+                ) {
+                  throw new Error("La trace de simulation ne correspond pas à la demande.");
+                }
                 setSimulationView(
                   decodeWorkflowSimulationView(resp.result, simId || currentDraftId),
                 );
@@ -1671,8 +1733,8 @@ export function WorkflowDraftsSection({
     validationReport?.draftRevision === draftRevision &&
     validationReport.status === "valid" &&
     validationReport.validationReportId === validationReportId.trim() &&
-    (!validationReport.normalizedDigest ||
-      validationReport.normalizedDigest === normalizedDigest.trim());
+    Boolean(validationReport.normalizedDigest) &&
+    validationReport.normalizedDigest === normalizedDigest.trim();
   // AUI-1188 : désactiver la republication d’une révision déjà publiée ou sans diff effectif.
   const unchangedSincePublish =
     publishedSnapshot !== null &&
@@ -1689,7 +1751,8 @@ export function WorkflowDraftsSection({
     validationPassed &&
     isValidUuid(validationReportId) &&
     /^sha256:[0-9a-f]{64}$/.test(normalizedDigest.trim()) &&
-    workflowId.trim().length > 0;
+    isValidWorkflowPublishId(workflowId) &&
+    isValidExpectedPrevVersion(expectedPrevVersion);
 
   const workflowRows = useMemo(
     () =>
@@ -2842,17 +2905,17 @@ export function WorkflowDraftsSection({
                     {t("m321.workflows.returnToChat")}
                   </Button>
                 </div>
-                <details className="q20-tech-details">
-                  <summary data-testid="workflow-drafts-section-disclosure-intention-issue-d-une-repons">
+                <UiDisclosure className="q20-tech-details">
+                  <UiDisclosureSummary data-testid="workflow-drafts-section-disclosure-intention-issue-d-une-repons">
                     {intentEditedFromChat
                       ? t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_6b9781")
                       : t("ui.spaces.WorkflowDraftsSection.intention_issue_d_une_repons_2f341d")}
-                  </summary>
+                  </UiDisclosureSummary>
                   <p>
                     {t("ui.spaces.WorkflowDraftsSection.message_source_428f7a")}{" "}
                     <code>{intentSource}</code>
                   </p>
-                </details>
+                </UiDisclosure>
               </div>
             ) : null}
             <label className="space-field">
@@ -2970,10 +3033,10 @@ export function WorkflowDraftsSection({
         </div>
       ) : (
         <>
-          <details className="q20-tech-details wf-tier-switcher">
-            <summary data-testid="workflow-drafts-section-disclosure-charger-un-autre-modele-pret">
+          <UiDisclosure className="q20-tech-details wf-tier-switcher">
+            <UiDisclosureSummary data-testid="workflow-drafts-section-disclosure-charger-un-autre-modele-pret">
               {t("ui.spaces.WorkflowDraftsSection.charger_un_autre_modele_pret_bce258")}
-            </summary>
+            </UiDisclosureSummary>
             <WorkflowTierGallery
               onLoadPreset={loadTierPreset}
               disabled={readOnlySession || draftReadBusy || blockingCommand || !catalogReady}
@@ -2982,7 +3045,7 @@ export function WorkflowDraftsSection({
               willCreateInProject={Boolean(activeProject)}
               confirmExternally
             />
-          </details>
+          </UiDisclosure>
           <VisualWorkflowEditor
             key={draftId}
             source={draftSource}
@@ -3560,66 +3623,112 @@ export function WorkflowDraftsSection({
                 isPending={oneClickPipelineBusy}
                 isDisabled={oneClickPipelineBusy || blockingCommand || draftReadBusy}
                 onPress={() => {
-                  if (!activeProject || oneClickPipelineBusy) return;
+                  if (!activeProject || oneClickPipelineBusy || oneClickLockRef.current) return;
+                  if (
+                    !isValidWorkflowPublishId(workflowId) ||
+                    !isValidExpectedPrevVersion(expectedPrevVersion)
+                  ) {
+                    setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedPublish"));
+                    return;
+                  }
+                  oneClickLockRef.current = true;
                   setOneClickPipelineBusy(true);
                   setOneClickPipelineNotice(null);
+                  const targetProject = activeProject;
+                  const targetDraftId = latestDraftIdRef.current;
+                  const stillCurrent = () =>
+                    projectScopeRef.current === targetProject &&
+                    latestDraftIdRef.current === targetDraftId;
                   void (async () => {
                     try {
-                      let currentRev = draftRevision;
+                      let currentRev = latestRevisionRef.current;
                       if (currentRev < 1 || dirty) {
-                        const saved = await persistDraftSource(activeProject);
-                        if (!saved) {
-                          setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedSave"));
+                        const saved = await persistDraftSource(targetProject);
+                        if (!saved || !stillCurrent()) {
+                          if (stillCurrent()) {
+                            setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedSave"));
+                          }
                           return;
                         }
-                        currentRev = currentRev < 1 ? 1 : currentRev + 1;
+                        currentRev = latestRevisionRef.current;
                       }
                       let reportId = validationReportId.trim();
                       let digest = normalizedDigest.trim();
                       if (!isValidUuid(reportId) || !digest || !validationPassed) {
+                        const valCmdId = newUuid();
                         const valId = newUuid();
                         const valReceipt = await transport.submitCommand("ValidateWorkflowDraft", {
-                          command_id: newUuid(),
-                          project_id: activeProject,
+                          command_id: valCmdId,
+                          project_id: targetProject,
                           aggregate_id: valId,
                           expected_revision: 0,
                           payload: {
-                            draft_id: draftId,
+                            draft_id: targetDraftId,
                             draft_revision: currentRev,
                             catalogue_snapshot_ref: null,
                           },
                         });
-                        if (valReceipt.state === "rejected" || valReceipt.state === "blocked") {
+                        if (!stillCurrent()) return;
+                        if (
+                          valReceipt.command_id !== valCmdId ||
+                          valReceipt.aggregate_id !== valId ||
+                          valReceipt.state !== "completed"
+                        ) {
                           setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedValidate"));
                           return;
                         }
-                        reportId = valReceipt.result_ref || valReceipt.aggregate_id || valId;
+                        reportId = extractWorkflowValidationReportId(valReceipt, valId);
+                        let rep: { result: unknown };
                         try {
-                          const rep = await transport.executeQuery("GetWorkflowValidation", {
-                            project_id: activeProject,
+                          rep = await transport.executeQuery("GetWorkflowValidation", {
+                            project_id: targetProject,
                             payload: { validation_report_id: reportId },
                           });
-                          const repRec = asOptionalRecord(rep.result);
-                          const repStatus = repRec ? readString(repRec, "status") : "";
-                          if (repStatus && repStatus !== "valid") {
-                            setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedValidate"));
-                            return;
-                          }
-                          const repDigest = repRec
-                            ? readOptionalString(repRec, "normalized_digest")
-                            : null;
-                          if (repDigest) digest = repDigest;
                         } catch {
-                          // If query fails in lightweight mock, continue with available digest
+                          if (stillCurrent()) {
+                            setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedValidate"));
+                          }
+                          return;
                         }
+                        if (!stillCurrent()) return;
+                        const repRec = asOptionalRecord(rep.result);
+                        const repProjectId = repRec
+                          ? readOptionalString(repRec, "project_id")
+                          : null;
+                        const repDraftId = repRec ? readOptionalString(repRec, "draft_id") : null;
+                        const repDraftRev = repRec
+                          ? readOptionalNumber(repRec, "draft_revision")
+                          : null;
+                        const repReportId = repRec
+                          ? readOptionalString(repRec, "validation_report_id")
+                          : null;
+                        const repStatus = repRec ? readOptionalString(repRec, "status") : null;
+                        const repDigest = repRec
+                          ? readOptionalString(repRec, "normalized_digest")
+                          : null;
+                        if (
+                          repProjectId !== targetProject ||
+                          repDraftId !== targetDraftId ||
+                          repDraftRev !== currentRev ||
+                          repReportId !== reportId ||
+                          repStatus !== "valid" ||
+                          !repDigest ||
+                          !/^sha256:[0-9a-f]{64}$/.test(repDigest)
+                        ) {
+                          setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedValidate"));
+                          return;
+                        }
+                        digest = repDigest;
                       }
+                      if (!stillCurrent()) return;
+                      const pubCmdId = newUuid();
                       const pubReceipt = await transport.submitCommand("PublishWorkflowVersion", {
-                        command_id: newUuid(),
-                        project_id: activeProject,
-                        aggregate_id: draftId,
+                        command_id: pubCmdId,
+                        project_id: targetProject,
+                        aggregate_id: targetDraftId,
                         expected_revision: currentRev,
                         payload: {
-                          draft_id: draftId,
+                          draft_id: targetDraftId,
                           draft_revision: currentRev,
                           validation_report_id: reportId,
                           normalized_digest: digest,
@@ -3627,7 +3736,12 @@ export function WorkflowDraftsSection({
                           expected_previous_version: expectedPrevVersion,
                         },
                       });
-                      if (pubReceipt.state === "rejected" || pubReceipt.state === "blocked") {
+                      if (!stillCurrent()) return;
+                      if (
+                        pubReceipt.command_id !== pubCmdId ||
+                        pubReceipt.aggregate_id !== targetDraftId ||
+                        pubReceipt.state !== "completed"
+                      ) {
                         setOneClickPipelineNotice(t("m321.workflows.pipelineStoppedPublish"));
                         return;
                       }
@@ -3635,15 +3749,18 @@ export function WorkflowDraftsSection({
                       setOneClickPipelineNotice(t("m321.workflows.pipelineReadyToRun"));
                       onNavigateRuns();
                     } catch (err) {
-                      setOneClickPipelineNotice(extractErrorDetails(err).message);
+                      if (stillCurrent()) {
+                        setOneClickPipelineNotice(extractErrorDetails(err).message);
+                      }
                     } finally {
+                      oneClickLockRef.current = false;
                       setOneClickPipelineBusy(false);
                     }
                   })();
                 }}
               >
                 {oneClickPipelineBusy
-                  ? t("m321.workflows.pipelineRunning")
+                  ? t("m321.workflows.pipelineRunningGeneric")
                   : t("m321.workflows.oneClickPipeline")}
               </Button>
             ) : null}
@@ -3704,29 +3821,29 @@ export function WorkflowDraftsSection({
                 ? "Valide"
                 : t("ui.spaces.WorkflowDraftsSection.invalide_publication_bloquee_6b4a16")}
             </strong>
-            <details className="ovpt-disclosure q20-tech-details">
-              <summary data-testid="workflow-drafts-section-disclosure-details-du-rapport">
+            <UiDisclosure className="ovpt-disclosure q20-tech-details">
+              <UiDisclosureSummary data-testid="workflow-drafts-section-disclosure-details-du-rapport">
                 {t("ui.spaces.WorkflowDraftsSection.details_du_rapport_3a8433")}
-              </summary>
+              </UiDisclosureSummary>
               <p className="mono space-muted">{validationReport.validationReportId}</p>
               {validationReport.normalizedDigest ? (
                 <p className="mono space-muted">{validationReport.normalizedDigest}</p>
               ) : null}
-            </details>
+            </UiDisclosure>
             {validationReport.diagnostics.length > 0 ? (
               <ul className="space-list space-mt-1">
                 {validationReport.diagnostics.map((diag, idx) => (
                   <li key={`${diag.code}-${String(idx)}`}>
                     <strong>{diag.message}</strong>
                     {diag.suggestion ? <p>{diag.suggestion}</p> : null}
-                    <details className="ovpt-disclosure space-muted">
-                      <summary data-testid="workflow-drafts-section-disclosure-detail-technique-du-diagnost">
+                    <UiDisclosure className="ovpt-disclosure space-muted">
+                      <UiDisclosureSummary data-testid="workflow-drafts-section-disclosure-detail-technique-du-diagnost">
                         {t("ui.spaces.WorkflowDraftsSection.detail_technique_du_diagnost_8e5b25")}
-                      </summary>
+                      </UiDisclosureSummary>
                       <code>
                         [{diag.severity}] {diag.code} {diag.pointer}
                       </code>
-                    </details>
+                    </UiDisclosure>
                   </li>
                 ))}
               </ul>
@@ -3784,7 +3901,9 @@ export function WorkflowDraftsSection({
             {simulationIsStale ? t("ui.spaces.WorkflowDraftsSection.perimee_ff2032") : ""} :{" "}
             {simulationView.resultStatus === "bounded_partial"
               ? "Partielle"
-              : formatEnumLabel(simulationView.resultStatus)}
+              : simulationView.resultStatus === "unknown"
+                ? t("ui.spaces.AutomationsSpace.statut_inconnu_4797b4")
+                : formatEnumLabel(simulationView.resultStatus)}
           </strong>
           <div data-testid="workflow-simulation-completion">
             {t("ui.components.workflows.WorkflowScaleWorkbench.condition_de_succes_be9cc4")}{" "}
@@ -3828,10 +3947,10 @@ export function WorkflowDraftsSection({
         </div>
       ) : null}
 
-      <details className="ovpt-disclosure q20-tech-details workflow-editor" ref={expert}>
-        <summary data-testid="workflow-drafts-section-disclosure-edition-avancee-et-controle">
+      <UiDisclosure className="ovpt-disclosure q20-tech-details workflow-editor" ref={expert}>
+        <UiDisclosureSummary data-testid="workflow-drafts-section-disclosure-edition-avancee-et-controle">
           {t("ui.spaces.WorkflowDraftsSection.edition_avancee_et_controle__c0de71")}
-        </summary>
+        </UiDisclosureSummary>
         {runsStatus === "loading" && runs.length === 0 ? (
           <p className="space-muted" role="status" data-testid="workflow-drafts-runs-loading">
             {t("ui.spaces.WorkflowDraftsSection.lecture_des_executions_du_pr_402b8c")}{" "}
@@ -4015,7 +4134,10 @@ export function WorkflowDraftsSection({
               value={expectedPrevVersion}
               readOnly={readOnlySession}
               onChange={(e) => {
-                if (!readOnlySession) setExpectedPrevVersion(Number(e.currentTarget.value) || 0);
+                if (!readOnlySession) {
+                  const raw = e.currentTarget.value.trim();
+                  setExpectedPrevVersion(raw === "" ? 0 : Number(raw));
+                }
               }}
               data-testid="workflow-drafts-section-input-item-l3864"
             />
@@ -4164,7 +4286,7 @@ export function WorkflowDraftsSection({
             setConfirmCancelRunId(null);
           }}
         />
-      </details>
+      </UiDisclosure>
 
       {activeProject ? (
         <section
@@ -4273,64 +4395,68 @@ export function WorkflowDraftsSection({
               return (
                 <>
                   <ul className="space-list workflow-catalog-list">
-                    {visibleCatalogRows.map((wf) => {
-                      const isIntentRef = /^wf\.intent\./u.test(wf.id);
-                      const displayTitle = isValidUuid(wf.id)
-                        ? t("ui.components.WorkflowRunPreparationFields.workflow_publie_dda47c")
-                        : workflowLabel(wf.id);
-                      const isShown =
-                        selectedVersion?.id === wf.versionId && selectedVersion.visible;
-                      const actionVerb = isShown
-                        ? t("ui.spaces.WorkflowDraftsSection.masquer_le_graphe_f8aef9")
-                        : t("ui.spaces.WorkflowDraftsSection.voir_le_graphe_20d61b");
-                      const accessibleWorkflowTitle = workflowAccessibleName(
-                        wf.id,
-                        wf.version,
-                        wf.versionId,
-                      );
-                      return (
-                        <li key={`${wf.id}-${String(wf.version)}`} className="space-list-row">
-                          <strong title={wf.id}>
-                            {displayTitle} {t("ui.spaces.WorkflowDraftsSection.v_26c12f")}
-                            {String(wf.version)}
-                          </strong>
-                          {isIntentRef ? (
-                            <span className="space-muted" title={wf.id}>
-                              {t("ui.components.charts.ModelCostComparisonChart.reference_f8130b")}{" "}
-                              {wf.id.slice(-8)}
-                            </span>
-                          ) : null}
-                          <span
-                            className="badge"
-                            data-testid="workflow-drafts-section-badge-item-l4125"
-                          >
-                            {workflowStateLabel(wf.status)}
-                          </span>
-                          {wf.versionId ? (
-                            <Button
-                              className="control-button"
-                              aria-pressed={isShown}
-                              aria-label={`${actionVerb} — ${accessibleWorkflowTitle}`}
-                              onPress={() => {
-                                if (
-                                  navigationTarget?.kind === "workflow" &&
-                                  navigationTarget.projectId === activeProject
-                                ) {
-                                  handledNavigation.current = navigationTarget.nonce;
-                                }
-                                setSelectedVersion((current) => ({
-                                  id: wf.versionId,
-                                  visible: current?.id === wf.versionId ? !current.visible : true,
-                                }));
-                              }}
-                              data-testid="workflow-drafts-section-btn-action-verb-accessible-workf"
+                    {(() => {
+                      const accessibleTitles =
+                        disambiguateWorkflowAccessibleNames(visibleCatalogRows);
+                      return visibleCatalogRows.map((wf, rowIndex) => {
+                        const isIntentRef = /^wf\.intent\./u.test(wf.id);
+                        const displayTitle = isValidUuid(wf.id)
+                          ? t("ui.components.WorkflowRunPreparationFields.workflow_publie_dda47c")
+                          : workflowLabel(wf.id);
+                        const isShown =
+                          selectedVersion?.id === wf.versionId && selectedVersion.visible;
+                        const actionVerb = isShown
+                          ? t("ui.spaces.WorkflowDraftsSection.masquer_le_graphe_f8aef9")
+                          : t("ui.spaces.WorkflowDraftsSection.voir_le_graphe_20d61b");
+                        const accessibleWorkflowTitle =
+                          accessibleTitles[rowIndex] ??
+                          workflowAccessibleName(wf.id, wf.version, wf.versionId);
+                        return (
+                          <li key={`${wf.id}-${String(wf.version)}`} className="space-list-row">
+                            <strong title={wf.id}>
+                              {displayTitle} {t("ui.spaces.WorkflowDraftsSection.v_26c12f")}
+                              {String(wf.version)}
+                            </strong>
+                            {isIntentRef ? (
+                              <span className="space-muted" title={wf.id}>
+                                {t(
+                                  "ui.components.charts.ModelCostComparisonChart.reference_f8130b",
+                                )}{" "}
+                                {wf.id.slice(-8)}
+                              </span>
+                            ) : null}
+                            <span
+                              className="badge"
+                              data-testid="workflow-drafts-section-badge-item-l4125"
                             >
-                              {actionVerb}
-                            </Button>
-                          ) : null}
-                        </li>
-                      );
-                    })}
+                              {workflowStateLabel(wf.status)}
+                            </span>
+                            {wf.versionId ? (
+                              <Button
+                                className="control-button"
+                                aria-pressed={isShown}
+                                aria-label={`${actionVerb} — ${accessibleWorkflowTitle}`}
+                                onPress={() => {
+                                  if (
+                                    navigationTarget?.kind === "workflow" &&
+                                    navigationTarget.projectId === activeProject
+                                  ) {
+                                    handledNavigation.current = navigationTarget.nonce;
+                                  }
+                                  setSelectedVersion((current) => ({
+                                    id: wf.versionId,
+                                    visible: current?.id === wf.versionId ? !current.visible : true,
+                                  }));
+                                }}
+                                data-testid="workflow-drafts-section-btn-action-verb-accessible-workf"
+                              >
+                                {actionVerb}
+                              </Button>
+                            ) : null}
+                          </li>
+                        );
+                      });
+                    })()}
                   </ul>
                   {filteredWorkflows.length > visibleCatalogRows.length ? (
                     <div className="space-actions space-mt-2">

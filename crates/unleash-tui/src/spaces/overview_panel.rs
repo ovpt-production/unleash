@@ -216,6 +216,8 @@ pub struct GuidedSetupDraftState {
     pub missing_prerequisites: Vec<String>,
     /// Empreinte d'aperçu confirmée par un appel explicite à `GetSetupPreview`.
     pub preview_digest: Option<String>,
+    /// Empreinte d'aperçu attendue par la dernière validation `GetGuidedSetupValidation`.
+    pub(crate) validated_preview_digest: Option<String>,
     /// Empreinte d'aperçu signalée par `GetGuidedSetupDraft.preview_hash`.
     pub server_preview_hash: Option<String>,
     /// Détail projeté de `GetSetupPreview`.
@@ -267,6 +269,7 @@ impl GuidedSetupDraftState {
             validation_errors: Vec::new(),
             missing_prerequisites: tpl.missing_prerequisites.clone(),
             preview_digest: None,
+            validated_preview_digest: None,
             server_preview_hash: None,
             preview: None,
             last_error: None,
@@ -286,6 +289,7 @@ impl GuidedSetupDraftState {
         self.validation_status = None;
         self.validation_errors.clear();
         self.preview_digest = None;
+        self.validated_preview_digest = None;
         self.server_preview_hash = None;
         self.preview = None;
     }
@@ -348,13 +352,16 @@ impl GuidedSetupDraftState {
             .map(|s| sanitize_single_line(&s))
             .filter(|s| !s.is_empty())
             .collect();
+        let prev_model_policy = self.model_policy.clone();
         self.parameters = parameters;
         self.model_policy = sanitize_single_line(model_policy);
-        self.mode = if self.model_policy == "forbidden" {
-            String::from("forbidden")
-        } else {
-            String::from("supervised")
-        };
+        if self.model_policy != prev_model_policy {
+            self.mode = if self.model_policy == "forbidden" {
+                String::from("forbidden")
+            } else {
+                String::from("supervised")
+            };
+        }
         self.provider_profile_ref = provider_profile_ref
             .map(|p| sanitize_single_line(&p))
             .filter(|p| !p.is_empty());
@@ -394,9 +401,11 @@ impl GuidedSetupDraftState {
             if self.policy_refs != base.policy_refs {
                 next_dirty.insert("policy_refs");
             }
-            self.dirty_fields.extend(next_dirty);
+            self.dirty_fields = next_dirty;
+            self.dirty = !self.dirty_fields.is_empty();
+        } else {
+            self.dirty = true;
         }
-        self.dirty = true;
         self.last_error = None;
         self.invalidate_verification();
     }
@@ -523,6 +532,8 @@ pub struct OverviewMetaState {
     pub server_draft_conflict: Option<GuidedSetupDraftState>,
     /// État complet du brouillon guidé courant (`Create -> Save -> Validate -> Preview -> Apply`).
     pub guided_draft: Option<GuidedSetupDraftState>,
+    /// Dernier brouillon explicitement ciblé par une lecture `GetGuidedSetupDraft`.
+    pub(crate) active_draft_read_target: Option<Uuid>,
     /// Demande de confirmation explicite (`CreateGuidedSetupDraft`, `ApplyGuidedSetup`, etc.).
     pub pending_confirm: Option<PendingConfirmation>,
     /// Mutation suivie (`ApplyGuidedSetup`, etc.) avec reçu explicite.
@@ -557,6 +568,7 @@ impl Default for OverviewMetaState {
             draft_cache: BTreeMap::new(),
             server_draft_conflict: None,
             guided_draft: None,
+            active_draft_read_target: None,
             pending_confirm: None,
             tracked_command: None,
         }
@@ -1169,6 +1181,17 @@ impl OverviewMetaState {
         server_draft.awaiting_conflict_reload = false;
         server_draft.capture_base_snapshot();
 
+        if self
+            .active_draft_read_target
+            .is_some_and(|expected| expected != did)
+        {
+            if !self.draft_cache.get(&did).is_some_and(|c| c.dirty) {
+                self.draft_cache.insert(did, server_draft);
+            }
+            self.load_state = SpaceLoadState::Ready;
+            return;
+        }
+
         if awaiting_reload && let Some(local) = self.guided_draft.as_mut() {
             merge_cas_post_conflict(local, &server_draft);
             self.server_draft_conflict = Some(server_draft);
@@ -1201,11 +1224,16 @@ impl OverviewMetaState {
         {
             return;
         }
+        if let Some(rev) = result.get("draft_revision").and_then(Value::as_u64) {
+            if draft.expected_revision > Revision::INITIAL
+                && rev != draft.expected_revision.as_u64()
+            {
+                return;
+            }
+            draft.expected_revision = Revision::new(rev);
+        }
         if let Some(vid) = result.get("validation_id").and_then(Value::as_str) {
             draft.validation_id = Some(sanitize_single_line(vid));
-        }
-        if let Some(rev) = result.get("draft_revision").and_then(Value::as_u64) {
-            draft.expected_revision = Revision::new(rev);
         }
         if let Some(ch) = result.get("content_hash").and_then(Value::as_str) {
             draft.content_hash = Some(sanitize_single_line(ch));
@@ -1215,31 +1243,8 @@ impl OverviewMetaState {
             .and_then(Value::as_str)
             .map(sanitize_single_line);
         draft.validation_status.clone_from(&status);
-        let mut errors = Vec::new();
-        if let Some(diags) = result.get("diagnostics").and_then(Value::as_array) {
-            for diag in diags {
-                let code = diag.get("code").and_then(Value::as_str).unwrap_or("DIAG");
-                let msg = diag
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Diagnostic");
-                errors.push(sanitize_single_line(&format!("{code}: {msg}")));
-            }
-        }
-        let missing: Vec<String> = result
-            .get("missing_prerequisites")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(sanitize_single_line)
-                    .collect()
-            })
-            .unwrap_or_default();
-        draft.missing_prerequisites.clone_from(&missing);
-        if !missing.is_empty() {
-            errors.push(format!("Prérequis manquants: {}", missing.join(", ")));
-        }
+        let (errors, missing) = extract_validation_diagnostics(result);
+        draft.missing_prerequisites = missing;
         draft.validation_errors = errors;
         // Important : `GetGuidedSetupValidation` ne crée JAMAIS un `preview` à lui seul ;
         // on ne conserve un aperçu existant que si son digest coïncide toujours, et on ne
@@ -1248,7 +1253,9 @@ impl OverviewMetaState {
         let resp_preview_dig = result
             .get("preview_digest")
             .and_then(Value::as_str)
-            .map(sanitize_single_line);
+            .map(sanitize_single_line)
+            .filter(|s| !s.is_empty());
+        draft.validated_preview_digest.clone_from(&resp_preview_dig);
         let preview_matches = draft.preview.as_ref().is_some_and(|p| {
             resp_preview_dig
                 .as_deref()
@@ -1306,10 +1313,27 @@ impl OverviewMetaState {
         {
             return;
         }
+        if let Some(resp_rev) = result.get("draft_revision").and_then(Value::as_u64)
+            && draft.expected_revision > Revision::INITIAL
+            && resp_rev != draft.expected_revision.as_u64()
+        {
+            return;
+        }
+        if let Some(resp_vid) = result.get("validation_id").and_then(Value::as_str)
+            && let Some(local_vid) = draft.validation_id.as_deref()
+            && sanitize_single_line(resp_vid) != local_vid
+        {
+            return;
+        }
         let Some(digest) = result.get("preview_digest").and_then(Value::as_str) else {
             return;
         };
         let clean_digest = sanitize_single_line(digest);
+        if let Some(expected_dig) = draft.validated_preview_digest.as_deref()
+            && clean_digest != expected_dig
+        {
+            return;
+        }
         draft.preview_digest = Some(clean_digest.clone());
         draft.server_preview_hash = Some(clean_digest.clone());
         let str_vec = |key: &str| -> Vec<String> {
@@ -1347,6 +1371,34 @@ impl OverviewMetaState {
         self.sync_guided_draft_cache();
         self.load_state = SpaceLoadState::Ready;
     }
+}
+
+fn extract_validation_diagnostics(result: &Value) -> (Vec<String>, Vec<String>) {
+    let mut errors = Vec::new();
+    if let Some(diags) = result.get("diagnostics").and_then(Value::as_array) {
+        for diag in diags {
+            let code = diag.get("code").and_then(Value::as_str).unwrap_or("DIAG");
+            let msg = diag
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("Diagnostic");
+            errors.push(sanitize_single_line(&format!("{code}: {msg}")));
+        }
+    }
+    let missing: Vec<String> = result
+        .get("missing_prerequisites")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(sanitize_single_line)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !missing.is_empty() {
+        errors.push(format!("Prérequis manquants: {}", missing.join(", ")));
+    }
+    (errors, missing)
 }
 
 fn merge_cas_post_conflict(local: &mut GuidedSetupDraftState, server: &GuidedSetupDraftState) {
@@ -1694,9 +1746,12 @@ fn merge_guided_draft_fields(
             .filter(|s| !s.is_empty())
             .collect();
     }
+    let is_full_projection = result.get("template_version_id").is_some()
+        || result.get("model_policy").is_some()
+        || result.get("content_hash").is_some();
     if let Some(obj) = result.get("parameters").and_then(Value::as_object) {
         server_draft.parameters = Some(obj.clone());
-    } else if result.get("parameters").is_some_and(Value::is_null) {
+    } else if result.get("parameters").is_some_and(Value::is_null) || is_full_projection {
         server_draft.parameters = None;
     }
     if let Some(mp) = result.get("model_policy").and_then(Value::as_str) {
@@ -1712,11 +1767,17 @@ fn merge_guided_draft_fields(
     if let Some(mode) = result.get("mode").and_then(Value::as_str) {
         server_draft.mode = sanitize_single_line(mode);
     }
-    if let Some(pref) = result.get("provider_profile_ref").and_then(Value::as_str) {
-        server_draft.provider_profile_ref = Some(sanitize_single_line(pref));
+    if let Some(pref) = result
+        .get("provider_profile_ref")
+        .and_then(Value::as_str)
+        .map(sanitize_single_line)
+        .filter(|s| !s.is_empty())
+    {
+        server_draft.provider_profile_ref = Some(pref);
     } else if result
         .get("provider_profile_ref")
         .is_some_and(Value::is_null)
+        || is_full_projection
     {
         server_draft.provider_profile_ref = None;
     }
@@ -1887,6 +1948,7 @@ fn resume_selected_saved_draft(state: &mut TuiState, transport: Transport<'_>) {
     let proj = restored.project_id;
     let label = restored.name.clone();
     meta.server_draft_conflict = None;
+    meta.active_draft_read_target = Some(summary.draft_id);
     meta.guided_draft = Some(restored);
     request_guided_draft_read(transport, proj, summary.draft_id);
     state.status_line = format!(
@@ -1907,6 +1969,7 @@ fn reload_guided_draft(state: &mut TuiState, transport: Transport<'_>) {
         server.capture_base_snapshot();
         let rev = server.expected_revision.as_u64();
         let name = server.name.clone();
+        meta.active_draft_read_target = server.draft_id;
         meta.guided_draft = Some(server);
         meta.sync_guided_draft_cache();
         state.status_line = format!(
@@ -1924,6 +1987,7 @@ fn reload_guided_draft(state: &mut TuiState, transport: Transport<'_>) {
         draft.conflicting_fields.clear();
         draft.awaiting_conflict_reload = false;
         let proj = draft.project_id;
+        meta.active_draft_read_target = Some(did);
         meta.sync_guided_draft_cache();
         request_guided_draft_read(transport, proj, did);
         state.status_line = format!("Rechargement du brouillon {did} depuis le daemon...");
@@ -1953,7 +2017,9 @@ fn refresh_dashboard(state: &mut TuiState, transport: Transport<'_>) {
     if let Some(draft) = &state.spaces.overview_meta.guided_draft
         && let Some(did) = draft.draft_id
     {
-        request_guided_draft_read(transport, draft.project_id, did);
+        let proj = draft.project_id;
+        state.spaces.overview_meta.active_draft_read_target = Some(did);
+        request_guided_draft_read(transport, proj, did);
     }
     if sent_status {
         state.spaces.overview_meta.load_state = SpaceLoadState::Loading;
@@ -1979,6 +2045,7 @@ fn handle_confirmed_guided_action(state: &mut TuiState, tag: &str, tracked: &Tra
             draft.draft_id = None;
             draft.expected_revision = Revision::INITIAL;
             draft.draft_state = String::from("uncreated");
+            meta.active_draft_read_target = Some(tracked.envelope.aggregate_id);
             meta.guided_draft = Some(draft);
         }
     } else if tag == "save_guided_draft"
@@ -2200,15 +2267,24 @@ fn build_save_guided_draft_payload(
         edited_names.push("model_policy");
     }
     if has("parameters")
-        && let Some(params) = draft.parameters
+        && (draft.parameters.is_some() || draft.dirty_fields.contains("parameters"))
     {
-        payload.insert(String::from("parameters"), Value::Object(params));
+        payload.insert(
+            String::from("parameters"),
+            draft.parameters.map_or(Value::Null, Value::Object),
+        );
         edited_names.push("parameters");
     }
     if has("provider_profile_ref")
-        && let Some(pref) = draft.provider_profile_ref
+        && (draft.provider_profile_ref.is_some()
+            || draft.dirty_fields.contains("provider_profile_ref"))
     {
-        payload.insert(String::from("provider_profile_ref"), Value::String(pref));
+        payload.insert(
+            String::from("provider_profile_ref"),
+            draft
+                .provider_profile_ref
+                .map_or(Value::Null, Value::String),
+        );
         edited_names.push("provider_profile_ref");
     }
     if has("budget_micros")

@@ -993,56 +993,69 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       pendingNonAuthControllers.add(controller);
     }
 
-    let response: Response;
     try {
-      response = await fetchFn(`${baseUrl}${path}`, {
-        method: init.method,
-        credentials: "same-origin",
-        headers: buildHeaders(extraHeaders, init.includeCsrf ?? false),
-        ...(controller !== null ? { signal: controller.signal } : {}),
-        ...(serializedBody !== undefined ? { body: serializedBody } : {}),
-      });
-    } catch {
-      if (controller?.signal.aborted) {
-        throw createCancelledError();
+      let response: Response;
+      try {
+        response = await fetchFn(`${baseUrl}${path}`, {
+          method: init.method,
+          credentials: "same-origin",
+          headers: buildHeaders(extraHeaders, init.includeCsrf ?? false),
+          ...(controller !== null ? { signal: controller.signal } : {}),
+          ...(serializedBody !== undefined ? { body: serializedBody } : {}),
+        });
+      } catch {
+        if (controller?.signal.aborted) {
+          throw createCancelledError();
+        }
+        throw createServiceUnavailableError();
       }
-      throw createServiceUnavailableError();
+
+      if (!response.ok) {
+        const payload = await readErrorPayload(response);
+        // Un Kill-Switch / pause sur le proxy AI-Guard renvoie HTTP 403/410 avec un corps
+        // proxy sans `GuiErrorPayload` Unleash (`{"error":"forbidden","reason":"..."}`), y
+        // compris sur `GetDaemonStatus` (toujours autorisé en lecture seule). À l'inverse,
+        // les 403 métier Unleash (`CapabilityDenied` d'un viewer sur une commande ou
+        // `ScopeDenied` sur un objet) portent un `GuiErrorPayload` structuré et ne ferment
+        // pas la session.
+        const isSessionRevoked =
+          response.status === 401 ||
+          response.status === 410 ||
+          (response.status === 403 &&
+            (payload === null || path === "/api/v1/query/GetDaemonStatus"));
+        if (isSessionRevoked && init.notifyOn401 !== false) {
+          for (const closeStream of Array.from(activeStreamCloses)) {
+            closeStream();
+          }
+          activeStreamCloses.clear();
+          for (const pending of Array.from(pendingNonAuthControllers)) {
+            pending.abort();
+          }
+          pendingNonAuthControllers.clear();
+          options?.onAuthRequired?.();
+        }
+        throw createHttpError(response.status, payload, defaultHttpErrorMessage(response.status));
+      }
+
+      try {
+        const parsed = (await response.json()) as T;
+        if (controller?.signal.aborted) {
+          throw createCancelledError();
+        }
+        return parsed;
+      } catch (err) {
+        if (controller?.signal.aborted) {
+          throw createCancelledError();
+        }
+        if (err instanceof Error && "code" in err) {
+          throw err;
+        }
+        throw createServiceUnavailableError();
+      }
     } finally {
       if (controller !== null) {
         pendingNonAuthControllers.delete(controller);
       }
-    }
-
-    if (!response.ok) {
-      const payload = await readErrorPayload(response);
-      // Un Kill-Switch / pause sur le proxy AI-Guard renvoie HTTP 403/410 avec un corps
-      // proxy sans `GuiErrorPayload` Unleash (`{"error":"forbidden","reason":"..."}`), y
-      // compris sur `GetDaemonStatus` (toujours autorisé en lecture seule). À l'inverse,
-      // les 403 métier Unleash (`CapabilityDenied` d'un viewer sur une commande ou
-      // `ScopeDenied` sur un objet) portent un `GuiErrorPayload` structuré et ne ferment
-      // pas la session.
-      const isSessionRevoked =
-        response.status === 401 ||
-        response.status === 410 ||
-        (response.status === 403 && (payload === null || path === "/api/v1/query/GetDaemonStatus"));
-      if (isSessionRevoked && init.notifyOn401 !== false) {
-        for (const closeStream of Array.from(activeStreamCloses)) {
-          closeStream();
-        }
-        activeStreamCloses.clear();
-        for (const pending of Array.from(pendingNonAuthControllers)) {
-          pending.abort();
-        }
-        pendingNonAuthControllers.clear();
-        options?.onAuthRequired?.();
-      }
-      throw createHttpError(response.status, payload, defaultHttpErrorMessage(response.status));
-    }
-
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw createServiceUnavailableError();
     }
   };
 
@@ -1082,6 +1095,18 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       if (!fetchFn) {
         return null;
       }
+      const AUTH_STATUS_TIMEOUT_MS = 10_000;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+      let timeoutSignal: AbortSignal;
+      if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+        timeoutSignal = AbortSignal.timeout(AUTH_STATUS_TIMEOUT_MS);
+      } else {
+        const fallbackController = new AbortController();
+        fallbackTimer = setTimeout(() => {
+          fallbackController.abort();
+        }, AUTH_STATUS_TIMEOUT_MS);
+        timeoutSignal = fallbackController.signal;
+      }
       let response: Response;
       try {
         const statusHeaders: Record<string, string> = { Accept: "application/json" };
@@ -1092,15 +1117,26 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           method: "GET",
           credentials: "same-origin",
           headers: buildHeaders(statusHeaders, false),
+          signal: timeoutSignal,
         });
       } catch {
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+        }
         return null;
       }
-      if (response.status !== 200) {
+      const isTimedOut = (): boolean => timeoutSignal.aborted;
+      if (response.status !== 200 || isTimedOut()) {
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+        }
         return null;
       }
       try {
         const raw: unknown = await response.json();
+        if (isTimedOut()) {
+          return null;
+        }
         const parsed = parseWebAuthStatus(raw);
         if (parsed !== null) {
           storedCsrfToken = parsed.csrf_token;
@@ -1113,6 +1149,10 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
         return parsed;
       } catch {
         return null;
+      } finally {
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+        }
       }
     },
 
@@ -1302,6 +1342,10 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           }
           throw createHttpError(response.status, payload, defaultHttpErrorMessage(response.status));
         }
+        const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+        if (!contentType.includes("text/event-stream")) {
+          throw createServiceUnavailableError();
+        }
         return response;
       };
 
@@ -1324,20 +1368,24 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       const consumeSseResponse = async (response: Response): Promise<void> => {
         markLive(true);
         let serverSentDisconnect = false;
+        let streamDecodeError: string | null = null;
         const didServerDisconnect = (): boolean => serverSentDisconnect;
+        const getStreamDecodeError = (): string | null => streamDecodeError;
 
         const parser = createSseParser((frame) => {
-          if (isClosed()) {
+          if (isClosed() || streamDecodeError !== null) {
             return;
           }
           let rawPayload: unknown;
           try {
             rawPayload = JSON.parse(frame.data);
           } catch {
+            streamDecodeError = t("ui.ipc.webBridge.flux_d_evenements_sse_interr_1e5235");
             return;
           }
           const notification = parseGuiStreamNotification(rawPayload);
           if (notification === null) {
+            streamDecodeError = t("ui.ipc.webBridge.flux_d_evenements_sse_interr_1e5235");
             return;
           }
           if (notification.kind === "disconnected") {
@@ -1351,7 +1399,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           if (
             notification.kind === "events" &&
             lastCursor?.stream_id === cursor.stream_id &&
-            cursor.sequence < lastCursor.sequence
+            cursor.sequence <= lastCursor.sequence
           ) {
             return;
           }
@@ -1379,6 +1427,10 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
                   break;
                 }
                 parser.feed(value);
+                if (getStreamDecodeError() !== null) {
+                  activeController?.abort();
+                  break;
+                }
               }
             } finally {
               reader.releaseLock();
@@ -1390,7 +1442,9 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
             }
             parser.feed(fullText);
           }
-          parser.flush();
+          if (getStreamDecodeError() === null) {
+            parser.flush();
+          }
         } catch (err) {
           if (isClosed()) {
             return;
@@ -1406,7 +1460,18 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           return;
         }
         markLive(false);
-        if (!didServerDisconnect()) {
+        const decodeFailure = getStreamDecodeError();
+        if (decodeFailure !== null) {
+          if (!disconnectedNotified) {
+            disconnectedNotified = true;
+            onNotification({
+              kind: "disconnected",
+              reason: decodeFailure,
+            });
+          }
+          awaitingReconnectRecovery = true;
+          pendingDisconnectReason = decodeFailure;
+        } else if (!didServerDisconnect()) {
           if (awaitingReconnectRecovery) {
             if (!disconnectedNotified) {
               disconnectedNotified = true;

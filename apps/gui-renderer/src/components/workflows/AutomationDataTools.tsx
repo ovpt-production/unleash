@@ -39,6 +39,7 @@ import type { AutomationRunSource } from "../WorkflowRunPreparationFields";
 import { WorkflowRunCreateForm } from "../WorkflowRunCreateForm";
 import { WorkflowRunViewer } from "../WorkflowRunPanel";
 import { SmartField } from "../SmartField";
+import { UiFileInput } from "../ui/UiFileInput";
 import { PublishedWorkflowGraph } from "./PublishedWorkflowGraph";
 import { workflowLabel } from "./workflowGraphModel";
 import { modeBadge } from "./automationLabels";
@@ -537,12 +538,16 @@ export function AutomationDataTools({
   const [workflowAttempt, setWorkflowAttempt] = useState(0);
 
   // Réinitialise les contextes dépendants du projet lors d'un changement de projet
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
   const previousProjectRef = useRef(projectId);
   useEffect(() => {
     if (previousProjectRef.current === projectId) {
       return;
     }
     previousProjectRef.current = projectId;
+    localFileRead.current += 1;
+    csvRevisionReadSequence.current += 1;
     setKnownDrafts(loadKnownDrafts(transport, projectId));
     setConfirmedRealTargetKey(null);
     setEvaluationView(null);
@@ -552,8 +557,17 @@ export function AutomationDataTools({
     setRestoreError(null);
     setValidatedData(null);
     setImportedOrigin(null);
+    setLocalFileLoadState({ kind: "idle" });
+    setCsvPath("");
+    setCsvContent("");
+    setEditedTable(null);
+    setEditedCsvBytes(null);
+    setCsvPage(0);
+    setSourceBindingId("");
+    setParentDataRevisionId("");
     setDataRevisionId("");
     setCsvRevisionView(null);
+    setCsvRevisionReloadBusy(false);
     setCsvRevisionQueryError(null);
     setLastRemovedRow(null);
     setCatalogVersion("");
@@ -591,8 +605,12 @@ export function AutomationDataTools({
             merged.set(`${item.id}@${String(item.version)}`, item);
           }
           pages += 1;
-          if (!page.nextCursor || page.nextCursor === cursor) {
+          if (!page.nextCursor) {
             cursor = null;
+            break;
+          }
+          if (page.nextCursor === cursor) {
+            truncated = true;
             break;
           }
           cursor = page.nextCursor;
@@ -619,7 +637,7 @@ export function AutomationDataTools({
     };
   }, [active, attempt, catalogAttempt, projectId, transport]);
 
-  // AUI-1149 : charge les brouillons d’automatisation depuis SearchAutomations(status="draft") côté daemon
+  // AUI-1149 / M338-UNL-C008 : charge toutes les pages de brouillons (jusqu'à la borne) et signale toute troncature
   useEffect(() => {
     if (!active || !projectId) {
       setRemoteDraftsLoad({ state: "idle", items: [] });
@@ -628,32 +646,60 @@ export function AutomationDataTools({
     let cancelled = false;
     setRemoteDraftsLoad((prev) => ({ state: "loading", items: prev.items }));
     const queryTerm = draftSearchQuery.trim();
-    void transport
-      .executeQuery("SearchAutomations", {
-        project_id: projectId,
-        payload: {
-          status: "draft",
-          page_size: 100,
-          ...(queryTerm ? { query: queryTerm } : {}),
-        },
-      })
-      .then((response) => {
-        if (cancelled) return;
-        const page = decodeAutomationDraftsPage(response.result);
-        setRemoteDraftsLoad({
-          state: "ready",
-          items: page.items,
-          nextCursor: page.nextCursor,
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        setRemoteDraftsLoad((prev) => ({
-          state: "error",
-          items: prev.items,
-          message: extractErrorDetails(error).message,
-        }));
-      });
+    async function loadAllDraftPages() {
+      const merged = new Map<
+        string,
+        ReturnType<typeof decodeAutomationDraftsPage>["items"][number]
+      >();
+      let cursor: string | null = null;
+      let pages = 0;
+      let remainingCursor: string | null = null;
+      try {
+        while (pages < MAX_CATALOG_PAGES) {
+          const response = await transport.executeQuery("SearchAutomations", {
+            project_id: projectId,
+            payload: {
+              status: "draft",
+              page_size: 100,
+              ...(queryTerm ? { query: queryTerm } : {}),
+              ...(cursor ? { opaque_cursor: cursor } : {}),
+            },
+          });
+          if (cancelled) return;
+          const page = decodeAutomationDraftsPage(response.result);
+          for (const item of page.items) {
+            merged.set(item.draftId, item);
+          }
+          pages += 1;
+          if (!page.nextCursor) {
+            remainingCursor = null;
+            break;
+          }
+          if (page.nextCursor === cursor) {
+            remainingCursor = page.nextCursor;
+            break;
+          }
+          cursor = page.nextCursor;
+          remainingCursor = page.nextCursor;
+        }
+        if (!cancelled) {
+          setRemoteDraftsLoad({
+            state: "ready",
+            items: Array.from(merged.values()),
+            nextCursor: remainingCursor,
+          });
+        }
+      } catch (error: unknown) {
+        if (!cancelled) {
+          setRemoteDraftsLoad((prev) => ({
+            state: "error",
+            items: prev.items,
+            message: extractErrorDetails(error).message,
+          }));
+        }
+      }
+    }
+    void loadAllDraftPages();
     return () => {
       cancelled = true;
     };
@@ -1620,8 +1666,12 @@ export function AutomationDataTools({
             }
           }
           pages += 1;
-          if (!page.nextCursor || page.nextCursor === cursor) {
+          if (!page.nextCursor) {
             cursor = null;
+            break;
+          }
+          if (page.nextCursor === cursor) {
+            resolutionTruncated = true;
             break;
           }
           cursor = page.nextCursor;
@@ -1922,8 +1972,7 @@ export function AutomationDataTools({
             <span>
               {t("ui.components.workflows.AutomationDataTools.charger_un_fichier_csv_local_1025bc")}
             </span>
-            <input
-              type="file"
+            <UiFileInput
               accept=".csv,text/csv"
               className="control-input"
               onChange={(e) => {
@@ -1932,8 +1981,10 @@ export function AutomationDataTools({
                   return;
                 }
                 const request = ++localFileRead.current;
+                const originProjectId = projectId;
                 // AUI-1194 : réinitialise immédiatement l’ancienne révision avant même la fin de lecture locale
                 csvRevisionReadSequence.current += 1;
+                setCsvRevisionReloadBusy(false);
                 setDataRevisionId("");
                 setCsvRevisionView(null);
                 setCsvRevisionQueryError(null);
@@ -1947,7 +1998,12 @@ export function AutomationDataTools({
                 void file
                   .text()
                   .then((text) => {
-                    if (request !== localFileRead.current) return;
+                    if (
+                      request !== localFileRead.current ||
+                      activeProjectRef.current !== originProjectId
+                    ) {
+                      return;
+                    }
                     setEditedTable(null);
                     setEditedCsvBytes(null);
                     setCsvContent(text);
@@ -1963,7 +2019,10 @@ export function AutomationDataTools({
                     setLocalFileLoadState({ kind: "idle" });
                   })
                   .catch((error: unknown) => {
-                    if (request === localFileRead.current) {
+                    if (
+                      request === localFileRead.current &&
+                      activeProjectRef.current === originProjectId
+                    ) {
                       setLocalFileLoadState({
                         kind: "error",
                         fileName: file.name,
@@ -2465,6 +2524,28 @@ export function AutomationDataTools({
                   if (correctionProvenance.trim()) {
                     importPayload.correction_provenance_ref = correctionProvenance.trim();
                   }
+                  const aggregateId = newUuid();
+                  const serializedBytes = new TextEncoder().encode(
+                    JSON.stringify({
+                      command_id: newUuid(),
+                      project_id: projectId,
+                      aggregate_id: aggregateId,
+                      expected_revision: 0,
+                      payload: importPayload,
+                    }),
+                  ).length;
+                  if (serializedBytes > 1_048_576) {
+                    setCsvRevisionQueryError(
+                      t(
+                        "ui.components.workflows.AutomationDataTools.charge_import_trop_volumineuse",
+                        {
+                          p0: "1048576",
+                        },
+                      ),
+                    );
+                    return;
+                  }
+                  setCsvRevisionQueryError(null);
                   setRestoredData(null);
                   setRestoreBusy(false);
                   ++restoreSequence.current;
@@ -2472,7 +2553,7 @@ export function AutomationDataTools({
                   importingOrigin.current = { kind: "inline", snapshot: editorSnapshot };
                   void cmd.submit("ImportAutomationData", {
                     projectId,
-                    aggregateId: newUuid(),
+                    aggregateId,
                     expectedRevision: 0,
                     payload: importPayload,
                   });
@@ -2563,6 +2644,7 @@ export function AutomationDataTools({
                 onChange={(e) => {
                   const nextId = e.currentTarget.value;
                   ++csvRevisionReadSequence.current;
+                  setCsvRevisionReloadBusy(false);
                   setDataRevisionId(nextId);
                   setImportedOrigin(null);
                   setValidatedData(null);
@@ -3161,6 +3243,15 @@ export function AutomationDataTools({
             )}
             testId="automation-data-tools-field-brouillon-a-evaluer-ou-publi"
           />
+          {remoteDraftsLoad.state === "ready" && remoteDraftsLoad.nextCursor !== null ? (
+            <p
+              className="space-warning-box"
+              role="status"
+              data-testid="automation-drafts-partial-notice"
+            >
+              {t("ui.components.workflows.AutomationDataTools.brouillons_liste_partielle")}
+            </p>
+          ) : null}
           <details
             className="ovpt-disclosure space-field"
             data-testid="automation-draft-uuid-details"

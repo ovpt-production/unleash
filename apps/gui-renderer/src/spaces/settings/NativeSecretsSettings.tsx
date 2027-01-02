@@ -26,6 +26,7 @@ import {
   useSpaceCommand,
 } from "../shared";
 import { t, useI18n } from "../../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../../components/ui/UiDisclosure";
 
 type SecretRefItem = ReturnType<typeof decodeSecretRefs>[number];
 
@@ -260,10 +261,10 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                         {describeDestination(item)}
                       </p>
                     ) : null}
-                    <details className="local-disclosure">
-                      <summary data-testid="native-secrets-settings-disclosure-technical-details">
+                    <UiDisclosure className="local-disclosure">
+                      <UiDisclosureSummary data-testid="native-secrets-settings-disclosure-technical-details">
                         {t("topbar.technicalDetails")}
-                      </summary>
+                      </UiDisclosureSummary>
                       <p className="mono">{item.refId}</p>
                       {item.scopeKind === "project" && item.scopeId ? (
                         <p className="mono">
@@ -272,7 +273,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                       ) : null}
                       {item.targetKind ? <p>{formatEnumLabel(item.targetKind)}</p> : null}
                       {item.targetId ? <p className="mono">{item.targetId}</p> : null}
-                    </details>
+                    </UiDisclosure>
                   </div>
                   <div className="header-meta">
                     <span
@@ -497,10 +498,10 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
               </Button>
             </div>
           ) : null}
-          <details className="local-disclosure">
-            <summary data-testid="native-secrets-settings-disclosure-parametres-avances-de-l-impo">
+          <UiDisclosure className="local-disclosure">
+            <UiDisclosureSummary data-testid="native-secrets-settings-disclosure-parametres-avances-de-l-impo">
               {t("ui.spaces.settings.NativeSecretsSettings.parametres_avances_de_l_impo_aa8b0b")}
-            </summary>
+            </UiDisclosureSummary>
             <div className="space-form-grid">
               <label className="space-field">
                 <span>{t("ui.spaces.settings.NativeSecretsSettings.espace_de_noms_4d5087")}</span>
@@ -560,7 +561,7 @@ export function NativeSecretsSettings({ transport }: { transport: TransportAdapt
                 )}{" "}
               </Button>
             ) : null}
-          </details>
+          </UiDisclosure>
         </>
       )}
 

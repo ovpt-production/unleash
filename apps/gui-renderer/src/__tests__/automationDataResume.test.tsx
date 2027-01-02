@@ -296,7 +296,7 @@ it("T-F019-CSV — une importation B invalide A avant et après sa fin asynchron
       : original(operation, request),
   );
   let finish: ((value: import("../ipc/types").CommandReceipt) => void) | undefined;
-  vi.spyOn(t, "submitCommand").mockImplementation(
+  const submit = vi.spyOn(t, "submitCommand").mockImplementation(
     () =>
       new Promise((resolve) => {
         finish = resolve;
@@ -315,7 +315,7 @@ it("T-F019-CSV — une importation B invalide A avant et après sa fin asynchron
   await act(async () => {
     complete({
       receipt_id: project,
-      command_id: project,
+      command_id: submit.mock.calls[0]?.[1].command_id ?? project,
       aggregate_id: dataB,
       accepted_at: "2026-12-05T00:00:00Z",
       new_revision: 1,
@@ -374,8 +374,8 @@ it("T-F019-CSV — valider une autre révision active libère la reprise A sans 
   await act(async () => {
     complete({
       receipt_id: project,
-      command_id: project,
-      aggregate_id: dataB,
+      command_id: submit.mock.calls[0]?.[1].command_id ?? project,
+      aggregate_id: submit.mock.calls[0]?.[1].aggregate_id ?? dataB,
       accepted_at: "2026-12-05T00:00:00Z",
       new_revision: 2,
       operation_id: null,

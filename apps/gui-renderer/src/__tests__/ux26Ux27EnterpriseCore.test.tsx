@@ -291,12 +291,14 @@ describe("UX-26 & UX-27 — Catalogue client enterpriseCatalog.ts & modelCatalog
     });
   });
 
-  it("UNLEASH-UX-02 : purge gpt-6-luna de modelCatalog.ts, active supportsInventoryProbe sur aifm_relay et enrichit Astra 6.3", () => {
+  it("UNLEASH-UX-02 : purge gpt-4o de modelCatalog.ts, propose gpt-6-luna, active supportsInventoryProbe sur aifm_relay et enrichit Astra 6.3", () => {
     for (const provider of PROVIDER_WIZARD_PRESETS) {
       for (const suggestion of provider.models) {
-        expect(suggestion.id.toLowerCase()).not.toContain("gpt-6-luna");
+        expect(suggestion.id.toLowerCase()).not.toContain("gpt-4o");
       }
     }
+    const openai = PROVIDER_WIZARD_PRESETS.find((entry) => entry.providerKind === "openai");
+    expect(openai?.models.some((s) => s.id === "gpt-6-luna")).toBe(true);
     const relay = PROVIDER_WIZARD_PRESETS.find((entry) => entry.providerKind === "aifm_relay");
     expect(relay).toBeDefined();
     expect(relay?.supportsInventoryProbe).toBe(true);

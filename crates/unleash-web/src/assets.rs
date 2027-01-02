@@ -242,12 +242,48 @@ fn has_file_extension(rel_path: &str) -> bool {
     matches!(last_segment.rfind('.'), Some(idx) if idx > 0 && idx + 1 < last_segment.len())
 }
 
+fn is_workflow_item_id(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.len() <= 128
+        && segment.split(['.', '_', '-']).all(|group| {
+            !group.is_empty()
+                && group
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
 fn is_known_spa_app_route(rel_path: &str) -> bool {
-    let first_segment = rel_path.split('/').next().unwrap_or("");
+    let mut segments = rel_path.split('/');
+    let first_segment = segments.next().unwrap_or("");
+    let second_segment = segments.next();
+    let third_segment = segments.next();
+    let fourth_segment = segments.next();
+    let has_more = segments.next().is_some();
+
+    // M338-UNL-B023 : les identifiants de workflow valides peuvent se terminer par un suffixe
+    // d'extension courant (`revue.js`, `revue.json`, `revue.svg`, `revue.html`, `revue.css`).
+    // Aucun asset Vite compilé ne réside sous `/workflows/*` ; un éventuel fichier réel sur
+    // disque a déjà été servi avant le fallback SPA.
+    if first_segment == "workflows" && !has_more {
+        let is_workflow_detail = match (second_segment, third_segment, fourth_segment) {
+            (Some(id), None, None)
+            | (Some("item"), Some(id), None | Some("view"))
+            | (Some("runs"), Some(id), None)
+            | (Some("runs"), Some("item"), Some(id)) => is_workflow_item_id(id),
+            _ => false,
+        };
+        if is_workflow_detail {
+            return true;
+        }
+    }
+
     let is_app_space = matches!(
         first_segment,
         "overview"
             | "chat"
+            | "conversations"
+            | "activity"
             | "agents"
             | "missions"
             | "workflows"
@@ -493,15 +529,30 @@ mod tests {
         assert!(root_html.contains("src=\"/assets/app.js\""));
         assert!(root_html.contains("href=\"/favicon.svg\""));
         assert!(root_html.contains("src=\"/theme-sync.js\""));
-        // AUI-3048 : un identifiant de workflow contenant des points reste une route SPA,
-        // tandis qu'un asset statique manquant sous ce préfixe reste 404.
-        let dotted_wf = assets
-            .resolve_with_base_path("/workflows/wf.palier1.debutant", Some(base_path))
-            .expect("dotted workflow id spa route");
-        assert_eq!(dotted_wf.content_type, "text/html; charset=utf-8");
+        // AUI-3048 & M338-UNL-B023 : les identifiants de workflow valides (y compris ceux
+        // terminés par `.js`/`.json`/`.svg`/`.html`/`.css`) restent des routes SPA, tandis qu'un
+        // asset statique manquant hors identifiant de workflow reste 404.
+        for wf_route in [
+            "/workflows/wf.palier1.debutant",
+            "/workflows/revue.js",
+            "/workflows/revue.json",
+            "/workflows/revue.svg",
+            "/workflows/revue.html",
+            "/workflows/revue.css",
+        ] {
+            let dotted_wf = assets
+                .resolve_with_base_path(wf_route, Some(base_path))
+                .expect("dotted workflow id spa route");
+            assert_eq!(dotted_wf.content_type, "text/html; charset=utf-8");
+        }
         assert!(
             assets
-                .resolve_with_base_path("/workflows/missing.js", Some(base_path))
+                .resolve_with_base_path("/workflows/assets/missing.js", Some(base_path))
+                .is_err()
+        );
+        assert!(
+            assets
+                .resolve_with_base_path("/assets/missing.js", Some(base_path))
                 .is_err()
         );
     }

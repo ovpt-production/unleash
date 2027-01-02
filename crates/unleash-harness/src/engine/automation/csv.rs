@@ -179,6 +179,7 @@ pub fn import_csv_revision(
     parent_revision_digest: Option<Sha256Digest>,
 ) -> Result<AutomationDataRevision, AutomationError> {
     validate_profile_limits(bytes.len(), profile)?;
+    validate_schema_definition(schema)?;
     let source_digest = Sha256Digest::from_bytes(bytes);
     let text = decode_utf8_no_bom(bytes)?;
 
@@ -266,6 +267,29 @@ pub fn import_csv_revision(
         headers,
         rows,
     })
+}
+
+fn validate_schema_definition(schema: Option<&CsvSchema>) -> Result<(), AutomationError> {
+    let Some(schema) = schema else {
+        return Ok(());
+    };
+    let mut seen = BTreeSet::new();
+    for column in &schema.columns {
+        if column.name.trim().is_empty() {
+            return Err(AutomationError::InputInvalid {
+                message: "nom de colonne vide dans le schéma CSV".to_owned(),
+            });
+        }
+        if !seen.insert(column.name.as_str()) {
+            return Err(AutomationError::InputInvalid {
+                message: format!(
+                    "colonne `{}` déclarée plusieurs fois dans le schéma CSV",
+                    column.name
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn validate_schema_headers(

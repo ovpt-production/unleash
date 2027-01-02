@@ -78,11 +78,11 @@ export async function ensureE2eProjectExists(
 
   await expect(createTrigger).toBeVisible({ timeout: 10_000 });
   await createTrigger.click();
-  const nameField = page.getByTestId("overview-project-controls-input-item-l886");
+  const nameField = page.getByTestId("topbar-inline-project-input");
   await expect(nameField).toBeVisible({ timeout: 10_000 });
   await nameField.fill(projectName);
 
-  const submitBtn = page.getByTestId("overview-project-controls-btn-creer-le-projet");
+  const submitBtn = page.getByTestId("topbar-inline-project-submit");
   await expect(submitBtn).toBeVisible({ timeout: 10_000 });
   await submitBtn.click();
 

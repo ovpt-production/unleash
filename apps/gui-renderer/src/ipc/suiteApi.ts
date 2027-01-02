@@ -109,6 +109,33 @@ export async function fetchSuitePendingSummary(
   }
 }
 
+export class SuiteBridgeConflictError extends Error {
+  readonly status = 409;
+  readonly code = "Conflict";
+  readonly detail: string;
+
+  constructor(detail: string) {
+    super(detail);
+    this.name = "SuiteBridgeConflictError";
+    this.detail = detail;
+  }
+}
+
+async function readConflictDetail(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as Record<string, unknown>;
+    if (typeof body.detail === "string" && body.detail.trim().length > 0) {
+      return body.detail.trim();
+    }
+    if (typeof body.message === "string" && body.message.trim().length > 0) {
+      return body.message.trim();
+    }
+  } catch {
+    // Ignore unparseable conflict body.
+  }
+  return "Conflict";
+}
+
 export async function publishArtifactToDam(
   payload: PublishArtifactToDamInput,
   options?: { readonly csrfToken?: string | null; readonly fetchImpl?: typeof fetch },
@@ -149,11 +176,17 @@ export async function publishArtifactToDam(
       headers,
       body: JSON.stringify(payload),
     });
+    if (res.status === 409) {
+      throw new SuiteBridgeConflictError(await readConflictDetail(res));
+    }
     if (!res.ok) {
       return fallback;
     }
     return (await res.json()) as PublishArtifactToDamResult;
-  } catch {
+  } catch (err) {
+    if (err instanceof SuiteBridgeConflictError) {
+      throw err;
+    }
     return fallback;
   }
 }
@@ -189,11 +222,17 @@ export async function promoteSkillToAifm(
       headers,
       body: JSON.stringify(contract),
     });
+    if (res.status === 409) {
+      throw new SuiteBridgeConflictError(await readConflictDetail(res));
+    }
     if (!res.ok) {
       return fallback;
     }
     return (await res.json()) as PromoteSkillToAifmResult;
-  } catch {
+  } catch (err) {
+    if (err instanceof SuiteBridgeConflictError) {
+      throw err;
+    }
     return fallback;
   }
 }
@@ -265,11 +304,17 @@ export async function sendArtifactToHector(
       headers,
       body: JSON.stringify(payload),
     });
+    if (res.status === 409) {
+      throw new SuiteBridgeConflictError(await readConflictDetail(res));
+    }
     if (!res.ok) {
       return fallback;
     }
     return (await res.json()) as SendArtifactToHectorResult;
-  } catch {
+  } catch (err) {
+    if (err instanceof SuiteBridgeConflictError) {
+      throw err;
+    }
     return fallback;
   }
 }

@@ -41,8 +41,10 @@ import {
 } from "./OverviewSignals";
 import {
   ParityOperationDrawer,
+  asOptionalRecord,
   decodeRecordList,
   isConfinedEnterpriseSession,
+  readOptionalString,
   readUrlSearchParam,
   syncUrlSearchParams,
   useProjectDirectory,
@@ -99,8 +101,42 @@ function decodeActiveConversationExists(value: unknown): boolean {
     if (Array.isArray(rec.messages)) {
       return rec.messages.length > 0;
     }
+    if (
+      typeof rec.last_message_preview === "string" &&
+      rec.last_message_preview.trim().length > 0
+    ) {
+      return true;
+    }
     return Boolean(rec.last_message_at ?? rec.last_message_at_ms ?? rec.last_user_message_at);
   });
+}
+
+async function probeCompletedRunAcrossPages(
+  transport: TransportAdapter,
+  projectId: string,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  let cursor: string | null = null;
+  const seenCursors = new Set<string>();
+  for (let page = 0; page < 10; page += 1) {
+    if (!isCurrent()) return false;
+    const response = await transport.executeQuery("ListRuns", {
+      project_id: projectId,
+      payload: cursor ? { page_size: 20, opaque_cursor: cursor } : { page_size: 20 },
+    });
+    if (!isCurrent()) return false;
+    if (decodeCompletedRunExists(response.result)) {
+      return true;
+    }
+    const rec = asOptionalRecord(response.result);
+    const nextCursor = rec ? readOptionalString(rec, "next_cursor") : null;
+    if (!nextCursor || seenCursors.has(nextCursor)) {
+      return false;
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return false;
 }
 
 function pushGuidedSetupHistory(open: boolean, draftId: string | null): void {
@@ -641,13 +677,25 @@ export function OverviewSpace({
         : null,
     [hasFirstActionFromOverview, projectId, showQuickstart],
   );
-  const anyRunRead = useIpcRead(
-    transport,
-    "ListRuns",
-    firstActionProbeReq,
-    decodeCompletedRunExists,
-    effectiveAttempt,
-  );
+  const [completedRunFound, setCompletedRunFound] = useState(false);
+  useEffect(() => {
+    if (!firstActionProbeReq || projectId === null) {
+      setCompletedRunFound(false);
+      return undefined;
+    }
+    let current = true;
+    setCompletedRunFound(false);
+    void probeCompletedRunAcrossPages(transport, projectId, () => current)
+      .then((found) => {
+        if (current) setCompletedRunFound(found);
+      })
+      .catch(() => {
+        if (current) setCompletedRunFound(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [effectiveAttempt, firstActionProbeReq, projectId, transport]);
   const anyConvRead = useIpcRead(
     transport,
     "ListConversations",
@@ -657,7 +705,7 @@ export function OverviewSpace({
   );
   const hasFirstActionDone =
     hasFirstActionFromOverview ||
-    (anyRunRead.state === "ready" && anyRunRead.data) ||
+    completedRunFound ||
     (anyConvRead.state === "ready" && anyConvRead.data);
 
   const effectiveFocusRequest =
@@ -741,7 +789,7 @@ export function OverviewSpace({
           icon: "overview" as const,
         },
         {
-          label: "Missions actives",
+          label: t("ui.spaces.OverviewSpace.missions_actives"),
           value: displayedOverview.activeMissionsCount,
           kind: "mission" as const,
           icon: "conversations" as const,
@@ -876,8 +924,9 @@ export function OverviewSpace({
                   </span>
                   <strong>{t("ui.components.WorkflowRunPanel.projet_a9de3a")}</strong>
                 </div>
+                {/* prettier-ignore */}
                 <p>
-                  {hasProjects ? "Un projet actif est disponible." : t("overview.firstProjectStep")}
+                  {hasProjects ? t("ui.spaces.OverviewSpace.projet_actif_disponible") : readOnlySession ? t("ui.spaces.OverviewSpace.premier_projet_lecture_seule") : t("overview.firstProjectStep")}
                 </p>
               </div>
               {/* AUI-3188 : quand un projet actif existe déjà, orienter vers sa consultation et distinguer une nouvelle création. */}

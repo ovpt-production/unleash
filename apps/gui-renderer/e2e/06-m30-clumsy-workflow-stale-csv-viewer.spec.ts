@@ -64,50 +64,61 @@ test.describe("06 — Mandat 30 : Harcèlement Zéro-Mock (STALE_EVIDENCE réel,
     });
     expect(projsResp.status()).toBe(200);
     const projsData = (await projsResp.json()) as {
-      data?: { projects?: Array<{ project_id?: string }> };
+      result?:
+        | Array<{ project_id?: string }>
+        | { projects?: Array<{ project_id?: string }>; items?: Array<{ project_id?: string }> };
     };
-    const firstProjectId = projsData.data?.projects?.[0]?.project_id ?? null;
+    const projectRows = Array.isArray(projsData.result)
+      ? projsData.result
+      : (projsData.result?.projects ?? projsData.result?.items ?? []);
+    const firstProjectId =
+      projectRows.find((p) => typeof p.project_id === "string")?.project_id ?? "";
+    expect(firstProjectId.length).toBeGreaterThan(0);
 
-    if (firstProjectId) {
-      const runsResp = await page.request.post("/api/v1/query/ListRuns", {
-        headers: apiHeaders,
-        data: { project_id: firstProjectId, payload: {} },
-      });
-      expect(runsResp.status()).toBe(200);
-      const runsData = (await runsResp.json()) as {
-        data?: {
-          runs?: Array<{ run_id?: string; state?: string; revision?: number }>;
-        };
-      };
-      const preparedRun = (runsData.data?.runs ?? []).find(
-        (r) => typeof r.run_id === "string" && r.state === "prepared",
-      );
-      if (preparedRun?.run_id) {
-        // Appel StartRun RÉEL avec un expected_preview_digest périmé (64 zéros) -> unleashd renvoie réellement STALE_EVIDENCE
-        const staleResp = await page.request.post("/api/v1/command/StartRun", {
-          headers: apiHeaders,
-          data: {
-            command_id: randomUUID(),
-            project_id: firstProjectId,
-            aggregate_id: preparedRun.run_id,
-            expected_revision: preparedRun.revision ?? 1,
-            payload: {
-              expected_preview_digest: "0".repeat(64),
-            },
-          },
-        });
-        expect([400, 409, 422]).toContain(staleResp.status());
-        const staleBodyText = await staleResp.text();
-        expect(staleBodyText).toContain("STALE_EVIDENCE");
-      }
-    }
+    const runsResp = await page.request.post("/api/v1/query/ListRuns", {
+      headers: apiHeaders,
+      data: { project_id: firstProjectId, payload: {} },
+    });
+    expect(runsResp.status()).toBe(200);
+    const runsData = (await runsResp.json()) as {
+      result?:
+        | Array<{ run_id?: string; state?: string; revision?: number }>
+        | {
+            items?: Array<{ run_id?: string; state?: string; revision?: number }>;
+            runs?: Array<{ run_id?: string; state?: string; revision?: number }>;
+          };
+    };
+    const runRows = Array.isArray(runsData.result)
+      ? runsData.result
+      : (runsData.result?.items ?? runsData.result?.runs ?? []);
+    const preparedRun = runRows.find(
+      (r) => typeof r.run_id === "string" && r.state === "prepared",
+    );
+    const preparedRunId = preparedRun?.run_id ?? "";
+    expect(preparedRunId.length).toBeGreaterThan(0);
 
-    // 3. Rafale de double-clic sur un bouton Démarrer réel (zéro mock : vérifie 0 crash et 0 double erreur)
+    // Appel StartRun RÉEL avec un expected_preview_digest périmé (64 zéros) -> unleashd renvoie réellement STALE_EVIDENCE
+    const staleResp = await page.request.post("/api/v1/command/StartRun", {
+      headers: apiHeaders,
+      data: {
+        command_id: randomUUID(),
+        project_id: firstProjectId,
+        aggregate_id: preparedRunId,
+        expected_revision: preparedRun?.revision ?? 1,
+        payload: {
+          expected_preview_digest: "0".repeat(64),
+        },
+      },
+    });
+    expect([400, 409, 422]).toContain(staleResp.status());
+    const staleBodyText = await staleResp.text();
+    expect(staleBodyText).toContain("STALE_EVIDENCE");
+
+    // 3. Rafale de double-clic sur un bouton Démarrer réel (zéro mock : vérifie présence obligatoire, 0 crash et 0 double erreur)
     const startBtn = page.getByRole("button", { name: /Démarrer le workflow|Démarrer/i }).first();
-    if ((await startBtn.count()) > 0 && (await startBtn.isVisible())) {
-      await startBtn.dblclick();
-      await page.waitForTimeout(600);
-    }
+    await expect(startBtn).toBeVisible({ timeout: 10_000 });
+    await startBtn.dblclick();
+    await page.waitForTimeout(600);
 
     // 4. Changement rapide vers Automatisations : CSV vide (0 ligne) & CSV mal formé sans crash
     const draftsTab = page.getByTestId("workflows-subnav-views-item-drafts");

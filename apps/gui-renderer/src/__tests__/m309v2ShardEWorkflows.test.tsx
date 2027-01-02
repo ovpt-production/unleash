@@ -1007,9 +1007,14 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
         }),
         GetCommandReceipt: ({ payload }) =>
           ok({
-            command_id: String(payload.command_id),
-            aggregate_id: RUN_1,
-            state: receiptState,
+            authority_generation: "00000000-0000-4000-8000-000000000099",
+            lineage_status: "current",
+            provenance_ref: null,
+            receipt: {
+              command_id: String(payload.command_id),
+              aggregate_id: RUN_1,
+              state: receiptState,
+            },
           }),
       },
       commands: {
@@ -1817,9 +1822,14 @@ describe("M309 v2 — Shard E (Workflows, Automations, Runs & AiLogicAssistModal
         }),
         GetCommandReceipt: ({ payload }) =>
           ok({
-            command_id: String(payload.command_id),
-            aggregate_id: RUN_1,
-            state: receiptState,
+            authority_generation: "00000000-0000-4000-8000-000000000099",
+            lineage_status: "current",
+            provenance_ref: null,
+            receipt: {
+              command_id: String(payload.command_id),
+              aggregate_id: RUN_1,
+              state: receiptState,
+            },
           }),
       },
       commands: {

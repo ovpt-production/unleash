@@ -25,6 +25,7 @@ import {
 } from "../shared";
 import { readCurrentCommandReceipt } from "../useOrchestrationCommand";
 import { t, useI18n } from "../../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../../components/ui/UiDisclosure";
 
 type KnownBackupRow = {
   readonly backupId: string;
@@ -853,10 +854,10 @@ export function BackupsPanel({
           </Button>
         </div>
       ) : null}
-      <details className="ovpt-disclosure local-disclosure">
-        <summary data-testid="backups-disclosure-choisir-une-sauvegarde-par-i">
+      <UiDisclosure className="ovpt-disclosure local-disclosure">
+        <UiDisclosureSummary data-testid="backups-disclosure-choisir-une-sauvegarde-par-i">
           {t("ui.spaces.terminals.BackupsPanel.choisir_une_sauvegarde_par_i_3d7304")}
-        </summary>
+        </UiDisclosureSummary>
         <label className="space-field space-mt-2">
           <span>{t("ui.components.HomeConnectionNotice.identifiant_de_sauvegarde_8e9383")}</span>
           <input
@@ -879,7 +880,7 @@ export function BackupsPanel({
             {t("ui.spaces.terminals.BackupsPanel.verifiez_l_identifiant_de_sa_cd1a95")}{" "}
           </p>
         ) : null}
-      </details>
+      </UiDisclosure>
 
       {restoreCancelNotice ? (
         <div
@@ -1023,10 +1024,10 @@ export function BackupsPanel({
                 {t("m321.backups.integrityVerified")}
               </span>
             ) : null}
-            <details className="ovpt-disclosure local-disclosure">
-              <summary data-testid="backups-disclosure-details-techniques-de-la-sau">
+            <UiDisclosure className="ovpt-disclosure local-disclosure">
+              <UiDisclosureSummary data-testid="backups-disclosure-details-techniques-de-la-sau">
                 {t("ui.spaces.terminals.BackupsPanel.details_techniques_de_la_sau_bffa79")}
-              </summary>
+              </UiDisclosureSummary>
               <div className="mono">
                 {t("auth.username")} {effectiveBackupId}
               </div>
@@ -1049,7 +1050,7 @@ export function BackupsPanel({
                   </div>
                 </dl>
               ) : null}
-            </details>
+            </UiDisclosure>
             {currentManifest?.blockedReason ? (
               <div className="badge badge-danger space-mt-1" data-testid="backups-badge-blocage">
                 {t("ui.spaces.terminals.BackupsPanel.blocage_261a7a")}{" "}
@@ -1196,10 +1197,10 @@ export function BackupsPanel({
               {t("ui.spaces.terminals.BackupsPanel.etat_724ddf")} {pinnedStateLabel}{" "}
               {t("ui.spaces.terminals.BackupsPanel.impact_le_service_passe_en_m_a31b91")}{" "}
             </p>
-            <details className="ovpt-disclosure local-disclosure space-mt-1">
-              <summary data-testid="backups-disclosure-technical-details">
+            <UiDisclosure className="ovpt-disclosure local-disclosure space-mt-1">
+              <UiDisclosureSummary data-testid="backups-disclosure-technical-details">
                 {t("topbar.technicalDetails")}
-              </summary>
+              </UiDisclosureSummary>
               <p className="mono">
                 {t("ui.spaces.terminals.BackupsPanel.sauvegarde_68de92")}{" "}
                 {restoreConfirmTarget.backupId}
@@ -1213,7 +1214,7 @@ export function BackupsPanel({
                   {t("ui.spaces.terminals.BackupsPanel.empreinte_82d723")} {pinnedDigest}
                 </p>
               ) : null}
-            </details>
+            </UiDisclosure>
           </div>
           <div className="header-meta">
             <Button
