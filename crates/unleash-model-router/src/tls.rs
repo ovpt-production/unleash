@@ -291,7 +291,9 @@ fn read_bounded_pem_file(
         {
             use std::os::unix::fs::PermissionsExt as _;
             let mode = meta.permissions().mode() & 0o777;
-            if (mode & 0o077) != 0 {
+            let k8s_fsgroup_ok = matches!(mode, 0o440 | 0o640)
+                && is_confined_k8s_projected_secret_symlink(path, &meta);
+            if (mode & 0o077) != 0 && !k8s_fsgroup_ok {
                 return Err(TlsTransportError::InsecureKeyPermissions);
             }
         }
@@ -311,6 +313,40 @@ fn read_bounded_pem_file(
         });
     }
     Ok(Zeroizing::new(bytes))
+}
+
+#[cfg(unix)]
+fn is_confined_k8s_projected_secret_symlink(path: &Path, meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let Ok(link_target) = fs::read_link(path) else {
+        return false;
+    };
+    if link_target != Path::new("..data").join(file_name) {
+        return false;
+    }
+    let Ok(data_target) = fs::read_link(parent.join("..data")) else {
+        return false;
+    };
+    let mut comps = data_target.components();
+    let is_single_k8s_dir = matches!(
+        (comps.next(), comps.next()),
+        (Some(std::path::Component::Normal(dir_name)), None)
+            if dir_name.to_string_lossy().starts_with("..")
+    );
+    if !is_single_k8s_dir {
+        return false;
+    }
+    let (Ok(canon_parent), Ok(canon_file)) = (fs::canonicalize(parent), fs::canonicalize(path))
+    else {
+        return false;
+    };
+    let euid = unleash_platform::effective_uid();
+    let uid = meta.uid();
+    canon_file.starts_with(&canon_parent) && meta.nlink() == 1 && (uid == 0 || uid == euid)
 }
 
 fn is_url_host_loopback(url: &Url) -> bool {
@@ -848,6 +884,122 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn m322_k8s_projected_mtls_key_accepts_confined_0440_and_rejects_escapes_or_world_modes() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mount = dir.path().join("mtls");
+        let version_dir = mount.join("..2027_01_02_10_00_00.123456");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&version_dir).expect("mkdir version");
+        fs::create_dir_all(&outside).expect("mkdir outside");
+
+        let real_key = version_dir.join("tls.key");
+        fs::write(&real_key, b"PROJECTED-SECRET-KEY-V1").expect("write key");
+        fs::set_permissions(&real_key, fs::Permissions::from_mode(0o440)).expect("chmod 0440");
+        symlink("..2027_01_02_10_00_00.123456", mount.join("..data")).expect("symlink ..data");
+        let projected_key = mount.join("tls.key");
+        symlink("..data/tls.key", &projected_key).expect("symlink tls.key");
+
+        // Confined Kubernetes projected Secret symlink in 0440 (fsGroup) MUST succeed.
+        let read_0440 = read_bounded_pem_file(
+            projected_key.to_str().expect("utf8"),
+            "client_key_file",
+            true,
+        )
+        .expect("confined K8s 0440 projected key must be accepted");
+        assert_eq!(read_0440.as_slice(), b"PROJECTED-SECRET-KEY-V1");
+
+        // Mode 0640 on confined K8s projected Secret symlink MUST also succeed.
+        fs::set_permissions(&real_key, fs::Permissions::from_mode(0o640)).expect("chmod 0640");
+        assert!(
+            read_bounded_pem_file(
+                projected_key.to_str().expect("utf8"),
+                "client_key_file",
+                true,
+            )
+            .is_ok()
+        );
+
+        // World-readable (0644) or group-writable (0660) MUST still fail closed even via ..data.
+        for bad_mode in [0o644, 0o660] {
+            fs::set_permissions(&real_key, fs::Permissions::from_mode(bad_mode)).expect("chmod");
+            assert!(matches!(
+                read_bounded_pem_file(
+                    projected_key.to_str().expect("utf8"),
+                    "client_key_file",
+                    true,
+                ),
+                Err(TlsTransportError::InsecureKeyPermissions)
+            ));
+        }
+        fs::set_permissions(&real_key, fs::Permissions::from_mode(0o440)).expect("restore 0440");
+
+        // Regular (non-projected) file with 0440 MUST still be rejected fail-closed.
+        let plain_0440 = outside.join("plain.key");
+        fs::write(&plain_0440, b"KEY").expect("write plain");
+        fs::set_permissions(&plain_0440, fs::Permissions::from_mode(0o440)).expect("chmod plain");
+        assert!(matches!(
+            read_bounded_pem_file(plain_0440.to_str().expect("utf8"), "client_key_file", true),
+            Err(TlsTransportError::InsecureKeyPermissions)
+        ));
+
+        // Symlink not matching `..data/<file_name>` MUST be rejected.
+        let wrong_link = mount.join("wrong.key");
+        symlink("..data/tls.key", &wrong_link).expect("wrong name link");
+        assert!(matches!(
+            read_bounded_pem_file(wrong_link.to_str().expect("utf8"), "client_key_file", true),
+            Err(TlsTransportError::InsecureKeyPermissions)
+        ));
+
+        // `..data` pointing outside mount or to non-`..` dir, or missing `..data` symlink, MUST be rejected.
+        let escape_mount = dir.path().join("escape-mtls");
+        fs::create_dir_all(&escape_mount).expect("mkdir escape");
+        symlink(&outside, escape_mount.join("..data")).expect("symlink outside ..data");
+        let escape_key = escape_mount.join("plain.key");
+        symlink("..data/plain.key", &escape_key).expect("symlink escape key");
+        assert!(matches!(
+            read_bounded_pem_file(escape_key.to_str().expect("utf8"), "client_key_file", true),
+            Err(TlsTransportError::InsecureKeyPermissions)
+        ));
+
+        let regular_data_mount = dir.path().join("regular-data-mtls");
+        fs::create_dir_all(regular_data_mount.join("..data")).expect("mkdir ..data dir");
+        let nested_key = regular_data_mount.join("..data/plain.key");
+        fs::write(&nested_key, b"KEY").expect("write nested");
+        fs::set_permissions(&nested_key, fs::Permissions::from_mode(0o440)).expect("chmod nested");
+        let non_symlink_data_key = regular_data_mount.join("plain.key");
+        symlink("..data/plain.key", &non_symlink_data_key).expect("symlink non-symlink ..data");
+        assert!(matches!(
+            read_bounded_pem_file(
+                non_symlink_data_key.to_str().expect("utf8"),
+                "client_key_file",
+                true
+            ),
+            Err(TlsTransportError::InsecureKeyPermissions)
+        ));
+
+        let bad_prefix_mount = dir.path().join("bad-prefix-mtls");
+        let normal_sub = bad_prefix_mount.join("v1");
+        fs::create_dir_all(&normal_sub).expect("mkdir v1");
+        let v1_key = normal_sub.join("plain.key");
+        fs::write(&v1_key, b"KEY").expect("write v1");
+        fs::set_permissions(&v1_key, fs::Permissions::from_mode(0o440)).expect("chmod v1");
+        symlink("v1", bad_prefix_mount.join("..data")).expect("symlink v1");
+        let bad_prefix_key = bad_prefix_mount.join("plain.key");
+        symlink("..data/plain.key", &bad_prefix_key).expect("symlink bad prefix");
+        assert!(matches!(
+            read_bounded_pem_file(
+                bad_prefix_key.to_str().expect("utf8"),
+                "client_key_file",
+                true
+            ),
+            Err(TlsTransportError::InsecureKeyPermissions)
+        ));
     }
 }
 
