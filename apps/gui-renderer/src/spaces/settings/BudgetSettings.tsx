@@ -15,7 +15,7 @@ import {
   resolveAiGuardConsoleUrl,
 } from "../../ipc/enterpriseCatalog";
 import { profilePage } from "../../ipc/providerProfileViews";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { formatUsdMicros, usdToMicros } from "../../ipc/usdAmount";
@@ -118,10 +118,12 @@ export function BudgetSettings({
   const capacityHelpId = useId();
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const isEnterpriseMode =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
+  const skipUnscopedInstanceReads = isEnterpriseMode || workspaceScoped;
   const aiGuardUrl = resolveAiGuardConsoleUrl(runtime.remoteSession);
   const [attempt, setAttempt] = useState(0);
   const [profilesAttempt, setProfilesAttempt] = useState(0);
@@ -143,7 +145,7 @@ export function BudgetSettings({
   const settingsRead = useIpcRead(
     transport,
     "ReadSettings",
-    isEnterpriseMode ? null : SETTINGS_REQUEST,
+    skipUnscopedInstanceReads ? null : SETTINGS_REQUEST,
     decodeSettingsWithBudget,
     attempt,
   );
@@ -164,12 +166,17 @@ export function BudgetSettings({
   const profilesRead = useIpcRead(
     transport,
     "ListProviderProfiles",
-    isEnterpriseMode ? null : PROFILES_REQUEST,
+    skipUnscopedInstanceReads ? null : PROFILES_REQUEST,
     decodeProfiles,
     attempt + profilesAttempt,
   );
-  const settings = settingsRead.state === "ready" ? settingsRead.data : null;
-  const userPolicyVersionsCount = settings ? settings.modelPolicyVersionsCount : null;
+  const settings =
+    !skipUnscopedInstanceReads && settingsRead.state === "ready" ? settingsRead.data : null;
+  const userPolicyVersionsCount = workspaceScoped
+    ? 0
+    : settings
+      ? settings.modelPolicyVersionsCount
+      : null;
   const projectPolicyVersionsCount =
     projectSettingsReq === null
       ? 0
@@ -179,7 +186,7 @@ export function BudgetSettings({
   const policiesReadComplete =
     userPolicyVersionsCount !== null && projectPolicyVersionsCount !== null;
   const policiesReadHasError =
-    settingsRead.state === "error" ||
+    (!skipUnscopedInstanceReads && settingsRead.state === "error") ||
     (projectSettingsReq !== null && projectSettingsRead.state === "error");
   const totalModelPolicyCount = policiesReadComplete
     ? userPolicyVersionsCount + projectPolicyVersionsCount
@@ -282,6 +289,26 @@ export function BudgetSettings({
               <ExternalLink size={14} strokeWidth={1.85} aria-hidden="true" />
             </a>
           ) : null}
+        </div>
+      </section>
+    );
+  }
+
+  if (workspaceScoped) {
+    return (
+      <section
+        className="panel-card space-panel"
+        aria-label={t("ui.spaces.settings.BudgetSettings.budget_global_e296df")}
+      >
+        <div className="panel-header">
+          <div>
+            <h3 className="panel-title">
+              {t("ui.spaces.settings.BudgetSettings.budget_global_des_modeles_b74236")}
+            </h3>
+          </div>
+        </div>
+        <div className="ui-wizard-info-box" role="note" data-testid="budget-workspace-scope-notice">
+          {t("workspaceScope.instanceAdminUnavailable")}
         </div>
       </section>
     );

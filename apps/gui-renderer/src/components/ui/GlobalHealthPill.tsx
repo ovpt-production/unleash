@@ -6,7 +6,7 @@ import { Activity, ArrowRight, Cpu, RefreshCw, ShieldCheck, Wifi, WifiOff } from
 import { AiGuardBlockCta } from "../suite/AiGuardBlockCta";
 import type { ConnectionNoticeState } from "../HomeConnectionNotice";
 import { profilePage, type ProviderProfileRow } from "../../ipc/providerProfileViews";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, QueryResponse, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import {
@@ -185,10 +185,13 @@ export function GlobalHealthPill({
   // AUD-P5-UNLEASH-012 + R2-V1-AUI-0875 : exécuter les sondes de santé dès que `enabled` est vrai
   // et réagir immédiatement aux changements détectés par la sonde autonome d'App (`healthChangeSignal`).
   // UNLEASH-UX-53 : réutiliser sharedGuardHealth quand App.tsx a déjà sondé ReadGuardHealth.
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const effectiveRefresh = refreshSignal + healthChangeSignal + localRefresh;
   const req = enabled ? EMPTY_REQ : null;
-  const guardReq = enabled && sharedGuardHealth === undefined ? EMPTY_REQ : null;
-  const profilesReq = enabled ? PROFILES_REQ : null;
+  const guardReq =
+    enabled && !workspaceScoped && sharedGuardHealth === undefined ? EMPTY_REQ : null;
+  const approvalsReq = enabled && !workspaceScoped ? EMPTY_REQ : null;
+  const profilesReq = enabled && !workspaceScoped ? PROFILES_REQ : null;
 
   useEffect(() => {
     if (!open || !enabled) {
@@ -213,7 +216,7 @@ export function GlobalHealthPill({
   const approvalsRead = useIpcRead(
     transport,
     "InspectRecovery",
-    req,
+    approvalsReq,
     decodePendingApprovalsCount,
     effectiveRefresh,
   );
@@ -229,14 +232,14 @@ export function GlobalHealthPill({
   const probesSettled =
     enabled &&
     healthRead.state !== "loading" &&
-    approvalsRead.state !== "loading" &&
-    profilesRead.state !== "loading" &&
+    (approvalsReq === null || approvalsRead.state !== "loading") &&
+    (profilesReq === null || profilesRead.state !== "loading") &&
     (guardReq === null || guardRead.state !== "loading");
   const anyProbeErrored =
     enabled &&
     (healthRead.state === "error" ||
-      approvalsRead.state === "error" ||
-      profilesRead.state === "error" ||
+      (approvalsReq !== null && approvalsRead.state === "error") ||
+      (profilesReq !== null && profilesRead.state === "error") ||
       (guardReq !== null && guardRead.state === "error") ||
       (sharedGuardHealth !== undefined && sharedGuardHealth === "unavailable"));
 
@@ -301,11 +304,17 @@ export function GlobalHealthPill({
       unleashLabel = t("ui.components.ui.GlobalHealthPill.etat_du_service_inconnu_013f96");
     }
 
-    const approvalsErrored = enabled && approvalsRead.state === "error";
+    const approvalsErrored = approvalsReq !== null && approvalsRead.state === "error";
     const approvalsLoading =
-      enabled && approvalsRead.state === "loading" && approvalsRead.previousData === undefined;
+      approvalsReq !== null &&
+      approvalsRead.state === "loading" &&
+      approvalsRead.previousData === undefined;
     const pendingApprovals =
-      approvalsRead.state === "ready" ? approvalsRead.data : (approvalsRead.previousData ?? null);
+      approvalsReq === null
+        ? 0
+        : approvalsRead.state === "ready"
+          ? approvalsRead.data
+          : (approvalsRead.previousData ?? null);
 
     const usingSharedGuard = sharedGuardHealth !== undefined;
     const guardData = usingSharedGuard
@@ -313,15 +322,18 @@ export function GlobalHealthPill({
           guardMode: runtime.persistentWorkspace ? "required_fail_closed" : "broker_only",
           healthStatus: sharedGuardHealth ?? "unknown",
         }
-      : guardRead.state === "ready"
-        ? guardRead.data
-        : (guardRead.previousData ?? null);
+      : guardReq === null
+        ? null
+        : guardRead.state === "ready"
+          ? guardRead.data
+          : (guardRead.previousData ?? null);
     const guardLoading =
-      !usingSharedGuard && enabled && guardRead.state === "loading" && guardData === null;
+      !usingSharedGuard && guardReq !== null && guardRead.state === "loading" && guardData === null;
     const guardProbeFailed = usingSharedGuard
       ? sharedGuardHealth === "unavailable"
-      : enabled && guardRead.state === "error";
+      : guardReq !== null && guardRead.state === "error";
     const guardStatusUnknown =
+      !workspaceScoped &&
       !guardProbeFailed &&
       !guardLoading &&
       (guardData === null || guardData.healthStatus === "unknown");
@@ -330,7 +342,10 @@ export function GlobalHealthPill({
     // puis conserver la gravité maximale et afficher les deux signaux sans masquage.
     let guardHealthTone: HealthTone;
     let guardHealthLabel: string;
-    if (guardProbeFailed) {
+    if (workspaceScoped && !usingSharedGuard) {
+      guardHealthTone = "ok";
+      guardHealthLabel = t("workspaceScope.guardIsolated");
+    } else if (guardProbeFailed) {
       guardHealthTone = "error";
       guardHealthLabel = t("ui.components.ui.GlobalHealthPill.sante_de_la_garde_indisponib_376be1");
     } else if (guardLoading) {
@@ -399,7 +414,10 @@ export function GlobalHealthPill({
 
     let modelsTone: HealthTone;
     let modelsLabel: string;
-    if (enterpriseManaged) {
+    if (workspaceScoped && profilesReq === null) {
+      modelsTone = "ok";
+      modelsLabel = t("workspaceScope.modelsIsolated");
+    } else if (enterpriseManaged) {
       if (enabled && profilesRead.state === "error") {
         modelsTone = "warn";
         modelsLabel =
@@ -505,18 +523,22 @@ export function GlobalHealthPill({
   }, [
     anyProbeErrored,
     approvalsRead,
+    approvalsReq,
     connectionState,
     enabled,
     enterpriseManaged,
     guardRead,
+    guardReq,
     healthRead,
     profilesRead,
+    profilesReq,
     runtime.hasAifmConfigured,
     runtime.persistentWorkspace,
     runtime.runtimeMode,
     runtime.sseConnected,
     sharedGuardHealth,
     t,
+    workspaceScoped,
   ]);
 
   const aiGuardProvidersUrl = runtime.remoteSession?.ai_guard_providers_url ?? null;

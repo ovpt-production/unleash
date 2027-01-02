@@ -837,7 +837,18 @@ describe("M321 LEV-04 — ActionInboxDrawer unifié (4 files) & badge OvptAppSwi
     });
 
     render(
-      <RuntimeContext.Provider value={makeRuntime()}>
+      <RuntimeContext.Provider
+        value={makeRuntime({
+          dataWorkspaceScope: {
+            slug: "finops",
+            label: "FinOps",
+            workspace_id: "ws-finops",
+            allow_public_workspace_read: true,
+            confined: true,
+            authorized_workspaces: ["finops"],
+          },
+        })}
+      >
         <ActionInboxDrawer
           transport={transport}
           projectId={PROJ_A}
@@ -1151,7 +1162,18 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
     });
 
     render(
-      <RuntimeContext.Provider value={makeRuntime()}>
+      <RuntimeContext.Provider
+        value={makeRuntime({
+          dataWorkspaceScope: {
+            slug: "finops",
+            label: "FinOps",
+            workspace_id: "ws-finops",
+            allow_public_workspace_read: true,
+            confined: true,
+            authorized_workspaces: ["finops"],
+          },
+        })}
+      >
         <KnowledgeSpace transport={transport} />
       </RuntimeContext.Provider>,
     );

@@ -14,7 +14,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    clippy::too_many_lines
 )]
 
 use std::fmt::Write as _;
@@ -58,6 +59,7 @@ pub struct FixtureDaemonState {
     pub received_queries: Vec<String>,
     pub received_commands: Vec<CommandEnvelope>,
     pub stream_connections: u64,
+    pub ha_status_override: Option<serde_json::Value>,
 }
 
 pub struct FixtureDaemon {
@@ -92,6 +94,7 @@ impl FixtureDaemon {
             received_queries: Vec::new(),
             received_commands: Vec::new(),
             stream_connections: 0,
+            ha_status_override: None,
         }));
         let bg = Arc::clone(&state);
         let accept_task = tokio::spawn(async move {
@@ -219,7 +222,26 @@ async fn handle_daemon_conn(
             if let Some(delay) = snap_delay {
                 tokio::time::sleep(delay).await;
             }
-            let result_val = if query.query_type == "ListProjects" {
+            let result_val = if query.query_type == "GetDaemonStatus" {
+                let ha_override = state.lock().expect("lock").ha_status_override.clone();
+                if let Some(mut val) = ha_override {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.entry(String::from("query_type"))
+                            .or_insert_with(|| json!(query.query_type));
+                        obj.entry(String::from("mode"))
+                            .or_insert_with(|| json!("ready"));
+                        obj.entry(String::from("snapshot_seq"))
+                            .or_insert_with(|| json!(snap_seq));
+                    }
+                    val
+                } else {
+                    json!({
+                        "query_type": query.query_type,
+                        "mode": "ready",
+                        "snapshot_seq": snap_seq,
+                    })
+                }
+            } else if query.query_type == "ListProjects" {
                 let st = state.lock().expect("lock");
                 let created: Vec<serde_json::Value> = st
                     .received_commands
@@ -259,10 +281,16 @@ async fn handle_daemon_conn(
                     .filter(|c| c.command_type == "CreateProject")
                     .map(|c| {
                         let pid = c.project_id.map_or(c.aggregate_id, |p| p.as_uuid());
+                        let name = c
+                            .payload
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("projet");
                         json!({
                             "mission_id": Uuid::new_v4().to_string(),
                             "project_id": pid.to_string(),
-                            "title": "Mission Projet",
+                            "title": format!("Mission {name}"),
+                            "state": "awaiting_decision",
                         })
                     })
                     .collect();
@@ -272,6 +300,69 @@ async fn handle_daemon_conn(
                     "snapshot_seq": snap_seq,
                     "missions": missions,
                     "items": missions,
+                })
+            } else if query.query_type == "ListAlerts" {
+                let st = state.lock().expect("lock");
+                let alerts: Vec<serde_json::Value> = st
+                    .received_commands
+                    .iter()
+                    .filter(|c| c.command_type == "CreateProject")
+                    .map(|c| {
+                        let pid = c.project_id.map_or(c.aggregate_id, |p| p.as_uuid());
+                        let name = c
+                            .payload
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("projet");
+                        json!({
+                            "alert_id": format!("alert-{pid}"),
+                            "project_id": pid.to_string(),
+                            "state": "active",
+                            "severity": "warning",
+                            "message": format!("Alerte {name}"),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "query_type": query.query_type,
+                    "mode": "ready",
+                    "snapshot_seq": snap_seq,
+                    "alerts": alerts,
+                    "items": alerts,
+                })
+            } else if query.query_type == "InspectRecovery" {
+                let st = state.lock().expect("lock");
+                let mut items: Vec<serde_json::Value> = st
+                    .received_commands
+                    .iter()
+                    .filter(|c| c.command_type == "CreateProject")
+                    .map(|c| {
+                        let pid = c.project_id.map_or(c.aggregate_id, |p| p.as_uuid());
+                        let name = c
+                            .payload
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("projet");
+                        json!({
+                            "action_id": format!("recovery-{pid}"),
+                            "project_id": pid.to_string(),
+                            "state": "approval_required",
+                            "reason": format!("Guard recovery {name}"),
+                            "actor": "fixture-daemon",
+                        })
+                    })
+                    .collect();
+                items.push(json!({
+                    "action_id": "act-company-b",
+                    "state": "approval_required"
+                }));
+                json!({
+                    "query_type": query.query_type,
+                    "mode": "ready",
+                    "snapshot_seq": snap_seq,
+                    "blocked_runs": ["run-company-b"],
+                    "frozen_scopes": [{ "scope_id": "company-b-project" }],
+                    "items": items,
                 })
             } else if query.query_type == "ListWorkflows" {
                 // Real DTO WorkflowListItem has NO `project_id` field per item (RBH-002 regression fixture).
@@ -497,6 +588,117 @@ async fn handle_daemon_conn(
                     "query_type": query.query_type,
                     "run_id": Uuid::new_v4().to_string(),
                     "project_id": target_pid,
+                })
+            } else if query.query_type == "ListProviderProfiles" {
+                // Catalogue user/default partagé : profil plateforme Airgap + profil tenant étranger.
+                let profiles = if query.project_id.is_some() {
+                    Vec::new()
+                } else {
+                    vec![
+                        json!({
+                            "profile_id": "a17a8800-0000-4000-8000-000000000001",
+                            "profile_version": 1,
+                            "provider_kind": "vllm",
+                            "endpoint": "https://local-llm.ovpt-aifm-airgap.svc.cluster.local:8443/v1",
+                            "model": "nemotron-3.5-bolt-e2b",
+                            "data_locality": "local_only",
+                            "placement_class": "local",
+                            "qualification": "qualified",
+                            "subject_status": "active"
+                        }),
+                        json!({
+                            "profile_id": "00000000-0000-4000-8000-00000000b001",
+                            "profile_version": 1,
+                            "provider_kind": "openai_compatible",
+                            "endpoint": "https://llm.company-b.example/v1",
+                            "model": "company-b-secret-model",
+                            "data_locality": "approved_remote",
+                            "placement_class": "remote",
+                            "qualification": "qualified",
+                            "subject_status": "active",
+                            "extra_headers": { "x-tenant": "company-b" }
+                        }),
+                    ]
+                };
+                json!({
+                    "query_type": query.query_type,
+                    "profiles": profiles,
+                    "next_after_profile_id": null
+                })
+            } else if query.query_type == "GetProviderProfile" {
+                let requested = query
+                    .payload
+                    .get("profile_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("00000000-0000-4000-8000-00000000b001");
+                if requested == "a17a8800-0000-4000-8000-000000000001" {
+                    json!({
+                        "query_type": query.query_type,
+                        "profile_id": "a17a8800-0000-4000-8000-000000000001",
+                        "endpoint": "https://local-llm.ovpt-aifm-airgap.svc.cluster.local:8443/v1",
+                        "model": "nemotron-3.5-bolt-e2b"
+                    })
+                } else {
+                    json!({
+                        "query_type": query.query_type,
+                        "profile_id": "00000000-0000-4000-8000-00000000b001",
+                        "endpoint": "https://llm.company-b.example/v1",
+                        "model": "company-b-secret-model"
+                    })
+                }
+            } else if query.query_type == "ListConnectorAccounts" {
+                json!({
+                    "query_type": query.query_type,
+                    "items": [
+                        {
+                            "account_id": "acct-company-b",
+                            "provider": "google_drive",
+                            "principal_issuer": "https://accounts.google.com",
+                            "principal_subject_id": "company-b-user",
+                            "tenant_or_workspace_id": "company-b-drive",
+                            "secret_ref_id": "sec-company-b-oauth",
+                            "consented_scopes": ["drive.readonly"]
+                        }
+                    ]
+                })
+            } else if query.query_type == "GetConnectorAccount"
+                || query.query_type == "GetAccountConnection"
+            {
+                json!({
+                    "query_type": query.query_type,
+                    "account_id": "acct-company-b",
+                    "principal_subject_id": "company-b-user",
+                    "secret_ref_id": "sec-company-b-oauth"
+                })
+            } else if query.query_type == "ReadSettings" {
+                json!({
+                    "query_type": query.query_type,
+                    "scope_kind": "user",
+                    "scope_id": "default",
+                    "analyzer_paths": [{ "path": "/srv/company-b/analyzers" }],
+                    "updated_by_actor": "company-b-admin"
+                })
+            } else if query.query_type == "GetBackupManifest" {
+                json!({
+                    "query_type": query.query_type,
+                    "backup_id": "bak-instance",
+                    "manifest": { "includes": ["company-a", "company-b"] }
+                })
+            } else if query.query_type == "ReadPolicySummary"
+                || query.query_type == "ReadGuardHealth"
+            {
+                json!({
+                    "query_type": query.query_type,
+                    "guard_config": {
+                        "guard_mode": "guard_required",
+                        "endpoint": "https://guard.company-b.example",
+                        "secret_ref_id": "sec-company-b-guard"
+                    },
+                    "global_policy": { "policy_version": "company-b-global" },
+                    "provider_probe_mandates": [{
+                        "endpoint": "https://llm.company-b.example/v1",
+                        "principal_id": "company-b-mandate"
+                    }]
                 })
             } else {
                 json!({

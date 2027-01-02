@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { Button } from "react-aria-components";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import {
@@ -131,6 +131,7 @@ export function HomeConnectionNotice({
   useI18n();
   const headingId = useId();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const locality = resolveConnectionLocality(runtime);
   const isRemoteOrConfined = locality !== "local";
   const showDistinctDetail = hasDistinctDisconnectDetail(disconnectReason);
@@ -138,7 +139,7 @@ export function HomeConnectionNotice({
   const recovery = useIpcRead(
     transport,
     "InspectRecovery",
-    isRecovery ? recoveryRequest : null,
+    isRecovery && !workspaceScoped ? recoveryRequest : null,
     decodeRecovery,
     refreshSignal,
   );
@@ -164,14 +165,20 @@ export function HomeConnectionNotice({
         <RecoveryNotice
           headingId={headingId}
           isRemoteOrConfined={isRemoteOrConfined}
-          readingState={recovery.state}
+          readingState={workspaceScoped ? "ready" : recovery.state}
           errorMessage={
-            recovery.state === "error"
+            !workspaceScoped && recovery.state === "error"
               ? (recovery.message ?? "Impossible de relire l’état de reprise auprès du service.")
               : null
           }
           lastUpdatedAt={lastRecoveryCheckedAt}
-          data={recovery.state === "ready" ? recovery.data : (recovery.previousData ?? null)}
+          data={
+            workspaceScoped
+              ? null
+              : recovery.state === "ready"
+                ? recovery.data
+                : (recovery.previousData ?? null)
+          }
           onOpenActivity={onOpenActivity}
           onRefresh={onRefresh}
         />

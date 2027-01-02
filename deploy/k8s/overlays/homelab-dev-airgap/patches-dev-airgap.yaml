@@ -16,6 +16,7 @@ data:
   OVPT_STACK: airgap
   AIFM_ALLOW_EXTERNAL: "false"
   OPENROUTER_FREE_ONLY: "true"
+  UNLEASH_PLATFORM_SHARED_PROFILE_IDS: "a17a8800-0000-4000-8000-000000000001"
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -59,8 +59,9 @@ pub use config::{
 };
 pub use error::WebError;
 pub use models_catalog::{
-    DynamicModelCatalogResponse, DynamicModelEntry, MAX_MODELS_CATALOG_BYTES,
-    MODELS_CATALOG_CACHE_TTL, ModelsCatalogConfig, ModelsCatalogService,
+    DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID, DynamicModelCatalogResponse, DynamicModelEntry,
+    MAX_MODELS_CATALOG_BYTES, MODELS_CATALOG_CACHE_TTL, ModelsCatalogConfig, ModelsCatalogService,
+    resolve_platform_shared_profile_ids_from_lookup,
 };
 pub use secrets::{
     RedactedSecretInput, WebSecretImportOutcome, WebSecretImportRequest, WebSecretImportState,

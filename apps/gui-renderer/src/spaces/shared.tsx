@@ -16,7 +16,11 @@ import { Skeleton } from "../components/Skeleton";
 import { StructuredDataView } from "../components/ui/StructuredDetailModal";
 import { ProjectContext } from "../ipc/projectContext";
 import { PROJECTS_REQUEST } from "../ipc/projections";
-import { useRuntimeContext, type RuntimeContextValue } from "../ipc/runtimeContext";
+import {
+  isWorkspaceScopedMultiTenant,
+  useRuntimeContext,
+  type RuntimeContextValue,
+} from "../ipc/runtimeContext";
 import type {
   CommandReceipt,
   GuiCommandInput,
@@ -2748,6 +2752,7 @@ export function ParityOperationDrawer({
 }) {
   useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const sharedDirectory = useContext(ProjectDirectoryContext);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const editorTitleId = useId();
@@ -3051,7 +3056,12 @@ export function ParityOperationDrawer({
     }
   };
 
-  const guidedActions = guidedParityActionsForSpace(spaceId);
+  const guidedActions = guidedParityActionsForSpace(spaceId).filter((action) => {
+    if (!workspaceScoped) return true;
+    if (action.id === "validate-backup") return false;
+    if (action.id === "read-settings" && projectId === null) return false;
+    return true;
+  });
 
   const runGuidedAction = async (action: GuidedParityActionSpec): Promise<void> => {
     if (guidedRunningId !== null) return;

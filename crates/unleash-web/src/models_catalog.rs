@@ -24,7 +24,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use unleash_gui_core::{GuiQueryInput, PresentationCore};
 use unleash_protocol::OperationName;
+use uuid::Uuid;
 use zeroize::Zeroizing;
+
+/// Identifiant déterministe sans secret du profil plateforme Airgap (`bootstrap-airgap-provider`).
+pub const DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID: Uuid =
+    Uuid::from_u128(0xa17a_8800_0000_4000_8000_0000_0000_0001);
 
 /// Durée de vie du cache mémoire pour une réponse live `c14-gateway` (`60 s`).
 pub const MODELS_CATALOG_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -100,6 +105,9 @@ pub struct ModelsCatalogConfig {
     pub policy_locked: bool,
     /// Durée du cache mémoire (défaut `60 s`).
     pub cache_ttl: Duration,
+    /// Allowlist explicite de profils plateforme sans secret autorisés en lecture seule
+    /// pour les sessions scopées par workspace (ex. démo Airgap `OVPT_STACK=airgap`).
+    pub platform_shared_profile_ids: Vec<Uuid>,
 }
 
 impl fmt::Debug for ModelsCatalogConfig {
@@ -111,8 +119,65 @@ impl fmt::Debug for ModelsCatalogConfig {
             .field("bearer_token_configured", &self.bearer_token_file.is_some())
             .field("policy_locked", &self.policy_locked)
             .field("cache_ttl", &self.cache_ttl)
+            .field(
+                "platform_shared_profile_ids_count",
+                &self.platform_shared_profile_ids.len(),
+            )
             .finish()
     }
+}
+
+/// Résout l'allowlist de profils plateforme partagés (`UNLEASH_PLATFORM_SHARED_PROFILE_IDS`,
+/// avec repli sûr sur [`DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID`] uniquement si la variable
+/// n'est pas définie et `OVPT_STACK=airgap`).
+#[must_use]
+pub fn resolve_platform_shared_profile_ids_from_lookup<F>(
+    override_ids: Option<Vec<Uuid>>,
+    lookup_env: &F,
+) -> Vec<Uuid>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(ids) = override_ids {
+        for id in ids {
+            if seen.insert(id) {
+                out.push(id);
+            }
+        }
+        return out;
+    }
+    if let Some(raw) = lookup_env("UNLEASH_PLATFORM_SHARED_PROFILE_IDS") {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+            return out;
+        }
+        for token in trimmed.split(',') {
+            let entry = token.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            match Uuid::parse_str(entry) {
+                Ok(id) => {
+                    if seen.insert(id) {
+                        out.push(id);
+                    }
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        error_code = "PLATFORM_SHARED_PROFILE_ID_INVALID",
+                        "UUID invalide ignoré dans UNLEASH_PLATFORM_SHARED_PROFILE_IDS"
+                    );
+                }
+            }
+        }
+        return out;
+    }
+    if lookup_env("OVPT_STACK").is_some_and(|raw| raw.trim().eq_ignore_ascii_case("airgap")) {
+        out.push(DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID);
+    }
+    out
 }
 
 impl ModelsCatalogConfig {
@@ -125,12 +190,42 @@ impl ModelsCatalogConfig {
         override_policy_locked: Option<bool>,
         is_persistent_confined: bool,
     ) -> Self {
+        Self::from_lookup(
+            override_catalog_url,
+            override_mtls_dir,
+            override_ca_cert_file,
+            override_policy_locked,
+            None,
+            is_persistent_confined,
+            &|key| std::env::var(key).ok(),
+        )
+    }
+
+    /// Résout la configuration depuis un lecteur d'environnement injectable (tests déterministes).
+    #[must_use]
+    pub fn from_lookup<F>(
+        override_catalog_url: Option<String>,
+        override_mtls_dir: Option<PathBuf>,
+        override_ca_cert_file: Option<PathBuf>,
+        override_policy_locked: Option<bool>,
+        override_platform_shared_profile_ids: Option<Vec<Uuid>>,
+        is_persistent_confined: bool,
+        lookup_env: &F,
+    ) -> Self
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let read_non_empty = |name: &str| {
+            lookup_env(name)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
         let has_explicit_override = override_catalog_url.is_some();
         let raw_catalog_url = override_catalog_url
-            .or_else(|| read_env_non_empty("UNLEASH_MODELS_CATALOG_URL"))
-            .or_else(|| read_env_non_empty("UNLEASH_C14_RELAY_URL"));
+            .or_else(|| read_non_empty("UNLEASH_MODELS_CATALOG_URL"))
+            .or_else(|| read_non_empty("UNLEASH_C14_RELAY_URL"));
         let mtls_dir = override_mtls_dir
-            .or_else(|| read_env_non_empty("UNLEASH_MTLS_DIR").map(PathBuf::from))
+            .or_else(|| read_non_empty("UNLEASH_MTLS_DIR").map(PathBuf::from))
             .or_else(|| {
                 DEFAULT_MTLS_DIRS
                     .iter()
@@ -138,7 +233,7 @@ impl ModelsCatalogConfig {
                     .find(|p| p.is_dir())
             });
         let ca_cert_file = override_ca_cert_file
-            .or_else(|| read_env_non_empty("UNLEASH_CA_CERT_FILE").map(PathBuf::from))
+            .or_else(|| read_non_empty("UNLEASH_CA_CERT_FILE").map(PathBuf::from))
             .or_else(|| {
                 mtls_dir
                     .as_ref()
@@ -149,14 +244,14 @@ impl ModelsCatalogConfig {
                 let ovtp_ca = PathBuf::from("/etc/ovtp-pki/ca.crt");
                 ovtp_ca.is_file().then_some(ovtp_ca)
             });
-        let bearer_token_file = read_env_non_empty("UNLEASH_AIFM_TOKEN_FILE")
+        let bearer_token_file = read_non_empty("UNLEASH_AIFM_TOKEN_FILE")
             .map(PathBuf::from)
             .or_else(|| {
                 let default_tok = PathBuf::from("/var/run/secrets/aifm/token");
                 default_tok.is_file().then_some(default_tok)
             });
         let env_policy_locked =
-            read_env_non_empty("UNLEASH_ENTERPRISE_POLICY_LOCKED").is_some_and(|raw| {
+            read_non_empty("UNLEASH_ENTERPRISE_POLICY_LOCKED").is_some_and(|raw| {
                 matches!(
                     raw.to_ascii_lowercase().as_str(),
                     "1" | "true" | "yes" | "on"
@@ -175,6 +270,10 @@ impl ModelsCatalogConfig {
         } else {
             raw_catalog_url
         };
+        let platform_shared_profile_ids = resolve_platform_shared_profile_ids_from_lookup(
+            override_platform_shared_profile_ids,
+            lookup_env,
+        );
 
         Self {
             catalog_url,
@@ -183,6 +282,7 @@ impl ModelsCatalogConfig {
             bearer_token_file,
             policy_locked,
             cache_ttl: MODELS_CATALOG_CACHE_TTL,
+            platform_shared_profile_ids,
         }
     }
 }
@@ -197,6 +297,9 @@ struct CachedCatalog {
 pub struct ModelsCatalogService {
     config: ModelsCatalogConfig,
     cache: RwLock<Option<CachedCatalog>>,
+    /// Cache dédié aux profils plateforme partagés (`platform_shared_profiles_fallback`),
+    /// strictement isolé du repli non scopé (`active_profiles_fallback`).
+    platform_shared_cache: RwLock<Option<CachedCatalog>>,
 }
 
 impl fmt::Debug for ModelsCatalogService {
@@ -214,6 +317,7 @@ impl ModelsCatalogService {
         Self {
             config,
             cache: RwLock::new(None),
+            platform_shared_cache: RwLock::new(None),
         }
     }
 
@@ -221,6 +325,12 @@ impl ModelsCatalogService {
     #[must_use]
     pub const fn policy_locked(&self) -> bool {
         self.config.policy_locked
+    }
+
+    /// Retourne l'allowlist de profils plateforme partagés résolue pour cette instance.
+    #[must_use]
+    pub fn platform_shared_profile_ids(&self) -> &[Uuid] {
+        &self.config.platform_shared_profile_ids
     }
 
     /// Retourne le catalogue dynamique des modèles (cache TTL `60 s`, ou rafraîchi si `force_refresh`).
@@ -233,12 +343,40 @@ impl ModelsCatalogService {
         core: &PresentationCore,
         force_refresh: bool,
     ) -> DynamicModelCatalogResponse {
+        self.get_catalog_with_fallback(core, force_refresh, true)
+            .await
+    }
+
+    /// Catalogue dynamique. `allow_unscoped_profile_fallback = false` interdit le repli
+    /// `ListProviderProfiles(project_id: null)` non filtré afin de ne jamais exposer le
+    /// catalogue `user/default` d'un tenant à une session OIDC scopée par workspace
+    /// (`AUD-P5-UNLEASH-002`). Si `platform_shared_profile_ids` est configurée (ex. Airgap),
+    /// seuls les profils actifs de cette allowlist sont exposés dans un slot cache isolé.
+    pub async fn get_catalog_with_fallback(
+        &self,
+        core: &PresentationCore,
+        force_refresh: bool,
+        allow_unscoped_profile_fallback: bool,
+    ) -> DynamicModelCatalogResponse {
         if !force_refresh {
             let guard = self.cache.read().await;
             if let Some(ref entry) = *guard
                 && entry.fetched_at.elapsed() < entry.ttl
+                && (allow_unscoped_profile_fallback
+                    || entry.response.source != "active_profiles_fallback")
             {
                 return entry.response.clone();
+            }
+            drop(guard);
+            if !allow_unscoped_profile_fallback
+                && !self.config.platform_shared_profile_ids.is_empty()
+            {
+                let shared_guard = self.platform_shared_cache.read().await;
+                if let Some(ref entry) = *shared_guard
+                    && entry.fetched_at.elapsed() < entry.ttl
+                {
+                    return entry.response.clone();
+                }
             }
         }
 
@@ -263,7 +401,34 @@ impl ModelsCatalogService {
             }
         }
 
-        let fallback = self.build_active_profiles_fallback(core).await;
+        if !allow_unscoped_profile_fallback {
+            if self.config.platform_shared_profile_ids.is_empty() {
+                return DynamicModelCatalogResponse {
+                    source: String::from("empty_unconfigured"),
+                    fetched_at: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                    policy_locked: self.config.policy_locked,
+                    default_model_id: None,
+                    models: Vec::new(),
+                };
+            }
+            let fallback = self
+                .build_active_profiles_fallback_filtered(
+                    core,
+                    Some(&self.config.platform_shared_profile_ids),
+                )
+                .await;
+            let mut shared_guard = self.platform_shared_cache.write().await;
+            *shared_guard = Some(CachedCatalog {
+                response: fallback.clone(),
+                fetched_at: Instant::now(),
+                ttl: FALLBACK_CACHE_TTL.min(self.config.cache_ttl),
+            });
+            return fallback;
+        }
+
+        let fallback = self
+            .build_active_profiles_fallback_filtered(core, None)
+            .await;
         let mut guard = self.cache.write().await;
         *guard = Some(CachedCatalog {
             response: fallback.clone(),
@@ -351,9 +516,10 @@ impl ModelsCatalogService {
         )
     }
 
-    async fn build_active_profiles_fallback(
+    async fn build_active_profiles_fallback_filtered(
         &self,
         core: &PresentationCore,
+        allowed_profile_ids: Option<&[Uuid]>,
     ) -> DynamicModelCatalogResponse {
         let now_iso = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         let query_input = GuiQueryInput {
@@ -367,13 +533,18 @@ impl ModelsCatalogService {
         .await;
 
         let models = match query_res {
-            Ok(Ok(resp)) => build_models_from_provider_profiles_value(&resp.result),
+            Ok(Ok(resp)) => build_models_from_provider_profiles_value_filtered(
+                &resp.result,
+                allowed_profile_ids,
+            ),
             _ => Vec::new(),
         };
 
         let default_model_id = models.first().map(|m| m.id.clone());
         let source = if models.is_empty() {
             String::from("empty_unconfigured")
+        } else if allowed_profile_ids.is_some() {
+            String::from("platform_shared_profiles_fallback")
         } else {
             String::from("active_profiles_fallback")
         };
@@ -388,10 +559,31 @@ impl ModelsCatalogService {
     }
 }
 
+/// Indique si un objet JSON de profil fournisseur représente un profil actif (`AUI-3512`).
+pub(crate) fn is_provider_profile_object_active(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let raw_status = obj
+        .get("subject_status")
+        .filter(|v| !v.is_null())
+        .or_else(|| obj.get("state").filter(|v| !v.is_null()));
+    match raw_status {
+        None => true,
+        Some(val) => val
+            .as_str()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("active")),
+    }
+}
+
 /// Construit la liste de modèles de secours depuis le JSON retourné par `ListProviderProfiles`
 /// en écartant tout profil non actif (`revoked`, `suspended`, `disabled`, ou tout statut != `active`)
 /// AVANT le regroupement par identifiant de modèle (`AUI-3512`).
-fn build_models_from_provider_profiles_value(result: &serde_json::Value) -> Vec<DynamicModelEntry> {
+/// Lorsque `allowed_profile_ids` est fourni, seuls les profils dont `profile_id` figure dans
+/// l'allowlist sont retenus (fail-closed : 100 % des profils créés par les tenants sont exclus).
+fn build_models_from_provider_profiles_value_filtered(
+    result: &serde_json::Value,
+    allowed_profile_ids: Option<&[Uuid]>,
+) -> Vec<DynamicModelEntry> {
     let items = result
         .as_array()
         .or_else(|| result.get("items").and_then(serde_json::Value::as_array))
@@ -406,17 +598,16 @@ fn build_models_from_provider_profiles_value(result: &serde_json::Value) -> Vec<
         let Some(obj) = item.as_object() else {
             continue;
         };
-        let raw_status = obj
-            .get("subject_status")
-            .filter(|v| !v.is_null())
-            .or_else(|| obj.get("state").filter(|v| !v.is_null()));
-        let is_active = match raw_status {
-            None => true,
-            Some(val) => val
-                .as_str()
-                .is_some_and(|s| s.trim().eq_ignore_ascii_case("active")),
-        };
-        if !is_active {
+        if let Some(allowed_ids) = allowed_profile_ids {
+            let pid = obj
+                .get("profile_id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|raw| Uuid::parse_str(raw.trim()).ok());
+            if !pid.is_some_and(|id| allowed_ids.contains(&id)) {
+                continue;
+            }
+        }
+        if !is_provider_profile_object_active(obj) {
             continue;
         }
         let Some(model_id) = obj
@@ -801,13 +992,6 @@ impl reqwest::dns::Resolve for CatalogDnsResolver {
     }
 }
 
-fn read_env_non_empty(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-}
-
 fn is_valid_model_id(raw: &str) -> bool {
     !raw.is_empty() && raw.len() <= 256 && !raw.chars().any(char::is_control)
 }
@@ -966,7 +1150,7 @@ mod tests {
             ]
         });
 
-        let models_a = build_models_from_provider_profiles_value(&payload_distinct);
+        let models_a = build_models_from_provider_profiles_value_filtered(&payload_distinct, None);
         let ids_a: Vec<&str> = models_a.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids_a, vec!["astra-6.3", "claude-haiku-5-5"]);
         assert!(models_a.first().is_some_and(|m| m.is_default));
@@ -997,12 +1181,84 @@ mod tests {
             ]
         });
 
-        let models_b = build_models_from_provider_profiles_value(&payload_same_model);
+        let models_b =
+            build_models_from_provider_profiles_value_filtered(&payload_same_model, None);
         assert_eq!(models_b.len(), 1);
         let entry = models_b.first().expect("active profile kept");
         assert_eq!(entry.id, "astra-6.3");
         assert_eq!(entry.provider, "OVPT Cloud (C14)");
         assert_eq!(entry.context_window, Some(200_000));
         assert!(entry.is_default);
+    }
+
+    #[test]
+    fn airgap_platform_shared_profile_ids_resolution_and_strict_filtering() {
+        assert_eq!(
+            DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID.to_string(),
+            "a17a8800-0000-4000-8000-000000000001"
+        );
+        // Cloud/OSS default (neither var set) -> empty (100% #120 fail-closed)
+        assert!(resolve_platform_shared_profile_ids_from_lookup(None, &|_| None).is_empty());
+        // Airgap default when UNLEASH_PLATFORM_SHARED_PROFILE_IDS unset
+        let airgap_default = resolve_platform_shared_profile_ids_from_lookup(None, &|k| {
+            (k == "OVPT_STACK").then(|| String::from("AIRGAP"))
+        });
+        assert_eq!(
+            airgap_default,
+            vec![DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID]
+        );
+        // Explicit "" or "none" disables even on airgap
+        for disable in ["", "   ", "none", "NONE"] {
+            let disabled = resolve_platform_shared_profile_ids_from_lookup(None, &|k| match k {
+                "OVPT_STACK" => Some(String::from("airgap")),
+                "UNLEASH_PLATFORM_SHARED_PROFILE_IDS" => Some(String::from(disable)),
+                _ => None,
+            });
+            assert!(disabled.is_empty(), "disable={disable:?} must yield empty");
+        }
+        // Explicit CSV allowlist deduplicates and ignores invalid UUIDs
+        let extra = Uuid::from_u128(0xa17a_8800_0000_4000_8000_0000_0000_0002);
+        let explicit = resolve_platform_shared_profile_ids_from_lookup(None, &|k| {
+            (k == "UNLEASH_PLATFORM_SHARED_PROFILE_IDS").then(|| {
+                format!(
+                    " {DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID} , not-a-uuid , {extra} , {DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID} "
+                )
+            })
+        });
+        assert_eq!(
+            explicit,
+            vec![DEFAULT_AIRGAP_PLATFORM_SHARED_PROFILE_ID, extra]
+        );
+
+        // Strict filtering: retains ONLY active allowlisted profile, drops tenant profiles & revoked
+        let payload = serde_json::json!({
+            "profiles": [
+                {
+                    "profile_id": "a17a8800-0000-4000-8000-000000000001",
+                    "model": "nemotron-3.5-bolt-e2b",
+                    "provider_kind": "vllm",
+                    "subject_status": "active"
+                },
+                {
+                    "profile_id": "00000000-0000-4000-8000-00000000b001",
+                    "model": "company-b-secret-model",
+                    "provider_kind": "openai_compatible",
+                    "subject_status": "active"
+                },
+                {
+                    "profile_id": extra.to_string(),
+                    "model": "revoked-platform-model",
+                    "provider_kind": "vllm",
+                    "subject_status": "revoked"
+                }
+            ]
+        });
+        let filtered =
+            build_models_from_provider_profiles_value_filtered(&payload, Some(&explicit));
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(
+            filtered.first().map(|m| m.id.as_str()),
+            Some("nemotron-3.5-bolt-e2b")
+        );
     }
 }

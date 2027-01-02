@@ -117,6 +117,9 @@ class K8sPersistenceAndProbesTests(unittest.TestCase):
 
         self.assertIn("UNLEASH_HA_LEASE_NAME", web_yaml)
         self.assertIn("UNLEASH_HA_ADVERTISE_WEB_URL", web_yaml)
+        self.assertIn('value: "https://$(POD_IP):7432"', web_yaml)
+        self.assertNotIn('value: "http://$(POD_IP):7432"', web_yaml)
+        self.assertIn("[web.tls]", web_toml)
         self.assertIn("UNLEASH_MYSQL_HOST", web_yaml)
         self.assertIn("automountServiceAccountToken: false", rbac_yaml)
         self.assertIn("minAvailable: 2", pdb_yaml)

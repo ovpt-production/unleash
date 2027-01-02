@@ -42,7 +42,7 @@ import {
 } from "../../ipc/providerProfileViews";
 import { modelOptionSlug } from "../../components/ui/modelCatalog";
 import { record } from "../../ipc/projections";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
@@ -257,6 +257,8 @@ function EnterpriseChatModelPicker({
   openRequest?: number;
 }) {
   const { t } = useI18n();
+  const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
@@ -308,7 +310,13 @@ function EnterpriseChatModelPicker({
       if (profilesSeqRef.current !== seq || controller.signal.aborted) return;
       setProfilesState((prev) => ({ ...prev, pagesLoaded: prev.pagesLoaded + 1 }));
     };
-    const scopes: readonly (string | null)[] = projectId === null ? [null] : [projectId, null];
+    const scopes: readonly (string | null)[] = workspaceScoped
+      ? projectId === null
+        ? []
+        : [projectId]
+      : projectId === null
+        ? [null]
+        : [projectId, null];
     void Promise.all(
       scopes.map((scope) =>
         fetchAllProfilesForScope(transport, scope, controller.signal, onPageLoaded),
@@ -348,7 +356,7 @@ function EnterpriseChatModelPicker({
               : t("ui.spaces.chat.ChatModelPicker.impossible_de_lire_les_profi_16278a"),
         });
       });
-  }, [projectId, transport, t]);
+  }, [projectId, transport, t, workspaceScoped]);
 
   const loadModels = useCallback(
     (forceRefresh: boolean) => {
@@ -1052,7 +1060,11 @@ function LocalChatModelPicker({
     Number.isSafeInteger(maxOutputTokens) &&
     maxOutputTokens >= 1 &&
     maxOutputTokens <= 4096;
-  const userRequest = useMemo(() => profilesRequest(null, cursor.personal), [cursor.personal]);
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
+  const userRequest = useMemo(
+    () => (workspaceScoped ? null : profilesRequest(null, cursor.personal)),
+    [cursor.personal, workspaceScoped],
+  );
   const projectRequest = useMemo(
     () => (projectId === null ? null : profilesRequest(projectId, cursor.project)),
     [cursor.project, projectId],
@@ -1070,7 +1082,7 @@ function LocalChatModelPicker({
       ? forProject.data.profiles.map((profile) => ({ ...profile, projectId }))
       : [];
   const rawPersonalProfiles: ScopedProfile[] =
-    personal.state === "ready"
+    !workspaceScoped && personal.state === "ready"
       ? personal.data.profiles.map((profile) => ({ ...profile, projectId: null }))
       : [];
   const suspendedProfiles = [...rawProjectProfiles, ...rawPersonalProfiles].filter(
@@ -1092,7 +1104,13 @@ function LocalChatModelPicker({
             profile.id === preference.preference?.id &&
             profile.version === preference.preference.version,
         ) ?? null);
-  const sources = projectId === null ? [personal] : [personal, forProject];
+  const sources = workspaceScoped
+    ? projectId === null
+      ? []
+      : [forProject]
+    : projectId === null
+      ? [personal]
+      : [personal, forProject];
   const loading = sources.some((source) => source.state === "loading");
   const unavailable = sources.some((source) => source.state === "error");
 
@@ -1124,6 +1142,7 @@ function LocalChatModelPicker({
     attempt,
   );
   const needsDirectPreferredPersonal =
+    !workspaceScoped &&
     needsDirectPreferredLookup &&
     projectId !== null &&
     directPreferredScoped.state === "error" &&
@@ -1277,6 +1296,7 @@ function LocalChatModelPicker({
     attempt + detailPollAttempt,
   );
   const readPinnedPersonal =
+    !workspaceScoped &&
     selected !== null &&
     selected === pinned &&
     currentPinnedRow === undefined &&
@@ -1332,8 +1352,8 @@ function LocalChatModelPicker({
     );
   }, [exactId, exactVersion, maxOutputTokens, onSelection, onValidationError, validOutputLimit]);
   const policyRequest = useMemo<GuiQueryInput | null>(
-    () => (open ? { project_id: selectedScope, payload: {} } : null),
-    [open, selectedScope],
+    () => (open && !workspaceScoped ? { project_id: selectedScope, payload: {} } : null),
+    [open, selectedScope, workspaceScoped],
   );
   const mandates = useIpcRead(
     transport,
@@ -1396,7 +1416,7 @@ function LocalChatModelPicker({
   }
 
   async function refreshInventory() {
-    if (locked || qualifying.current || !exact || !mandate) return;
+    if (workspaceScoped || locked || qualifying.current || !exact || !mandate) return;
     qualifying.current = true;
     setChecking(true);
     setProbeStatus(null);
@@ -1799,7 +1819,7 @@ function LocalChatModelPicker({
                   <p className="chat-muted">
                     {t("ui.spaces.chat.ChatModelPicker.interroge_l_inventaire_du_se_0e13f5")}{" "}
                   </p>
-                  {mandates.state === "loading" ? (
+                  {policyRequest !== null && mandates.state === "loading" ? (
                     <p
                       className="chat-muted"
                       role="status"
@@ -1808,7 +1828,7 @@ function LocalChatModelPicker({
                       {t("ui.spaces.chat.ChatModelPicker.lecture_des_autorisations_de_e996d8")}{" "}
                     </p>
                   ) : null}
-                  {mandates.state === "error" ? (
+                  {policyRequest !== null && mandates.state === "error" ? (
                     <div
                       className="chat-inline"
                       role="alert"

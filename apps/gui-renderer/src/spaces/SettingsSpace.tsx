@@ -554,6 +554,7 @@ export function SettingsSpace({
           ) : (
             <ProviderProfilesPanel
               transport={transport}
+              activeProject={activeProject}
               {...(providerWizardRequest !== undefined
                 ? { openWizardRequest: providerWizardRequest }
                 : {})}

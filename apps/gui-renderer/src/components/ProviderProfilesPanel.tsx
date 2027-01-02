@@ -12,7 +12,7 @@ import {
   type DynamicModelCatalogResponse,
   type DynamicModelEntry,
 } from "../ipc/enterpriseCatalog";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import { Button } from "react-aria-components";
 import {
   PROFILE_LABEL_HEADER,
@@ -489,6 +489,8 @@ function TransportProbeControls({
   suspended?: boolean;
 }) {
   useI18n();
+  const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const [attempt, setAttempt] = useState(0);
   const [reference, setReference] = useState("");
   const [granting, setGranting] = useState(false);
@@ -512,14 +514,14 @@ function TransportProbeControls({
   const mandates = useIpcRead(
     transport,
     "ReadPolicySummary",
-    opened ? request : null,
+    opened && !workspaceScoped ? request : null,
     decodeMandates,
     attempt,
   );
   const probe = useProfileProbe(transport, phase, read, refresh);
   const profile = read.state === "ready" ? read.data : null;
   const available =
-    mandates.state === "ready" && profile !== null
+    !workspaceScoped && mandates.state === "ready" && profile !== null
       ? mandates.data.filter(
           (mandate) =>
             mandate.scopeKind === (scope === null ? "global" : "project") &&
@@ -531,7 +533,7 @@ function TransportProbeControls({
       : [];
   const selected = available.find((mandate) => mandate.reference === reference);
   const canRetry = probe.state === "retryable";
-  const actionBlocked = readOnly || suspended;
+  const actionBlocked = readOnly || suspended || workspaceScoped;
   const grantFeedback = (() => {
     if (grantStatus.kind === "idle") return null;
     if (grantStatus.kind === "refused" || grantStatus.kind === "error") {
@@ -651,7 +653,7 @@ function TransportProbeControls({
           probe.needsRead ||
           canRetry
         }
-        isPending={opened && mandates.state === "loading"}
+        isPending={opened && !workspaceScoped && mandates.state === "loading"}
         onPress={() => {
           setReference("");
           setGrantStatus({ kind: "idle" });
@@ -664,12 +666,12 @@ function TransportProbeControls({
           : t("ui.components.ProviderProfilesPanel.choisir_un_mandat_47886e")}{" "}
         {labels.mandate}
       </Button>
-      {opened && mandates.state === "loading" ? (
+      {opened && !workspaceScoped && mandates.state === "loading" ? (
         <p role="status" data-testid="provider-profiles-alert-lecture-des-mandats">
           {t("ui.components.ProviderProfilesPanel.lecture_des_mandats_477cfd")}
         </p>
       ) : null}
-      {opened && mandates.state === "error" ? (
+      {opened && !workspaceScoped && mandates.state === "error" ? (
         <p role="alert" data-testid="provider-profiles-alert-impossible-de-lire-les-manda">
           {t("ui.components.ProviderProfilesPanel.impossible_de_lire_les_manda_c9ead5")}{" "}
           {labels.mandate}.
@@ -1123,6 +1125,8 @@ function ProfileRow({
   onEagerDetailLoaded?: (reference: string, detail: ProfileDetail) => void;
 }) {
   const { t } = useI18n();
+  const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const defaultReasonId = useId();
   const [attempt, setAttempt] = useState(0);
   const [loadingMandate, setLoadingMandate] = useState(false);
@@ -1135,7 +1139,9 @@ function ProfileRow({
   // AUD-P5-UNLEASH-023 + AUI-0720 : partage la lecture GetProviderProfile avec SelectedProfile
   // quand cette ligne est sélectionnée, afin d'éviter toute double requête.
   const useSharedDetail = selected && sharedRead !== undefined;
-  const shouldFetchDetail = eagerDetail || selected || inspectOpen || detailRequested;
+  const shouldFetchDetail =
+    (eagerDetail || selected || inspectOpen || detailRequested) &&
+    (!workspaceScoped || scope !== null);
   const request = useMemo(
     () =>
       shouldFetchDetail && !useSharedDetail
@@ -1186,6 +1192,10 @@ function ProfileRow({
   const phase = profile.provider === "ollama" ? "inventory" : "connect";
   const probe = useProfileProbe(transport, phase, read, refreshDetail);
   const runTest = useCallback(async () => {
+    if (workspaceScoped) {
+      setNotice(t("workspaceScope.instanceAdminUnavailable"));
+      return;
+    }
     if (readOnly || isSuspended) {
       setNotice(
         isSuspended
@@ -1251,6 +1261,7 @@ function ProfileRow({
     scope,
     transport,
     t,
+    workspaceScoped,
   ]);
 
   useEffect(() => {
@@ -1686,6 +1697,7 @@ function computeEnterpriseDisplayTitles(
 function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapter }) {
   const { t } = useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const aiGuardProvidersUrl = resolveAiGuardProvidersUrl(runtime.remoteSession);
   const [catalog, setCatalog] = useState<DynamicModelCatalogResponse | null>(null);
   const [extraFallbackModels, setExtraFallbackModels] = useState<readonly DynamicModelEntry[]>([]);
@@ -1710,6 +1722,9 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
       readonly nextCursor: string | null;
       readonly verified: boolean;
     }> => {
+      if (workspaceScoped) {
+        return { added: [], nextCursor: null, verified: true };
+      }
       const seenIds = new Set<string>(seedIds);
       const added: DynamicModelEntry[] = [];
       let currentCursor = startCursor;
@@ -1757,7 +1772,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
         return { added, nextCursor: currentCursor, verified: false };
       }
     },
-    [transport],
+    [transport, workspaceScoped],
   );
 
   const loadModels = useCallback(
@@ -1785,6 +1800,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
           setFallbackPartialUnverified(false);
           if (
             data.source !== "active_profiles_fallback" &&
+            data.source !== "platform_shared_profiles_fallback" &&
             data.source !== "empty_unconfigured" &&
             data.fetched_at
           ) {
@@ -1793,7 +1809,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
           setLoading(false);
           setRefreshing(false);
 
-          if (data.source === "active_profiles_fallback") {
+          if (data.source === "active_profiles_fallback" && !workspaceScoped) {
             const seedIds = new Set(data.models.map((entry) => entry.id));
             const walked = await collectFallbackPages(seq, seedIds, null, MAX_FALLBACK_AUTO_PAGES);
             if (requestSeqRef.current !== seq) return;
@@ -1820,7 +1836,7 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
           setRefreshing(false);
         });
     },
-    [collectFallbackPages, t],
+    [collectFallbackPages, t, workspaceScoped],
   );
 
   useEffect(() => {
@@ -1854,7 +1870,9 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
     setLoadingMoreFallback(false);
   }
 
-  const isFallbackSource = catalog?.source === "active_profiles_fallback";
+  const isFallbackSource =
+    catalog?.source === "active_profiles_fallback" ||
+    catalog?.source === "platform_shared_profiles_fallback";
   const isEmptyUnconfigured = catalog?.source === "empty_unconfigured";
 
   const mergedModels = useMemo(() => {
@@ -2220,12 +2238,15 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
 export function ProviderProfilesPanel({
   transport,
   openWizardRequest,
+  activeProject: activeProjectId = null,
 }: {
   transport: TransportAdapter;
   openWizardRequest?: number;
+  activeProject?: string | null;
 }) {
   useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const isEnterpriseMode =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
     isK8sManagedWorkspace(runtime.remoteSession) ||
@@ -2242,17 +2263,18 @@ export function ProviderProfilesPanel({
   } | null>(() =>
     requestedUrlProjectId !== null ? { project: true, nonce: target?.nonce ?? null } : null,
   );
-  const projectScope =
-    scopeOverride?.nonce === (target?.nonce ?? null)
+  const projectScope = workspaceScoped
+    ? true
+    : scopeOverride?.nonce === (target?.nonce ?? null)
       ? scopeOverride.project
       : target?.kind === "model" && target.projectId !== null;
   function setProjectScope(project: boolean) {
-    setScopeOverride({ project, nonce: target?.nonce ?? null });
+    setScopeOverride({ project: workspaceScoped ? true : project, nonce: target?.nonce ?? null });
   }
   const [projectAttempt, setProjectAttempt] = useState(0);
   const projects = useProjectDirectory(
     transport,
-    requestedUrlProjectId,
+    requestedUrlProjectId ?? activeProjectId,
     projectAttempt,
     !isEnterpriseMode,
   );
@@ -2284,7 +2306,7 @@ export function ProviderProfilesPanel({
     requestedUrlProjectId !== null
       ? (matchedUrlProject?.id ?? null)
       : projectScope
-        ? (localProjectId ?? projects.selectedProjectId)
+        ? (localProjectId ?? activeProjectId ?? projects.selectedProjectId)
         : null;
   const activeProject =
     scope !== null
@@ -2315,14 +2337,16 @@ export function ProviderProfilesPanel({
           label={t("ui.components.ProviderProfilesPanel.portee_f42a1d")}
           description={
             scope === null
-              ? t("ui.components.ProviderProfilesPanel.profils_rattaches_a_votre_co_c54c54")
+              ? workspaceScoped
+                ? t("workspaceScope.selectProjectForProfiles")
+                : t("ui.components.ProviderProfilesPanel.profils_rattaches_a_votre_co_c54c54")
               : t("ui.components.ProviderProfilesPanel.projet_p0_a8ccd6", {
                   p0: activeProject?.name ?? scope,
                 })
           }
-          value={scope ?? USER_SCOPE}
+          value={scope ?? (workspaceScoped ? "" : USER_SCOPE)}
           options={[
-            { value: USER_SCOPE, label: "Utilisateur" },
+            ...(workspaceScoped ? [] : [{ value: USER_SCOPE, label: "Utilisateur" }]),
             ...projects.projects.map(({ id, name, description }) => ({
               value: id,
               label: name,
@@ -2337,10 +2361,10 @@ export function ProviderProfilesPanel({
           onValueChange={(value) => {
             setRequestedUrlProjectId(null);
             syncUrlSearchParams({ modelProfile: null, modelCursor: null });
-            if (value === USER_SCOPE) {
+            if (!workspaceScoped && value === USER_SCOPE) {
               setLocalProjectId(null);
               setProjectScope(false);
-            } else {
+            } else if (value) {
               setLocalProjectId(value);
               projects.setSelectedProjectId(value);
               setProjectScope(true);
@@ -2375,7 +2399,15 @@ export function ProviderProfilesPanel({
         >
           {t("ui.components.ProviderProfilesPanel.resolution_du_projet_demande_e8ae75")}{" "}
         </p>
-      ) : missingUrlProjectId ? null : (
+      ) : missingUrlProjectId ? null : workspaceScoped && scope === null ? (
+        <div
+          className="ui-wizard-info-box"
+          role="note"
+          data-testid="provider-profiles-workspace-scope-notice"
+        >
+          {t("workspaceScope.selectProjectForProfiles")}
+        </div>
+      ) : (
         <ScopedProfiles
           key={scope ?? USER_SCOPE}
           transport={transport}
@@ -2459,6 +2491,7 @@ function ScopedProfiles({
   useI18n();
   const target = useContext(NavigationTargetContext);
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const aifmManagedOnly = !runtime.allowLocalApiKeys;
   const managedModelsOnly = aifmManagedOnly || readOnlySession;
@@ -2549,9 +2582,12 @@ function ScopedProfiles({
       setWizardOpen(true);
     }
   }, [managedModelsOnly, openWizardRequest, transport]);
-  const listRequest = useMemo(
-    () => ({ project_id: scope, payload: { limit: 50, after_profile_id: cursor } }),
-    [scope, cursor],
+  const listRequest = useMemo<GuiQueryInput | null>(
+    () =>
+      workspaceScoped && scope === null
+        ? null
+        : { project_id: scope, payload: { limit: 50, after_profile_id: cursor } },
+    [workspaceScoped, scope, cursor],
   );
   const profiles = useIpcRead(transport, "ListProviderProfiles", listRequest, profilePage, attempt);
   useEffect(() => {
@@ -2571,7 +2607,7 @@ function ScopedProfiles({
   const defaultRead = useIpcRead(
     transport,
     "ReadSettings",
-    knownProfiles?.length ? defaultRequest : null,
+    knownProfiles?.length && (!workspaceScoped || scope !== null) ? defaultRequest : null,
     defaultProfileSettings,
     attempt,
   );
@@ -2711,13 +2747,13 @@ function ScopedProfiles({
       : null;
   const selectedDetailRequest = useMemo<GuiQueryInput | null>(
     () =>
-      selectedProfile && reusableSelectedDetail === null
+      selectedProfile && reusableSelectedDetail === null && (!workspaceScoped || scope !== null)
         ? {
             project_id: scope,
             payload: { profile_id: selectedProfile.id, profile_version: selectedProfile.version },
           }
         : null,
-    [reusableSelectedDetail, scope, selectedProfile],
+    [reusableSelectedDetail, scope, selectedProfile, workspaceScoped],
   );
   const selectedRawDetail = useIpcRead(
     transport,
@@ -3344,7 +3380,7 @@ function ScopedProfiles({
 
       <div className="provider-layout">
         <div className="provider-list-region">
-          {profiles.state === "loading" ? (
+          {listRequest !== null && profiles.state === "loading" ? (
             <p role="status" data-testid="provider-profiles-alert-nouvelle-tentative-de-lectur">
               {isRetryingRead
                 ? t("ui.components.ProviderProfilesPanel.nouvelle_tentative_de_lectur_2d1922")

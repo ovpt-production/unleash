@@ -164,6 +164,22 @@ function pageLaunchTokenOnce(): string | null {
   return pageLaunchToken;
 }
 
+let publishedActiveWorkspaceSlug: string | null = null;
+
+function publishActiveWorkspaceSlug(slug: string | null): void {
+  publishedActiveWorkspaceSlug = slug;
+}
+
+/** Workspace actif publié par l'adaptateur Web, pour les appels BFF hors `webBridge`. */
+export function readPublishedActiveWorkspaceSlug(): string | null {
+  return publishedActiveWorkspaceSlug;
+}
+
+/** Réinitialise le singleton workspace publié (utilisé à la création d'adaptateur et en tests). */
+export function resetPublishedActiveWorkspaceSlug(): void {
+  publishedActiveWorkspaceSlug = null;
+}
+
 export interface WebTransportAdapter extends TransportAdapter {
   setCsrfToken(token: string | null): void;
   getCsrfToken(): string | null;
@@ -916,6 +932,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
   let storedCsrfToken: string | null = null;
   let readOnlySession = false;
   let activeWorkspaceSlug: string | null = null;
+  publishActiveWorkspaceSlug(null);
   let liveSseStreams = 0;
   const sseListeners = new Set<(connected: boolean) => void>();
   const notifySseState = (): void => {
@@ -1041,6 +1058,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
     setActiveWorkspace(slug: string | null): void {
       const clean = slug?.trim().toLowerCase() ?? "";
       activeWorkspaceSlug = clean.length > 0 ? clean : null;
+      publishActiveWorkspaceSlug(activeWorkspaceSlug);
     },
 
     getActiveWorkspace(): string | null {
@@ -1088,11 +1106,9 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
           storedCsrfToken = parsed.csrf_token;
           readOnlySession = parsed.read_only === true;
           const scope = parsed.data_workspace_scope;
-          if (scope && scope.slug.trim().length > 0) {
-            activeWorkspaceSlug = scope.slug.trim().toLowerCase();
-          } else if (!parsed.authenticated) {
-            activeWorkspaceSlug = null;
-          }
+          activeWorkspaceSlug =
+            scope && scope.slug.trim().length > 0 ? scope.slug.trim().toLowerCase() : null;
+          publishActiveWorkspaceSlug(activeWorkspaceSlug);
         }
         return parsed;
       } catch {
@@ -1116,6 +1132,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       const scope = parsed.data_workspace_scope;
       activeWorkspaceSlug =
         scope && scope.slug.trim().length > 0 ? scope.slug.trim().toLowerCase() : null;
+      publishActiveWorkspaceSlug(activeWorkspaceSlug);
       return parsed;
     },
 
@@ -1137,6 +1154,7 @@ export function createWebTransportAdapter(options?: WebTransportOptions): WebTra
       pendingNonAuthControllers.clear();
       storedCsrfToken = null;
       activeWorkspaceSlug = null;
+      publishActiveWorkspaceSlug(null);
       return parseWebLogoutResult(raw);
     },
 

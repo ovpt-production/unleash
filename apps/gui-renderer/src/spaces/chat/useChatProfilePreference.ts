@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { number, record, text } from "../../ipc/projections";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 
@@ -22,6 +23,8 @@ export function useChatProfilePreference(
   projectId: string | null,
   enabled: boolean,
 ) {
+  const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const projectRequest = useMemo<GuiQueryInput | null>(
     () =>
       enabled && projectId !== null
@@ -31,7 +34,9 @@ export function useChatProfilePreference(
   );
   const project = useIpcRead(transport, "ReadSettings", projectRequest, readPreference);
   const needsUser =
-    enabled && (projectId === null || (project.state === "ready" && project.data === null));
+    enabled &&
+    !workspaceScoped &&
+    (projectId === null || (project.state === "ready" && project.data === null));
   const userRequest = useMemo<GuiQueryInput | null>(
     () =>
       needsUser ? { project_id: null, payload: { scope_kind: "user", scope_id: "default" } } : null,
@@ -45,6 +50,7 @@ export function useChatProfilePreference(
     return { preference: null, loading: true, error: false };
   if (projectId !== null && project.state === "ready" && project.data !== null)
     return { preference: project.data, loading: false, error: false };
+  if (!needsUser) return { preference: null, loading: false, error: false };
   return {
     preference: user.state === "ready" ? user.data : null,
     loading: user.state === "loading",
