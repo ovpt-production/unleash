@@ -782,12 +782,28 @@ mod tests {
         (auth, headers, body)
     }
 
+    fn fresh_test_nonce() -> String {
+        match generate_relay_nonce() {
+            Ok(nonce) => nonce,
+            Err(err) => {
+                assert!(err.is_empty(), "test relay nonce failed: {err}");
+                String::new()
+            }
+        }
+    }
+
+    fn fresh_test_key() -> [u8; 32] {
+        let mut key = [0_u8; 32];
+        assert!(getrandom::fill(&mut key).is_ok());
+        key
+    }
+
     #[test]
     fn relay_hmac_accepts_valid_hop_and_rejects_tampered_body_or_cookie() {
         let now = 1_850_000_000_i64;
-        let nonce = "00112233445566778899aabbccddeeff";
-        let (auth, headers, body) =
-            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, nonce);
+        let key = fresh_test_key();
+        let nonce = fresh_test_nonce();
+        let (auth, headers, body) = signed_create_project_hop(&key, now, &nonce);
         assert_eq!(
             auth.verify_hop(
                 &headers,
@@ -845,9 +861,9 @@ mod tests {
     #[test]
     fn relay_hmac_rejects_expired_secure_flag_and_wrong_key() {
         let now = 1_850_000_000_i64;
-        let nonce = "00112233445566778899aabbccddeeff";
-        let (auth_exp, headers_exp, body) =
-            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, nonce);
+        let key = fresh_test_key();
+        let nonce = fresh_test_nonce();
+        let (auth_exp, headers_exp, body) = signed_create_project_hop(&key, now, &nonce);
         assert!(
             auth_exp
                 .verify_hop(
@@ -859,8 +875,7 @@ mod tests {
                 )
                 .is_err()
         );
-        let (auth_sec, mut headers_sec, body_sec) =
-            signed_create_project_hop(b"0123456789abcdef0123456789abcdef", now, nonce);
+        let (auth_sec, mut headers_sec, body_sec) = signed_create_project_hop(&key, now, &nonce);
         let _ = headers_sec.insert(HA_RELAY_SECURE_HEADER, HeaderValue::from_static("0"));
         assert!(
             auth_sec
@@ -873,12 +888,13 @@ mod tests {
                 )
                 .is_err()
         );
-        let (_auth, headers_ok, body_ok) = signed_create_project_hop(
-            b"0123456789abcdef0123456789abcdef",
-            now,
-            "ffeeddccbbaa99887766554433221100",
-        );
-        let other = HaRelayAuth::derive_from_signing_key(b"fedcba9876543210fedcba9876543210");
+        let nonce_ok = fresh_test_nonce();
+        let (_auth, headers_ok, body_ok) = signed_create_project_hop(&key, now, &nonce_ok);
+        let mut other_key = fresh_test_key();
+        if other_key == key {
+            other_key[0] ^= 0xff;
+        }
+        let other = HaRelayAuth::derive_from_signing_key(&other_key);
         assert!(
             other
                 .verify_hop(
@@ -920,20 +936,21 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("aiguard-sec-admin")
         );
-        let auth = HaRelayAuth::derive_from_signing_key(b"0123456789abcdef0123456789abcdef");
+        let key = fresh_test_key();
+        let auth = HaRelayAuth::derive_from_signing_key(&key);
         let now = 1_850_000_000_i64;
-        let nonce = "11223344556677889900aabbccddeeff";
+        let nonce = fresh_test_nonce();
         let body = br#"{"subject":"victim"}"#;
         let sig = auth.sign_hop(
             &Method::POST,
             "/api/v1/suite/emergency-revoke",
             now,
             true,
-            nonce,
+            &nonce,
             body,
             &forwarded,
         );
-        attach_hop_headers(&mut forwarded, now, nonce, &sig, "1");
+        attach_hop_headers(&mut forwarded, now, &nonce, &sig, "1");
         let mut tampered_actor = forwarded.clone();
         let _ = tampered_actor.insert(
             SUITE_ACTOR_SUB_HEADER,
@@ -963,27 +980,21 @@ mod tests {
 
     #[test]
     fn relay_nonce_table_is_bounded_and_prunes_expired_entries() {
-        let auth = HaRelayAuth::derive_with_nonce_limit(b"0123456789abcdef0123456789abcdef", 2);
+        let key = fresh_test_key();
+        let auth = HaRelayAuth::derive_with_nonce_limit(&key, 2);
         let now = 1_850_000_000_i64;
+        let nonce_1 = fresh_test_nonce();
+        let nonce_2 = fresh_test_nonce();
+        let nonce_3 = fresh_test_nonce();
+        assert!(auth.remember_nonce(&nonce_1, now).is_ok());
+        assert!(auth.remember_nonce(&nonce_2, now).is_ok());
         assert!(
-            auth.remember_nonce("00000000000000000000000000000001", now)
-                .is_ok()
-        );
-        assert!(
-            auth.remember_nonce("00000000000000000000000000000002", now)
-                .is_ok()
-        );
-        assert!(
-            auth.remember_nonce("00000000000000000000000000000003", now)
-                .is_err(),
+            auth.remember_nonce(&nonce_3, now).is_err(),
             "3rd live nonce beyond cap=2 must fail closed"
         );
         assert!(
-            auth.remember_nonce(
-                "00000000000000000000000000000003",
-                now + HA_RELAY_MAX_SKEW_SECS + 1
-            )
-            .is_ok(),
+            auth.remember_nonce(&nonce_3, now + HA_RELAY_MAX_SKEW_SECS + 1)
+                .is_ok(),
             "expired entries must be pruned before admitting fresh nonces"
         );
     }
