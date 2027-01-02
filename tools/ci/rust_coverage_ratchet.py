@@ -440,7 +440,8 @@ def aggregate_llvm_cov_export(
     }
     per_file: list[dict[str, Any]] = []
     seen_excluded: set[str] = set()
-    seen_metrics: dict[str, tuple[int, int, int, int, int, int]] = {}
+    # Map rel -> (crate_name, (r_cov, r_cnt, b_cov, b_cnt, l_cov, l_cnt), trimmed_inline, excluded_line_count)
+    merged_files: dict[str, tuple[str, tuple[int, int, int, int, int, int], bool, int]] = {}
     excluded_test_files = 0
     excluded_documented: list[dict[str, str]] = []
     excluded_by_glob: list[str] = []
@@ -515,14 +516,39 @@ def aggregate_llvm_cov_export(
         )
 
         metrics_key = (r_cov, r_cnt, b_cov, b_cnt, l_cov, l_cnt)
-        if rel in seen_metrics:
-            if seen_metrics[rel] == metrics_key:
+        if rel in merged_files:
+            prev_crate, prev_m, prev_trim, prev_excl = merged_files[rel]
+            if prev_m == metrics_key:
                 continue
-            raise ValueError(
-                f"Conflicting duplicate coverage measurements for {rel}: "
-                f"{seen_metrics[rel]} vs {metrics_key}"
+            # Multiple test binaries passed via --object can emit distinct coverage
+            # counts for the same shared library source file. Merge order-independently
+            # (commutative/associative) without inflating denominators.
+            if prev_m[1] == r_cnt and prev_m[3] == b_cnt and prev_m[5] == l_cnt:
+                combined_m = (
+                    max(prev_m[0], r_cov),
+                    r_cnt,
+                    max(prev_m[2], b_cov),
+                    b_cnt,
+                    max(prev_m[4], l_cov),
+                    l_cnt,
+                )
+            else:
+                combined_m = max(
+                    prev_m,
+                    metrics_key,
+                    key=lambda m: (m[1], m[5], m[3], m[0], m[4], m[2]),
+                )
+            merged_files[rel] = (
+                prev_crate,
+                combined_m,
+                prev_trim or trimmed_inline,
+                max(prev_excl, len(excluded_lines)),
             )
-        seen_metrics[rel] = metrics_key
+            continue
+        merged_files[rel] = (crate_name, metrics_key, trimmed_inline, len(excluded_lines))
+
+    for rel, (crate_name, metrics_key, trimmed_inline, excl_count) in merged_files.items():
+        r_cov, r_cnt, b_cov, b_cnt, l_cov, l_cnt = metrics_key
         if trimmed_inline:
             inline_test_files_trimmed += 1
 
@@ -566,7 +592,7 @@ def aggregate_llvm_cov_export(
                 "lines_total": l_cnt,
                 "line_pct": l_pct,
                 "measured": r_cnt > 0 or l_cnt > 0 or b_cnt > 0,
-                "inline_test_lines_excluded": len(excluded_lines),
+                "inline_test_lines_excluded": excl_count,
             }
         )
 

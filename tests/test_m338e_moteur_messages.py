@@ -240,7 +240,7 @@ class HumanMessages(Local):
     def test_004_concurrent_replies_preserve_the_supplied_revision(self):
         # Distinct client command IDs and the same aggregate/revision.
         double=0
-        for n in range(6):
+        for _ in range(6):
             self.thread=uid()
             self.send('Période',0)
             labels=('Janvier','Février')
