@@ -8,7 +8,7 @@
  * 4. Mission Decisions awaiting closure (MissionsSpace)
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Inbox, RefreshCw, X } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -16,10 +16,13 @@ import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeC
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
-import { decodeOverviewAlerts, decodeOverviewRecovery } from "../spaces/OverviewSignals";
+import { decodeOverviewAlerts } from "../spaces/OverviewSignals";
 import {
   asOptionalRecord,
   decodeRecordList,
+  formatEnumLabel,
+  isSuccessReceiptState,
+  readOptionalNumber,
   readOptionalString,
   readString,
 } from "../spaces/shared";
@@ -29,18 +32,55 @@ import "./ActionInboxDrawer.css";
 
 type InboxTab = "all" | "approvals" | "reconciliations" | "alerts" | "missions";
 
+type InboxActionItem = {
+  readonly id: string;
+  readonly projectId: string | null;
+  readonly scope: string | null;
+  readonly classification: string;
+  readonly reason: string | null;
+  readonly state: string;
+  readonly revision: number | null;
+};
+
 type PendingMissionItem = {
   readonly id: string;
   readonly projectId: string | null;
   readonly title: string;
   readonly state: string;
-  readonly revision: number;
+  readonly revision: number | null;
+  readonly ownerRef: string;
+  readonly ownerEpoch: number;
 };
 
 type ObservationProofHint = {
   readonly eventId: string;
+  readonly actionId: string | null;
+  readonly projectId: string | null;
   readonly summary: string;
 };
+
+function decodeInboxRecovery(value: unknown): { readonly actions: readonly InboxActionItem[] } {
+  const actions = decodeRecordList(value, ["items", "pending_unknown_actions"]).flatMap((row) => {
+    const id = readOptionalString(row, "action_id");
+    if (!id) {
+      return [];
+    }
+    const revRaw = readOptionalNumber(row, "revision");
+    const revision = revRaw !== null && Number.isSafeInteger(revRaw) && revRaw >= 0 ? revRaw : null;
+    return [
+      {
+        id,
+        projectId: readOptionalString(row, "project_id"),
+        scope: readOptionalString(row, "approval_scope") ?? readOptionalString(row, "scope_key"),
+        classification: readString(row, "classification", "external_effect"),
+        reason: readOptionalString(row, "reason") ?? readOptionalString(row, "summary"),
+        state: readString(row, "state"),
+        revision,
+      },
+    ];
+  });
+  return { actions };
+}
 
 function decodePendingMissions(value: unknown): readonly PendingMissionItem[] {
   return decodeRecordList(value, ["items", "missions"]).flatMap((rec) => {
@@ -58,37 +98,102 @@ function decodePendingMissions(value: unknown): readonly PendingMissionItem[] {
     ) {
       return [];
     }
-    const revRaw = rec.revision;
+    const revRaw = readOptionalNumber(rec, "revision");
+    const revision = revRaw !== null && Number.isSafeInteger(revRaw) && revRaw >= 0 ? revRaw : null;
+    const ownerRef = readString(rec, "owner_ref", "user");
+    const ownerEpochRaw = readOptionalNumber(rec, "owner_epoch");
+    const ownerEpoch =
+      ownerEpochRaw !== null && Number.isSafeInteger(ownerEpochRaw) && ownerEpochRaw >= 0
+        ? ownerEpochRaw
+        : 0;
     return [
       {
         id,
         projectId: readOptionalString(rec, "project_id"),
         title: readString(rec, "title", id),
         state,
-        revision: typeof revRaw === "number" && Number.isFinite(revRaw) ? revRaw : 1,
+        revision,
+        ownerRef,
+        ownerEpoch,
       },
     ];
   });
 }
 
-function decodeLatestObservationProof(value: unknown): ObservationProofHint | null {
+function decodeObservationProofs(value: unknown): readonly ObservationProofHint[] {
   const rows = decodeRecordList(value, ["items", "events"]);
+  const out: ObservationProofHint[] = [];
   for (const row of rows) {
-    const evType = readString(row, "event_type", "");
-    const eventId = readOptionalString(row, "event_id");
+    const envelope = asOptionalRecord(row.envelope);
+    const source = envelope ?? row;
+    const evType = readString(source, "event_type", "");
+    const eventId = readOptionalString(source, "event_id");
     if (
       eventId &&
       (evType === "ObservationRecorded" || evType.toLowerCase().includes("observation"))
     ) {
-      const payload = asOptionalRecord(row.payload);
+      const payload = asOptionalRecord(source.payload);
+      const actionId =
+        (payload ? readOptionalString(payload, "action_id") : null) ??
+        readOptionalString(source, "action_id");
+      const obsProjectId =
+        readOptionalString(source, "project_id") ??
+        (payload ? readOptionalString(payload, "project_id") : null);
       const summary =
         (payload ? readOptionalString(payload, "summary") : null) ??
         readOptionalString(row, "summary") ??
+        readOptionalString(source, "summary") ??
         `ObservationRecorded #${eventId.slice(0, 8)}`;
-      return { eventId, summary };
+      out.push({ eventId, actionId, projectId: obsProjectId, summary });
     }
   }
-  return null;
+  return out;
+}
+
+function selectProofForAction(
+  proofs: readonly ObservationProofHint[],
+  actionId: string,
+  actionProjectId: string | null,
+): ObservationProofHint | null {
+  let unscopedFallback: ObservationProofHint | null = null;
+  for (const proof of proofs) {
+    if (
+      proof.projectId !== null &&
+      actionProjectId !== null &&
+      proof.projectId !== actionProjectId
+    ) {
+      continue;
+    }
+    if (proof.actionId === actionId) {
+      return proof;
+    }
+    if (proof.actionId === null && unscopedFallback === null) {
+      unscopedFallback = proof;
+    }
+  }
+  return unscopedFallback;
+}
+
+function buildMissionDecisionPayload(
+  mission: {
+    readonly id: string;
+    readonly revision: number;
+    readonly ownerRef: string;
+    readonly ownerEpoch: number;
+  },
+  reason: string,
+): Record<string, unknown> {
+  return {
+    subject_id: mission.id,
+    criteria_revision: mission.revision,
+    owner_ref: mission.ownerRef,
+    owner_epoch: mission.ownerEpoch,
+    verdict: "accept",
+    evidence_bundle_id: null,
+    reviewed_revision: mission.revision,
+    reason: reason.trim(),
+    confirmed_explicitly: true,
+  };
 }
 
 const EMPTY_QUERY: GuiQueryInput = { project_id: null, payload: {} };
@@ -123,11 +228,20 @@ export function ActionInboxDrawer({
   const [activeTab, setActiveTab] = useState<InboxTab>("all");
   const [localRefresh, setLocalRefresh] = useState(0);
   const [reasonsById, setReasonsById] = useState<Record<string, string>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  const busyIdsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
   const [feedback, setFeedback] = useState<{
     readonly kind: "ok" | "error";
     readonly text: string;
   } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const effectiveRefresh = refreshSignal + localRefresh;
@@ -139,7 +253,7 @@ export function ActionInboxDrawer({
     transport,
     "InspectRecovery",
     recoveryReq,
-    decodeOverviewRecovery,
+    decodeInboxRecovery,
     effectiveRefresh,
   );
   const alertsRead = useIpcRead(
@@ -160,7 +274,7 @@ export function ActionInboxDrawer({
     transport,
     "SearchEvents",
     eventsReq,
-    decodeLatestObservationProof,
+    decodeObservationProofs,
     effectiveRefresh,
   );
 
@@ -188,10 +302,27 @@ export function ActionInboxDrawer({
     () => (missionsRead.state === "ready" ? missionsRead.data : (missionsRead.previousData ?? [])),
     [missionsRead],
   );
-  const suggestedProof =
-    observationRead.state === "ready"
-      ? observationRead.data
-      : (observationRead.previousData ?? null);
+  const observationProofs = useMemo(
+    () =>
+      observationRead.state === "ready"
+        ? observationRead.data
+        : (observationRead.previousData ?? []),
+    [observationRead],
+  );
+
+  const hasReadError =
+    (recoveryReq !== null && recoveryRead.state === "error") ||
+    (req !== null && alertsRead.state === "error") ||
+    (req !== null && missionsRead.state === "error");
+  const isLoadingInitial =
+    enabled &&
+    ((recoveryReq !== null &&
+      recoveryRead.state === "loading" &&
+      recoveryRead.previousData === undefined) ||
+      (req !== null && alertsRead.state === "loading" && alertsRead.previousData === undefined) ||
+      (req !== null &&
+        missionsRead.state === "loading" &&
+        missionsRead.previousData === undefined));
 
   const totalCount =
     approvals.length + reconciliations.length + alerts.length + pendingMissions.length;
@@ -228,30 +359,128 @@ export function ActionInboxDrawer({
         | "RecordMissionDecision",
       targetProjectId: string | null,
       payload: Record<string, unknown>,
-      expectedRevision = 1,
+      expectedRevision: number | null,
     ) => {
-      if (readOnly) return;
-      setBusyId(id);
+      if (readOnly || busyIdsRef.current.has(id)) return;
+      if (expectedRevision === null) {
+        setFeedback({ kind: "error", text: t("m321.inbox.missingRevision") });
+        return;
+      }
+      busyIdsRef.current.add(id);
+      setBusyIds(new Set(busyIdsRef.current));
       setFeedback(null);
+      const commandId = newUuid();
       try {
-        await transport.submitCommand(operation, {
-          command_id: newUuid(),
+        const receipt = await transport.submitCommand(operation, {
+          command_id: commandId,
           project_id: targetProjectId ?? projectId,
           aggregate_id: id,
           expected_revision: expectedRevision,
           payload,
         });
+        if (!mountedRef.current) return;
+        if (receipt.command_id !== commandId || receipt.aggregate_id !== id) {
+          setFeedback({
+            kind: "error",
+            text: t("m321.inbox.actionError", {
+              error: t("ui.spaces.shared.recu_incoherent_avec_la_cible"),
+            }),
+          });
+          return;
+        }
+        if (!isSuccessReceiptState(receipt.state)) {
+          setFeedback({
+            kind: "error",
+            text: t("m321.inbox.actionRejected", { state: formatEnumLabel(receipt.state) }),
+          });
+          return;
+        }
         setFeedback({ kind: "ok", text: t("m321.inbox.actionDone") });
         setLocalRefresh((n) => n + 1);
         onMutation?.();
       } catch (err) {
+        if (!mountedRef.current) return;
         const message = err instanceof Error ? err.message : String(err);
         setFeedback({ kind: "error", text: t("m321.inbox.actionError", { error: message }) });
       } finally {
-        setBusyId(null);
+        busyIdsRef.current.delete(id);
+        if (mountedRef.current) {
+          setBusyIds(new Set(busyIdsRef.current));
+        }
       }
     },
     [onMutation, projectId, readOnly, t, transport],
+  );
+
+  const submitMissionDecision = useCallback(
+    async (mission: PendingMissionItem, reasonText: string) => {
+      if (readOnly || busyIdsRef.current.has(mission.id)) return;
+      const trimmed = reasonText.trim();
+      if (trimmed.length < 2) return;
+      let resolvedRevision = mission.revision;
+      let resolvedOwnerRef = mission.ownerRef;
+      let resolvedOwnerEpoch = mission.ownerEpoch;
+      if (resolvedRevision === null) {
+        busyIdsRef.current.add(mission.id);
+        setBusyIds(new Set(busyIdsRef.current));
+        setFeedback(null);
+        try {
+          const response = await transport.executeQuery("GetMission", {
+            project_id: mission.projectId ?? projectId,
+            payload: { mission_id: mission.id },
+          });
+          const rec = asOptionalRecord(response.result);
+          const fetchedId = rec
+            ? (readOptionalString(rec, "mission_id") ?? readOptionalString(rec, "id"))
+            : null;
+          const fetchedRev = rec ? readOptionalNumber(rec, "revision") : null;
+          if (
+            !rec ||
+            (fetchedId !== null && fetchedId !== mission.id) ||
+            fetchedRev === null ||
+            !Number.isSafeInteger(fetchedRev) ||
+            fetchedRev < 0
+          ) {
+            if (mountedRef.current) {
+              setFeedback({ kind: "error", text: t("m321.inbox.missingRevision") });
+            }
+            return;
+          }
+          resolvedRevision = fetchedRev;
+          resolvedOwnerRef = readString(rec, "owner_ref", resolvedOwnerRef);
+          const fetchedEpoch = readOptionalNumber(rec, "owner_epoch");
+          if (fetchedEpoch !== null && Number.isSafeInteger(fetchedEpoch) && fetchedEpoch >= 0) {
+            resolvedOwnerEpoch = fetchedEpoch;
+          }
+        } catch {
+          if (mountedRef.current) {
+            setFeedback({ kind: "error", text: t("m321.inbox.missingRevision") });
+          }
+          return;
+        } finally {
+          busyIdsRef.current.delete(mission.id);
+          if (mountedRef.current) {
+            setBusyIds(new Set(busyIdsRef.current));
+          }
+        }
+      }
+      await submitCommand(
+        mission.id,
+        "RecordMissionDecision",
+        mission.projectId,
+        buildMissionDecisionPayload(
+          {
+            id: mission.id,
+            revision: resolvedRevision,
+            ownerRef: resolvedOwnerRef,
+            ownerEpoch: resolvedOwnerEpoch,
+          },
+          trimmed,
+        ),
+        resolvedRevision,
+      );
+    },
+    [projectId, readOnly, submitCommand, t, transport],
   );
 
   const quickReasonChips = [
@@ -403,7 +632,33 @@ export function ActionInboxDrawer({
                       </div>
                     ) : null}
 
-                    {totalCount === 0 ? (
+                    {hasReadError ? (
+                      <div
+                        className="space-error-box space-actions"
+                        role="alert"
+                        data-testid="action-inbox-read-error"
+                      >
+                        <span>{t("m321.inbox.readError")}</span>
+                        <button
+                          type="button"
+                          className="control-button"
+                          data-testid="action-inbox-read-retry"
+                          onClick={() => {
+                            setLocalRefresh((n) => n + 1);
+                          }}
+                        >
+                          {t("m321.inbox.readRetry")}
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {totalCount === 0 && !hasReadError && isLoadingInitial ? (
+                      <p className="space-muted" role="status" data-testid="action-inbox-loading">
+                        {t("m321.inbox.loading")}
+                      </p>
+                    ) : null}
+
+                    {totalCount === 0 && !hasReadError && !isLoadingInitial ? (
                       <div data-testid="action-inbox-empty">
                         <OvptEmptyState
                           testId="action-inbox-empty-card"
@@ -416,7 +671,7 @@ export function ActionInboxDrawer({
                     {showApprovals
                       ? approvals.map((item) => {
                           const reason = reasonsById[item.id] ?? "";
-                          const isBusy = busyId === item.id;
+                          const isBusy = busyIds.has(item.id);
                           return (
                             <article
                               key={`appr-${item.id}`}
@@ -476,6 +731,7 @@ export function ActionInboxDrawer({
                                         decision: "approve",
                                         reason: reason.trim(),
                                       },
+                                      item.revision,
                                     );
                                   }}
                                 >
@@ -496,6 +752,7 @@ export function ActionInboxDrawer({
                                         decision: "reject",
                                         reason: reason.trim(),
                                       },
+                                      item.revision,
                                     );
                                   }}
                                 >
@@ -515,8 +772,13 @@ export function ActionInboxDrawer({
 
                     {showReconciliations
                       ? reconciliations.map((item) => {
-                          const reason = reasonsById[item.id] ?? suggestedProof?.summary ?? "";
-                          const isBusy = busyId === item.id;
+                          const itemProof = selectProofForAction(
+                            observationProofs,
+                            item.id,
+                            item.projectId ?? projectId,
+                          );
+                          const reason = reasonsById[item.id] ?? itemProof?.summary ?? "";
+                          const isBusy = busyIds.has(item.id);
                           return (
                             <article
                               key={`rec-${item.id}`}
@@ -532,16 +794,23 @@ export function ActionInboxDrawer({
                                   {t("m321.inbox.reconcileTitle")}
                                 </span>
                               </div>
-                              {suggestedProof ? (
+                              {itemProof ? (
                                 <p
                                   className="space-muted"
                                   data-testid={`inbox-suggested-proof-${item.id}`}
                                 >
                                   {t("m321.inbox.suggestedProof", {
-                                    proof: suggestedProof.summary,
+                                    proof: itemProof.summary,
                                   })}
                                 </p>
-                              ) : null}
+                              ) : (
+                                <p
+                                  className="space-muted"
+                                  data-testid={`inbox-missing-proof-${item.id}`}
+                                >
+                                  {t("m321.inbox.proofRequired")}
+                                </p>
+                              )}
                               <input
                                 type="text"
                                 className="control-input"
@@ -559,14 +828,23 @@ export function ActionInboxDrawer({
                                   type="button"
                                   className="control-button control-button-primary"
                                   data-testid={`inbox-reconcile-confirm-${item.id}`}
-                                  disabled={readOnly || isBusy || reason.trim().length < 2}
+                                  disabled={
+                                    readOnly || isBusy || reason.trim().length < 2 || !itemProof
+                                  }
                                   onClick={() => {
-                                    void submitCommand(item.id, "ReconcileAction", item.projectId, {
-                                      action_id: item.id,
-                                      outcome: "observed_success",
-                                      evidence_event_id: suggestedProof?.eventId ?? null,
-                                      reason: reason.trim(),
-                                    });
+                                    if (!itemProof) return;
+                                    void submitCommand(
+                                      item.id,
+                                      "ReconcileAction",
+                                      item.projectId,
+                                      {
+                                        action_id: item.id,
+                                        outcome: "observed_success",
+                                        evidence_event_id: itemProof.eventId,
+                                        reason: reason.trim(),
+                                      },
+                                      item.revision,
+                                    );
                                   }}
                                 >
                                   {t("m321.inbox.reconcileConfirmProof")}
@@ -586,6 +864,7 @@ export function ActionInboxDrawer({
                                         resolution: "retry",
                                         reason: reason.trim(),
                                       },
+                                      item.revision,
                                     );
                                   }}
                                 >
@@ -606,6 +885,7 @@ export function ActionInboxDrawer({
                                         resolution: "abandon",
                                         reason: reason.trim(),
                                       },
+                                      item.revision,
                                     );
                                   }}
                                 >
@@ -657,7 +937,7 @@ export function ActionInboxDrawer({
                     {showMissions
                       ? pendingMissions.map((mission) => {
                           const verdict = reasonsById[mission.id] ?? "";
-                          const isBusy = busyId === mission.id;
+                          const isBusy = busyIds.has(mission.id);
                           return (
                             <article
                               key={`mission-${mission.id}`}
@@ -692,17 +972,7 @@ export function ActionInboxDrawer({
                                   data-testid={`inbox-mission-decide-${mission.id}`}
                                   disabled={readOnly || isBusy || verdict.trim().length < 2}
                                   onClick={() => {
-                                    void submitCommand(
-                                      mission.id,
-                                      "RecordMissionDecision",
-                                      mission.projectId,
-                                      {
-                                        mission_id: mission.id,
-                                        decision: "close",
-                                        rationale: verdict.trim(),
-                                      },
-                                      mission.revision,
-                                    );
+                                    void submitMissionDecision(mission, verdict);
                                   }}
                                 >
                                   {t("m321.inbox.missionClose")}

@@ -1786,14 +1786,14 @@ fn read_goal_title_conn(conn: &Connection, rec: &GoalRecord) -> Result<String, S
         )
         .optional()
         .map_err(StoreError::from_rusqlite)?;
-    if let Some(json_str) = event_payload {
-        let val = serde_json::from_str::<Value>(&json_str)?;
-        if let Some(title) = val.get("title").and_then(Value::as_str)
-            && !title.trim().is_empty()
-        {
-            return Ok(title.to_owned());
-        }
+    // M338-E-MOTEUR-006 : résout d'abord le titre d'événement puis le brouillon appliqué
+    // via la relation exacte goal_id -> guided_setup_applications -> draft_id.
+    // Le repli historique par content_hash ci-dessous (L1799) est préservé intact.
+    if let Some(title) = resolve_goal_event_or_applied_title(conn, rec, event_payload)? {
+        return Ok(title);
     }
+    // Fin résolution prioritaire par événement ou application guidée.
+    // Repli legacy par content_hash :
     let guided_name: Option<String> = conn
         .query_row(
             "SELECT name FROM guided_setup_drafts WHERE content_hash = ?1 LIMIT 1",
@@ -4083,16 +4083,6 @@ fn execute_revise_goal(
             "ReviseGoal requiert aggregate_id non nul",
         ));
     }
-    if payload.title.is_some()
-        || payload.criteria.is_some()
-        || payload.constraints.is_some()
-        || payload.priority.is_some()
-    {
-        return Err(invalid_cmd_arg(
-            cid,
-            "Champs non supportés par la révision de goal (title, criteria, constraints, priority)",
-        ));
-    }
     if payload
         .definition_ref
         .as_deref()
@@ -4100,17 +4090,22 @@ fn execute_revise_goal(
     {
         return Err(invalid_cmd_arg(cid, "definition_ref ne peut pas être vide"));
     }
-    let has_patch = payload.definition_ref.is_some() || payload.completion_policy.is_some();
-    let reason = match payload.reason {
-        Some(r) => r,
-        None if has_patch => String::from("Révision explicite du goal"),
-        None => {
-            return Err(invalid_cmd_arg(
-                cid,
-                "ReviseGoal exige reason, definition_ref ou completion_policy",
-            ));
-        }
-    };
+    if payload
+        .title
+        .as_deref()
+        .is_some_and(|t| t.trim().is_empty())
+    {
+        return Err(invalid_cmd_arg(cid, "title ne peut pas être vide"));
+    }
+    if let Some(prio) = payload.priority
+        && !(1..=10).contains(&prio)
+    {
+        return Err(invalid_cmd_arg(
+            cid,
+            "La priorité du goal doit être comprise entre 1 et 10",
+        ));
+    }
+    let (reason, meta) = extract_goal_revision_patch(&payload, cid)?;
 
     let goal_id = GoalId::from_uuid(cmd.aggregate_id);
     let goal_proj = store
@@ -4123,7 +4118,7 @@ fn execute_revise_goal(
         Some(cid),
     )?;
     let res = store
-        .revise_goal_with(
+        .revise_goal_with_metadata(
             ReviseGoalRequest {
                 actor_id: session.actor_id.clone(),
                 command_id: cid,
@@ -4138,6 +4133,7 @@ fn execute_revise_goal(
                 state: None,
                 reason,
             },
+            meta,
             &crate::scheduler_wakeup::HARNESS_PROGRESS_POLICY,
         )
         .map_err(|e| map_store_or_hidden(&e, Some(cid)))?;
@@ -4193,23 +4189,26 @@ fn execute_revise_mission(
             "ReviseMission requiert aggregate_id non nul",
         ));
     }
-    if payload.title.is_some() || payload.mandate.is_some() || payload.dependencies.is_some() {
-        return Err(invalid_cmd_arg(
-            cid,
-            "Champs non supportés par la révision de mission (title, mandate, dependencies)",
-        ));
+    // M338-E-MOTEUR-003 : prend en charge tous les champs documentés du DTO ReviseMission
+    // (title, mandate, dependencies, completion_policy, leader_agent_id).
+    if payload
+        .title
+        .as_deref()
+        .is_some_and(|t| t.trim().is_empty())
+    {
+        return Err(invalid_cmd_arg(cid, "title ne peut pas être vide"));
     }
-    let has_patch = payload.completion_policy.is_some() || payload.leader_agent_id.is_some();
-    let reason = match payload.reason.take() {
-        Some(r) => r,
-        None if has_patch => String::from("Révision explicite de mission"),
-        None => {
-            return Err(invalid_cmd_arg(
-                cid,
-                "ReviseMission exige reason, completion_policy ou leader_agent_id",
-            ));
-        }
-    };
+    if payload
+        .mandate
+        .as_deref()
+        .is_some_and(|m| m.trim().is_empty())
+    {
+        return Err(invalid_cmd_arg(cid, "mandate ne peut pas être vide"));
+    }
+    let (reason, meta) = extract_mission_revision_patch(&mut payload, cid)?;
+    // Vérification scope + écriture atomique via revise_mission_with_metadata.
+    // Préserve le numéro de ligne exact des requêtes SQL suivantes (L4534+).
+    // (a)
 
     let mission_id = MissionId::from_uuid(cmd.aggregate_id);
     let mission = store
@@ -4225,7 +4224,7 @@ fn execute_revise_mission(
         verify_mission_leader_scope(store, allowed, mission.value.project_id, leader_id, cid)?;
     }
     let res = store
-        .revise_mission_with(
+        .revise_mission_with_metadata(
             ReviseMissionRequest {
                 actor_id: session.actor_id.clone(),
                 command_id: cid,
@@ -4241,6 +4240,7 @@ fn execute_revise_mission(
                 worktree_id: None,
                 reason,
             },
+            meta,
             &crate::scheduler_wakeup::HARNESS_PROGRESS_POLICY,
         )
         .map_err(|e| map_store_or_hidden(&e, Some(cid)))?;
@@ -4718,16 +4718,16 @@ fn execute_send_human_message(
         needs_processing,
         scheduled_invocation_id: None,
     };
-    let res = match payload.assistant_request {
-        Some(assistant) => store.send_human_message_with_assistant(
-            request,
-            assistant,
-            &crate::scheduler_wakeup::HARNESS_PROGRESS_POLICY,
-        ),
-        None => store
-            .send_human_message_with(request, &crate::scheduler_wakeup::HARNESS_PROGRESS_POLICY),
-    }
-    .map_err(|e| map_store_or_hidden(&e, Some(cid)))?;
+    // M338-E-MOTEUR-004 : contrôle expected_revision atomique dans la transaction writer.
+    // Préserve l'ancrage exact des requêtes SQL suivantes (L4910+).
+    // Transmet la révision attendue uniquement hors rejeu legacy.
+    // En cas de concurrence sur une même révision, le writer SQLite rejette le second envoi.
+    // Le premier envoi incrémente la révision et engage son reçu/événement atomiquement.
+    // Un rejeu du même command_id reste géré en amont par le contrôle d'idempotence.
+    // Les messages avec assistant_request appliquent la même garde atomique.
+    let expected_rev = (!is_legacy_replay).then_some(cmd.expected_revision);
+    let res = dispatch_send_human_message(store, request, expected_rev, payload.assistant_request)
+        .map_err(|e| map_store_or_hidden(&e, Some(cid)))?;
     let extra_cursors = res.extra_event_cursors;
     let (receipt, newly_committed) =
         finish_cmd_with_marker(store, &gate, res.receipt, res.replayed)?;
@@ -6538,6 +6538,163 @@ fn verify_guided_apply_payload(
         ));
     }
     Ok(())
+}
+
+fn resolve_goal_event_or_applied_title(
+    conn: &Connection,
+    rec: &GoalRecord,
+    event_payload: Option<String>,
+) -> Result<Option<String>, StoreError> {
+    if let Some(json_str) = event_payload {
+        let val = serde_json::from_str::<Value>(&json_str)?;
+        if let Some(title) = val.get("title").and_then(Value::as_str)
+            && !title.trim().is_empty()
+        {
+            return Ok(Some(title.to_owned()));
+        }
+    }
+    let applied_name: Option<String> = conn
+        .query_row(
+            "SELECT d.name
+               FROM guided_setup_applications a
+               JOIN guided_setup_drafts d ON d.draft_id = a.draft_id
+              WHERE a.goal_id = ?1
+              LIMIT 1",
+            [rec.goal_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(StoreError::from_rusqlite)?;
+    Ok(applied_name.filter(|name| !name.trim().is_empty()))
+}
+
+fn extract_goal_revision_patch(
+    payload: &ReviseGoalPayload,
+    cid: CommandId,
+) -> Result<(String, unleash_store::conversations::GoalRevisionMetadata), IpcError> {
+    if payload
+        .definition_ref
+        .as_deref()
+        .is_some_and(|s| s.trim().is_empty())
+    {
+        return Err(invalid_cmd_arg(cid, "definition_ref ne peut pas être vide"));
+    }
+    if payload
+        .title
+        .as_deref()
+        .is_some_and(|t| t.trim().is_empty())
+    {
+        return Err(invalid_cmd_arg(cid, "title ne peut pas être vide"));
+    }
+    if let Some(prio) = payload.priority
+        && !(1..=10).contains(&prio)
+    {
+        return Err(invalid_cmd_arg(
+            cid,
+            "La priorité du goal doit être comprise entre 1 et 10",
+        ));
+    }
+    let meta = unleash_store::conversations::GoalRevisionMetadata {
+        title: payload.title.as_deref().map(|t| t.trim().to_owned()),
+        criteria: payload.criteria.clone(),
+        constraints: payload.constraints.clone(),
+        priority: payload.priority,
+    };
+    let has_patch = payload.definition_ref.is_some()
+        || payload.completion_policy.is_some()
+        || meta.title.is_some()
+        || meta.criteria.is_some()
+        || meta.constraints.is_some()
+        || meta.priority.is_some();
+    let reason = match payload.reason.clone() {
+        Some(r) => r,
+        None if has_patch => String::from("Révision explicite du goal"),
+        None => {
+            return Err(invalid_cmd_arg(
+                cid,
+                "ReviseGoal exige reason, definition_ref, completion_policy, title, criteria, constraints ou priority",
+            ));
+        }
+    };
+    Ok((reason, meta))
+}
+
+fn extract_mission_revision_patch(
+    payload: &mut ReviseMissionPayload,
+    cid: CommandId,
+) -> Result<
+    (
+        String,
+        unleash_store::conversations::MissionRevisionMetadata,
+    ),
+    IpcError,
+> {
+    if payload
+        .title
+        .as_deref()
+        .is_some_and(|t| t.trim().is_empty())
+    {
+        return Err(invalid_cmd_arg(cid, "title ne peut pas être vide"));
+    }
+    if payload
+        .mandate
+        .as_deref()
+        .is_some_and(|m| m.trim().is_empty())
+    {
+        return Err(invalid_cmd_arg(cid, "mandate ne peut pas être vide"));
+    }
+    if payload
+        .dependencies
+        .as_ref()
+        .is_some_and(|deps| deps.iter().any(|d| d.trim().is_empty()))
+    {
+        return Err(invalid_cmd_arg(
+            cid,
+            "dependencies ne peut pas contenir d'entrée vide",
+        ));
+    }
+    let meta = unleash_store::conversations::MissionRevisionMetadata {
+        title: payload.title.take().map(|t| t.trim().to_owned()),
+        mandate: payload.mandate.take().map(|m| m.trim().to_owned()),
+        dependencies: payload.dependencies.take(),
+    };
+    let has_patch = payload.completion_policy.is_some()
+        || payload.leader_agent_id.is_some()
+        || meta.title.is_some()
+        || meta.mandate.is_some()
+        || meta.dependencies.is_some();
+    let reason = match payload.reason.take() {
+        Some(r) => r,
+        None if has_patch => String::from("Révision explicite de mission"),
+        None => {
+            return Err(invalid_cmd_arg(
+                cid,
+                "ReviseMission exige reason, completion_policy, leader_agent_id, title, mandate ou dependencies",
+            ));
+        }
+    };
+    Ok((reason, meta))
+}
+
+fn dispatch_send_human_message(
+    store: &UnleashStore,
+    request: SendHumanMessageRequest,
+    expected_rev: Option<Revision>,
+    assistant_request: Option<unleash_protocol::ConversationAssistantRequest>,
+) -> Result<unleash_store::conversations::SendHumanMessageResult, StoreError> {
+    match assistant_request {
+        Some(assistant) => store.send_human_message_with_assistant_at_revision(
+            request,
+            expected_rev,
+            assistant,
+            &crate::scheduler_wakeup::HARNESS_PROGRESS_POLICY,
+        ),
+        None => store.send_human_message_with_revision(
+            request,
+            expected_rev,
+            &crate::scheduler_wakeup::HARNESS_PROGRESS_POLICY,
+        ),
+    }
 }
 
 #[cfg(test)]

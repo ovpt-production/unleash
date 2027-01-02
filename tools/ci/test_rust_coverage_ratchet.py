@@ -88,7 +88,8 @@ class TestRustCoverageRatchet(unittest.TestCase):
             self.assertEqual(agg["files_counted"], 1)
             self.assertEqual(agg["totals"]["regions"]["count"], 100)
             self.assertEqual(agg["totals"]["regions"]["covered"], 84)
-            self.assertAlmostEqual(agg["branch_coverage_pct"], 84.0)
+            self.assertIsNone(agg["branch_coverage_pct"])
+            self.assertFalse(agg["branch_measurement_available"])
             self.assertAlmostEqual(agg["region_coverage_pct"], 84.0)
             self.assertAlmostEqual(agg["line_coverage_pct"], 90.0)
             self.assertEqual(agg["excluded_test_files_count"], 2)
@@ -161,7 +162,8 @@ mod tests {
             self.assertEqual(agg["inline_test_files_trimmed"], 1)
             self.assertEqual(agg["totals"]["regions"]["count"], 3)
             self.assertEqual(agg["totals"]["regions"]["covered"], 2)
-            self.assertAlmostEqual(agg["branch_coverage_pct"], 66.67)
+            self.assertAlmostEqual(agg["region_coverage_pct"], 66.67)
+            self.assertIsNone(agg["branch_coverage_pct"])
 
     def test_documented_exclusions_and_globs_exclude_files_and_report_reasons(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -204,7 +206,8 @@ mod tests {
                 documented_exclusions=doc_excl,
             )
             self.assertEqual(agg["files_counted"], 1)
-            self.assertAlmostEqual(agg["branch_coverage_pct"], 90.0)
+            self.assertAlmostEqual(agg["region_coverage_pct"], 90.0)
+            self.assertIsNone(agg["branch_coverage_pct"])
             self.assertEqual(len(agg["excluded_documented"]), 1)
             self.assertEqual(
                 agg["excluded_documented"][0]["path"], "crates/unleash-store/src/mysql/schema.rs"
@@ -221,7 +224,9 @@ mod tests {
                 repo_root=repo,
                 crates=["unleash-domain"],
             )
-            ok, errs = mod.evaluate_ratchet(ok_agg, min_branch_pct=82.0, min_line_pct=85.0)
+            ok, errs = mod.evaluate_ratchet(
+                ok_agg, min_branch_pct=0.0, min_region_pct=82.0, min_line_pct=85.0
+            )
             self.assertTrue(ok)
             self.assertEqual(errs, [])
 
@@ -230,9 +235,15 @@ mod tests {
                 repo_root=repo,
                 crates=["unleash-domain"],
             )
-            ok2, errs2 = mod.evaluate_ratchet(bad_agg, min_branch_pct=80.0, min_line_pct=85.0)
+            ok2, errs2 = mod.evaluate_ratchet(
+                bad_agg, min_branch_pct=0.0, min_region_pct=80.0, min_line_pct=85.0
+            )
             self.assertFalse(ok2)
             self.assertTrue(any("79.00%" in e and "80.00%" in e for e in errs2))
+
+            ok3, errs3 = mod.evaluate_ratchet(ok_agg, min_branch_pct=80.0, min_line_pct=85.0)
+            self.assertFalse(ok3)
+            self.assertTrue(any("unavailable" in e for e in errs3))
 
     def test_ratchet_fails_closed_when_region_count_is_zero(self) -> None:
         agg = {

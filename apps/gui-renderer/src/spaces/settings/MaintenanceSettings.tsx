@@ -49,8 +49,8 @@ export function MaintenanceSettings({
   const instanceAdminRestricted = k8sManaged || workspaceScoped;
   const [attempt, setAttempt] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [confirmPurgeHistory, setConfirmPurgeHistory] = useState(false);
-  const [confirmStopDaemon, setConfirmStopDaemon] = useState(false);
+  const [confirmedPurgeSignature, setConfirmedPurgeSignature] = useState<string | null>(null);
+  const [confirmedStopSignature, setConfirmedStopSignature] = useState<string | null>(null);
   const statusRead = useIpcRead(
     transport,
     "GetDaemonStatus",
@@ -69,49 +69,78 @@ export function MaintenanceSettings({
     setAttempt((n) => n + 1);
   }, []);
   const resetConfirmations = useCallback(() => {
-    setConfirmPurgeHistory(false);
-    setConfirmStopDaemon(false);
+    setConfirmedPurgeSignature(null);
+    setConfirmedStopSignature(null);
   }, []);
   const cmd = useSpaceCommand(
     transport,
     (op) => {
       if (op === "PurgeHistory") {
-        setConfirmPurgeHistory(false);
+        setConfirmedPurgeSignature(null);
       }
       if (op === "StopDaemon") {
-        setConfirmStopDaemon(false);
+        setConfirmedStopSignature(null);
         onMutation?.();
       }
       refresh();
     },
     (op) => {
       if (op === "PurgeHistory") {
-        setConfirmPurgeHistory(false);
+        setConfirmedPurgeSignature(null);
       }
       if (op === "StopDaemon") {
-        setConfirmStopDaemon(false);
+        setConfirmedStopSignature(null);
       }
     },
     (op) => {
       if (op === "PurgeHistory") {
-        setConfirmPurgeHistory(false);
+        setConfirmedPurgeSignature(null);
       }
       if (op === "StopDaemon") {
-        setConfirmStopDaemon(false);
+        setConfirmedStopSignature(null);
       }
     },
   );
 
-  // Réinitialiser les confirmations sensibles lors d’un changement de projet cible.
+  const submitting = cmd.state.kind === "submitting";
+  const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
+  const outcomeUnknownOperation = cmd.state.kind === "outcome_unknown" ? cmd.state.operation : null;
+  const generation = statusRead.state === "ready" ? statusRead.data.authorityGeneration : null;
+  const daemonRev = statusRead.state === "ready" ? statusRead.data.revision : null;
+  const retentionReady = settingsRead.state === "ready";
+  const purgeTargetSignature = retentionReady
+    ? `${projectId ?? ""}::${settingsRead.data.retentionVersion}::${String(settingsRead.data.revision)}`
+    : null;
+  const stopTargetSignature =
+    statusRead.state === "ready" && generation && isValidUuid(generation) && daemonRev !== null
+      ? `${projectId ?? ""}::${generation}::${String(daemonRev)}`
+      : null;
+
+  // Réinitialiser les confirmations sensibles lors d’un changement de projet, génération, révision ou politique.
   useEffect(() => {
     resetConfirmations();
   }, [projectId, resetConfirmations]);
 
-  const submitting = cmd.state.kind === "submitting";
-  const pendingOperation = cmd.state.kind === "submitting" ? cmd.state.operation : null;
-  const generation = statusRead.state === "ready" ? statusRead.data.authorityGeneration : null;
-  const daemonRev = statusRead.state === "ready" ? statusRead.data.revision : null;
-  const retentionReady = settingsRead.state === "ready";
+  useEffect(() => {
+    setConfirmedPurgeSignature(null);
+  }, [purgeTargetSignature]);
+
+  useEffect(() => {
+    setConfirmedStopSignature(null);
+  }, [stopTargetSignature]);
+
+  const rebuildBlockedByUnknown = outcomeUnknownOperation === "RebuildIndex";
+  const purgeBlockedByUnknown = outcomeUnknownOperation === "PurgeHistory";
+  const stopBlockedByUnknown = outcomeUnknownOperation === "StopDaemon";
+  const confirmPurgeHistory =
+    !purgeBlockedByUnknown &&
+    purgeTargetSignature !== null &&
+    confirmedPurgeSignature === purgeTargetSignature;
+  const confirmStopDaemon =
+    !stopBlockedByUnknown &&
+    stopTargetSignature !== null &&
+    confirmedStopSignature === stopTargetSignature;
+
   const activeRetentionPolicy = instanceAdminRestricted
     ? t("workspaceScope.instanceAdminUnavailable")
     : settingsRead.state === "ready"
@@ -122,6 +151,7 @@ export function MaintenanceSettings({
   const canStopDaemon = Boolean(
     !readOnlySession &&
     !submitting &&
+    !stopBlockedByUnknown &&
     generation &&
     isValidUuid(generation) &&
     daemonRev !== null &&
@@ -161,9 +191,21 @@ export function MaintenanceSettings({
         <Button
           className="control-button"
           isPending={pendingOperation === "RebuildIndex"}
-          isDisabled={readOnlySession || submitting || !projectId || !isValidUuid(projectId)}
+          isDisabled={
+            readOnlySession ||
+            submitting ||
+            rebuildBlockedByUnknown ||
+            !projectId ||
+            !isValidUuid(projectId)
+          }
           onPress={() => {
-            if (readOnlySession || submitting || !projectId || !isValidUuid(projectId)) {
+            if (
+              readOnlySession ||
+              submitting ||
+              rebuildBlockedByUnknown ||
+              !projectId ||
+              !isValidUuid(projectId)
+            ) {
               return;
             }
             void cmd.submit("RebuildIndex", {
@@ -257,9 +299,11 @@ export function MaintenanceSettings({
             <label className="space-checkbox">
               <UiCheckbox
                 checked={confirmPurgeHistory}
-                disabled={readOnlySession || !retentionReady}
+                disabled={readOnlySession || !retentionReady || purgeBlockedByUnknown}
                 onChange={(e) => {
-                  setConfirmPurgeHistory(e.currentTarget.checked);
+                  setConfirmedPurgeSignature(
+                    e.currentTarget.checked && !purgeBlockedByUnknown ? purgeTargetSignature : null,
+                  );
                 }}
                 data-testid="maintenance-settings-toggle-item-l234"
               />
@@ -272,12 +316,24 @@ export function MaintenanceSettings({
             <Button
               className="control-button"
               isPending={pendingOperation === "PurgeHistory"}
-              isDisabled={readOnlySession || submitting || !retentionReady || !confirmPurgeHistory}
+              isDisabled={
+                readOnlySession ||
+                submitting ||
+                purgeBlockedByUnknown ||
+                !retentionReady ||
+                !confirmPurgeHistory
+              }
               onPress={() => {
-                if (readOnlySession || submitting || !retentionReady || !confirmPurgeHistory) {
+                if (
+                  readOnlySession ||
+                  submitting ||
+                  purgeBlockedByUnknown ||
+                  !retentionReady ||
+                  !confirmPurgeHistory
+                ) {
                   return;
                 }
-                setConfirmPurgeHistory(false);
+                setConfirmedPurgeSignature(null);
                 void cmd.submit("PurgeHistory", {
                   projectId: null,
                   aggregateId: newUuid(),
@@ -305,8 +361,11 @@ export function MaintenanceSettings({
             <label className="space-checkbox">
               <UiCheckbox
                 checked={confirmStopDaemon}
+                disabled={readOnlySession || stopBlockedByUnknown || stopTargetSignature === null}
                 onChange={(e) => {
-                  setConfirmStopDaemon(e.currentTarget.checked);
+                  setConfirmedStopSignature(
+                    e.currentTarget.checked && !stopBlockedByUnknown ? stopTargetSignature : null,
+                  );
                 }}
                 data-testid="maintenance-settings-toggle-item-l281"
               />
@@ -322,7 +381,7 @@ export function MaintenanceSettings({
                 if (!canStopDaemon || !generation || daemonRev === null) {
                   return;
                 }
-                setConfirmStopDaemon(false);
+                setConfirmedStopSignature(null);
                 void cmd.submit("StopDaemon", {
                   projectId: null,
                   aggregateId: generation,

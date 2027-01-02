@@ -96,11 +96,30 @@ export function HomeDiagnosticsContents({
         : null,
     [connected, initialReportAst, projectId, reportId],
   );
+  const decodeSnapshot = useCallback(
+    (value: unknown) => {
+      if (reportId) {
+        const rec =
+          value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
+        const returnedId = typeof rec?.report_id === "string" ? rec.report_id.trim() : "";
+        if (returnedId !== reportId) {
+          throw new Error(
+            t("ui.components.HomeDiagnosticsContents.rapport_detail_mismatch", {
+              p0: returnedId || "?",
+              p1: reportId,
+            }),
+          );
+        }
+      }
+      return reportSnapshotToMarkdownAst(value);
+    },
+    [reportId],
+  );
   const snapshot = useIpcRead(
     transport,
     "GetReportSnapshot",
     snapshotRequest,
-    reportSnapshotToMarkdownAst,
+    decodeSnapshot,
     refreshSignal,
   );
 

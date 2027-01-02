@@ -34,13 +34,41 @@ import "./visualWorkflowEditor.css";
 import { t, useI18n } from "../../i18n";
 
 const categories = [
-  ["action", "Action", "Utiliser une opération et son contrat exact."],
-  ["task", "Étape agent", "Confier un travail à un rôle publié."],
-  ["choice", "Condition", "Choisir un chemin selon une donnée."],
-  ["parallel", "Branches parallèles", "Exécuter plusieurs chemins puis les réunir."],
-  ["repeat", "Répétition", "Répéter jusqu’à une condition, avec une borne."],
-  ["for_each", "Pour chaque élément", "Parcourir une liste avec une limite explicite."],
-  ["fail", "Arrêt explicite", "Terminer ce chemin avec un motif visible."],
+  [
+    "action",
+    "ui.components.workflows.VisualWorkflowEditor.cat_action_label",
+    "ui.components.workflows.VisualWorkflowEditor.cat_action_desc",
+  ],
+  [
+    "task",
+    "ui.components.workflows.VisualWorkflowEditor.cat_task_label",
+    "ui.components.workflows.VisualWorkflowEditor.cat_task_desc",
+  ],
+  [
+    "choice",
+    "ui.components.workflows.VisualWorkflowEditor.cat_choice_label",
+    "ui.components.workflows.VisualWorkflowEditor.cat_choice_desc",
+  ],
+  [
+    "parallel",
+    "ui.components.workflows.VisualWorkflowEditor.cat_parallel_label",
+    "ui.components.workflows.VisualWorkflowEditor.cat_parallel_desc",
+  ],
+  [
+    "repeat",
+    "ui.components.workflows.VisualWorkflowEditor.cat_repeat_label",
+    "ui.components.workflows.VisualWorkflowEditor.cat_repeat_desc",
+  ],
+  [
+    "for_each",
+    "ui.components.workflows.VisualWorkflowEditor.cat_for_each_label",
+    "ui.components.workflows.VisualWorkflowEditor.cat_for_each_desc",
+  ],
+  [
+    "fail",
+    "ui.components.workflows.VisualWorkflowEditor.cat_fail_label",
+    "ui.components.workflows.VisualWorkflowEditor.cat_fail_desc",
+  ],
 ] as const;
 
 type RoleRegistryEntry = {
@@ -626,7 +654,7 @@ export function VisualWorkflowEditor({
             </p>
           ) : null}
           <div className="visual-workflow-categories">
-            {categories.map(([kind, label, description]) => {
+            {categories.map(([kind, labelKey, descriptionKey]) => {
               const unavailableInV1 = versionOne && (kind === "action" || kind === "for_each");
               return (
                 <Button
@@ -639,8 +667,8 @@ export function VisualWorkflowEditor({
                   }}
                   data-testid="visual-workflow-editor-btn-indisponible-au-format-v1"
                 >
-                  <strong>{label}</strong>
-                  <span>{description}</span>
+                  <strong>{t(labelKey)}</strong>
+                  <span>{t(descriptionKey)}</span>
                   {unavailableInV1 ? (
                     <small className="space-muted">
                       {t(

@@ -37,9 +37,72 @@ function resolveStepTarget(step: OvptTourStep): HTMLElement | null {
   return queryVisibleElement(step.target) ?? queryVisibleElement(step.fallbackTarget);
 }
 
+function isElementVisible(el: Element): boolean {
+  if (!(el instanceof HTMLElement)) {
+    return !el.closest("[hidden]") && !el.closest('[aria-hidden="true"]');
+  }
+  if (el.hidden || el.closest("[hidden]")) return false;
+  if (el.getAttribute("aria-hidden") === "true" || el.closest('[aria-hidden="true"]')) {
+    return false;
+  }
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function canReceiveFocus(el: HTMLElement): boolean {
+  if (!el.isConnected) return false;
+  if (el.hasAttribute("disabled")) return false;
+  if (!isElementVisible(el)) return false;
+  return true;
+}
+
+function matchesRoutePattern(currentRoute: string, match: string | RegExp): boolean {
+  if (match instanceof RegExp) {
+    return match.test(currentRoute);
+  }
+  const normalizedPattern = match.trim();
+  if (!normalizedPattern) return false;
+  const [routePathRaw = ""] = currentRoute.split(/[?#]/, 1);
+  const [patternPathRaw = ""] = normalizedPattern.split(/[?#]/, 1);
+  const cleanRoute = routePathRaw.replace(/\/+$/, "") || "/";
+  const cleanPattern = patternPathRaw.replace(/\/+$/, "") || "/";
+  if (cleanPattern === "/") {
+    return cleanRoute === "/";
+  }
+  const routeSegments = cleanRoute.split("/").filter(Boolean);
+  const patternSegments = cleanPattern.split("/").filter(Boolean);
+  if (patternSegments.length === 0 || patternSegments.length > routeSegments.length) {
+    return false;
+  }
+  for (let start = 0; start <= routeSegments.length - patternSegments.length; start += 1) {
+    let allMatch = true;
+    for (let offset = 0; offset < patternSegments.length; offset += 1) {
+      if (routeSegments[start + offset] !== patternSegments[offset]) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasOpenConflictingModal(): boolean {
   if (typeof document === "undefined") return false;
-  return document.querySelector(CONFLICTING_MODAL_SELECTOR) !== null;
+  const matches = document.querySelectorAll(CONFLICTING_MODAL_SELECTOR);
+  for (const el of matches) {
+    if (isElementVisible(el)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function OvptGuidedTour({
@@ -66,8 +129,56 @@ export function OvptGuidedTour({
 
   const spotlightRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
   const titleId = useId();
   const bodyId = useId();
+
+  const restoreFocus = useCallback(() => {
+    const target = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (!target || !canReceiveFocus(target)) {
+      return;
+    }
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      // Ignore focus errors if element became non-focusable.
+    }
+  }, []);
+
+  // Capture trigger focus on open (false -> true) and restore on close (true -> false)
+  useLayoutEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        active.isConnected &&
+        !popoverRef.current?.contains(active)
+      ) {
+        previousFocusRef.current = active;
+      } else {
+        previousFocusRef.current = null;
+      }
+    } else if (!isOpen && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      restoreFocus();
+    }
+  }, [isOpen, restoreFocus]);
+
+  // Restore focus if the tour unmounts while open
+  useLayoutEffect(
+    () => () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        restoreFocus();
+      }
+    },
+    [restoreFocus],
+  );
 
   const effectivePaused = paused || modalPaused;
   const clampedIndex = Math.min(stepIndex, Math.max(0, activeSteps.length - 1));
@@ -112,12 +223,14 @@ export function OvptGuidedTour({
     setTourCompleted(productKey, true);
     onComplete?.();
     onClose();
-  }, [productKey, onComplete, onClose]);
+    restoreFocus();
+  }, [productKey, onComplete, onClose, restoreFocus]);
 
   const skipTour = useCallback(() => {
     setTourCompleted(productKey, true);
     onClose();
-  }, [productKey, onClose]);
+    restoreFocus();
+  }, [productKey, onClose, restoreFocus]);
 
   const goNext = useCallback(() => {
     setReactiveDone(false);
@@ -159,10 +272,15 @@ export function OvptGuidedTour({
     setHasTarget(true);
     const rect = targetEl.getBoundingClientRect();
     const pad = 6;
-    const top = Math.max(4, rect.top - pad);
-    const left = Math.max(4, rect.left - pad);
-    const width = Math.min(window.innerWidth - 8, rect.width + pad * 2);
-    const height = Math.min(window.innerHeight - 8, rect.height + pad * 2);
+    const edge = 4;
+    const vw = Math.max(edge * 2, window.innerWidth);
+    const vh = Math.max(edge * 2, window.innerHeight);
+    const left = Math.min(Math.max(edge, rect.left - pad), vw - edge);
+    const top = Math.min(Math.max(edge, rect.top - pad), vh - edge);
+    const right = Math.min(vw - edge, rect.left + rect.width + pad);
+    const bottom = Math.min(vh - edge, rect.top + rect.height + pad);
+    const width = Math.max(0, right - left);
+    const height = Math.max(0, bottom - top);
 
     if (spotEl) {
       spotEl.style.setProperty("--ovpt-tour-spot-top", `${String(Math.round(top))}px`);
@@ -220,9 +338,9 @@ export function OvptGuidedTour({
     }
   }, [isOpen, effectivePaused, currentStep]);
 
-  // Scroll target into view and observe geometry changes
+  // Scroll target into view once per step activation
   useLayoutEffect(() => {
-    if (!isOpen || effectivePaused || !currentStep) return undefined;
+    if (!isOpen || effectivePaused || !currentStep) return;
     const targetEl = resolveStepTarget(currentStep);
     if (targetEl && typeof targetEl.scrollIntoView === "function") {
       const reduced =
@@ -234,6 +352,12 @@ export function OvptGuidedTour({
         inline: "nearest",
       });
     }
+  }, [isOpen, effectivePaused, currentStep, clampedIndex]);
+
+  // Measure and observe geometry changes (re-runs when spotlight mounts with hasTarget=true)
+  useLayoutEffect(() => {
+    if (!isOpen || effectivePaused || !currentStep) return undefined;
+    const targetEl = resolveStepTarget(currentStep);
     updatePosition();
 
     const ro =
@@ -254,7 +378,7 @@ export function OvptGuidedTour({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [isOpen, effectivePaused, currentStep, clampedIndex, updatePosition]);
+  }, [isOpen, effectivePaused, currentStep, clampedIndex, hasTarget, updatePosition]);
 
   // Keyboard shortcuts (Esc, ArrowLeft, ArrowRight)
   useEffect(() => {
@@ -339,9 +463,12 @@ export function OvptGuidedTour({
 
     if (trigger.type === "selector" && typeof MutationObserver !== "undefined") {
       const check = () => {
-        if (document.querySelector(trigger.selector)) {
-          advanceWithFeedback();
-          return true;
+        const candidates = document.querySelectorAll(trigger.selector);
+        for (const el of candidates) {
+          if (isElementVisible(el)) {
+            advanceWithFeedback();
+            return true;
+          }
         }
         return false;
       };
@@ -353,7 +480,12 @@ export function OvptGuidedTour({
       const mo = new MutationObserver(() => {
         if (check()) mo.disconnect();
       });
-      mo.observe(document.body, { childList: true, subtree: true });
+      mo.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden", "style", "class", "aria-hidden", "open"],
+      });
       return () => {
         mo.disconnect();
         if (timer !== undefined) window.clearTimeout(timer);
@@ -386,8 +518,7 @@ export function OvptGuidedTour({
     }
     if (!currentRoute || currentRoute === initialRouteRef.current) return undefined;
     const match = currentStep.reactiveTrigger.match;
-    const matched =
-      typeof match === "string" ? currentRoute.includes(match) : match.test(currentRoute);
+    const matched = matchesRoutePattern(currentRoute, match);
     if (matched) {
       setReactiveDone(true);
       const timer = window.setTimeout(() => {

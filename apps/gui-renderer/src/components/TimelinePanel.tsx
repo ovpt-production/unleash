@@ -460,6 +460,19 @@ function DemoTimelinePanel({
     () => readUrlSearchParam("timelineFilter") ?? "",
   );
   useUrlSearchParamSync({ timelineFilter: committedFilter.trim() || null });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      const nextFilter = readUrlSearchParam("timelineFilter") ?? "";
+      setFilterInput(nextFilter);
+      setCommittedFilter(nextFilter);
+      setPageOffset(0);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
   const [isComposing, setIsComposing] = useState(false);
   const [manualSelection, setManualSelection] = useState<{
     propAtClick: string | null;
@@ -813,6 +826,8 @@ function ConnectedTimelinePanel({
   const [committedFilter, setCommittedFilter] = useState<string>(
     () => readUrlSearchParam("timelineFilter") ?? "",
   );
+  const committedFilterRef = useRef(committedFilter);
+  committedFilterRef.current = committedFilter;
   const [inspectedEventId, setInspectedEventId] = useState<string | null>(() =>
     readUrlSearchParam("timelineEvent"),
   );
@@ -870,6 +885,10 @@ function ConnectedTimelinePanel({
       setInspectedEventId(nextEventId);
       setInspectedItem(null);
       const nextFilter = readUrlSearchParam("timelineFilter") ?? "";
+      if (nextFilter.trim() !== committedFilterRef.current.trim()) {
+        setActiveCursor(null);
+        setCursorHistory([]);
+      }
       setFilterInput(nextFilter);
       setCommittedFilter(nextFilter);
     };
@@ -976,10 +995,15 @@ function ConnectedTimelinePanel({
             setLiveState((prev) => {
               const base = prev.key === streamKey ? prev.events : [];
               const seen = new Set(base.map((item) => item.envelope.event_id));
-              const merged = [
-                ...incoming.filter((i) => !seen.has(i.envelope.event_id)),
-                ...base,
-              ].sort((a, b) => b.envelope.sequence - a.envelope.sequence);
+              const uniqueIncoming: TimelineEventItem[] = [];
+              for (const item of incoming) {
+                if (seen.has(item.envelope.event_id)) continue;
+                seen.add(item.envelope.event_id);
+                uniqueIncoming.push(item);
+              }
+              const merged = [...uniqueIncoming, ...base].sort(
+                (a, b) => b.envelope.sequence - a.envelope.sequence,
+              );
               return {
                 key: streamKey,
                 events: merged.slice(0, pageSize),
@@ -1677,7 +1701,7 @@ function ConnectedTimelinePanel({
             className="control-button"
             data-testid="timeline-inline-open-detail"
             onPress={() => {
-              setInspectedEventId(activeInspectableItem.envelope.event_id);
+              openInspector(activeInspectableItem);
             }}
           >
             {t("m321.timeline.openFullDetail")}

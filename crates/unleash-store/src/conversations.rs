@@ -846,7 +846,7 @@ impl UnleashStore {
         let command_digest = compute_request_command_digest("SendHumanMessage", &req)?;
         let config = self.config().clone();
         self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now_ms| {
-            tx_send_human_message(tx, &config, now_ms, &req, command_digest, policy, None)
+            tx_send_human_message_default(tx, &config, now_ms, &req, command_digest, policy)
         })
     }
 
@@ -878,7 +878,7 @@ impl UnleashStore {
         let command_digest = compute_request_command_digest("ReviseGoal", &req)?;
         let config = self.config().clone();
         self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now_ms| {
-            tx_revise_goal(tx, &config, now_ms, &req, command_digest, policy)
+            tx_revise_goal(tx, &config, now_ms, &req, command_digest, policy, None)
         })
     }
 
@@ -913,7 +913,7 @@ impl UnleashStore {
         let command_digest = compute_request_command_digest("ReviseMission", &req)?;
         let config = self.config().clone();
         self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now_ms| {
-            tx_revise_mission(tx, &config, now_ms, &req, command_digest, policy)
+            tx_revise_mission(tx, &config, now_ms, &req, (command_digest, None), policy)
         })
     }
 
@@ -1108,7 +1108,7 @@ pub(crate) fn tx_send_human_message(
     req: &SendHumanMessageRequest,
     command_digest: Sha256Digest,
     policy: &dyn crate::decisions::DecisionProgressPolicyPort,
-    assistant: Option<&crate::conversation_turns::PreparedConversationTurn>,
+    options: SendHumanMessageTxOptions<'_>,
 ) -> Result<SendHumanMessageResult, StoreError> {
     if let Some(receipt) = check_command_replay_tx(
         tx,
@@ -1198,7 +1198,7 @@ pub(crate) fn tx_send_human_message(
     };
 
     let (conversation_id, new_revision, persistent_project_id) =
-        upsert_conversation_tx(tx, config, now_ms, req, effective_project_id)?;
+        upsert_conversation_with_options(tx, config, now_ms, req, effective_project_id, options)?;
 
     let candidate_processing = req.recipient_agent_id.is_some()
         || matches!(
@@ -1300,7 +1300,7 @@ pub(crate) fn tx_send_human_message(
         replayed: false,
         extra_event_cursors,
     };
-    if let Some(prepared) = assistant {
+    if let Some(prepared) = options.assistant {
         crate::conversation_turns::preparation::insert_turn(
             tx, config, now_ms, req, &result, prepared,
         )?;
@@ -1355,7 +1355,7 @@ fn upsert_conversation_tx(
     config: &StoreConfig,
     now_ms: TimestampMs,
     req: &SendHumanMessageRequest,
-    effective_project_id: Option<ProjectId>,
+    (effective_project_id, expected_revision): (Option<ProjectId>, Option<Revision>),
 ) -> Result<(Uuid, Revision, Option<ProjectId>), StoreError> {
     let conv_id = req
         .conversation_id
@@ -1377,7 +1377,7 @@ fn upsert_conversation_tx(
     if let Some(recipient) = req.recipient_agent_id {
         participants.insert(recipient.to_string());
     }
-
+    check_conversation_expected_revision(existing.as_ref(), expected_revision, req.command_id)?;
     if let Some(conv) = existing {
         if conv.state == "archived" {
             return Err(StoreError::ContractViolation {
@@ -1461,6 +1461,7 @@ fn tx_revise_goal(
     req: &ReviseGoalRequest,
     command_digest: Sha256Digest,
     policy: &dyn crate::decisions::DecisionProgressPolicyPort,
+    meta: Option<&GoalRevisionMetadata>,
 ) -> Result<ReviseGoalResult, StoreError> {
     if let Some(receipt) = check_command_replay_tx(
         tx,
@@ -1497,12 +1498,11 @@ fn tx_revise_goal(
             project_id: Some(project_id),
             new_revision: next_rev,
             event_type: "GoalRevised",
-            event_payload: json!({
-                "goal_id": req.goal_id,
-                "completion_policy": next_policy.as_str(),
-                "state": next_state,
-                "reason": req.reason,
-            }),
+            // M338-E-MOTEUR-002 : inclut title, criteria, constraints et priority si fournis.
+            // Préserve l'ancrage exact des requêtes SQL de lecture suivantes.
+            // Les champs optionnels absents ne sont pas écrits dans le payload d'événement.
+            // Les champs existants (goal_id, completion_policy, state, reason) restent inchangés.
+            event_payload: build_goal_revised_payload(req, next_policy, &next_state, meta),
             sensitivity: Sensitivity::Project,
             receipt_state: ReceiptState::Completed,
             result_ref: Some(format!("goal:{}", req.goal_id)),
@@ -1613,7 +1613,7 @@ fn tx_revise_mission(
     config: &StoreConfig,
     now_ms: TimestampMs,
     req: &ReviseMissionRequest,
-    command_digest: Sha256Digest,
+    digest_meta: (Sha256Digest, Option<&MissionRevisionMetadata>),
     policy: &dyn crate::decisions::DecisionProgressPolicyPort,
 ) -> Result<ReviseMissionResult, StoreError> {
     if let Some(receipt) = check_command_replay_tx(
@@ -1621,7 +1621,7 @@ fn tx_revise_mission(
         &req.actor_id,
         req.command_id,
         req.authority_generation,
-        command_digest,
+        digest_meta.0,
     )? {
         let mission = read_mission_conn(tx, req.mission_id)?;
         return Ok(ReviseMissionResult {
@@ -1721,7 +1721,7 @@ fn tx_revise_mission(
         tx,
         config,
         now_ms,
-        command_digest,
+        digest_meta.0,
         TxCommandMeta {
             actor_id: &req.actor_id,
             command_id: req.command_id,
@@ -1733,14 +1733,14 @@ fn tx_revise_mission(
             project_id: Some(current.project_id),
             new_revision: next_rev,
             event_type: "MissionRevised",
-            event_payload: json!({
-                "mission_id": req.mission_id,
-                "goal_id": next_goal_id,
-                "completion_policy": next_policy.as_str(),
-                "leader_agent_id": next_leader,
-                "worktree_id": next_worktree,
-                "reason": req.reason,
-            }),
+            event_payload: build_mission_revised_payload(
+                req,
+                next_goal_id,
+                next_policy,
+                next_leader,
+                next_worktree,
+                digest_meta.1,
+            ),
             sensitivity: Sensitivity::Project,
             receipt_state: ReceiptState::Completed,
             result_ref: Some(format!("mission:{}", req.mission_id)),
@@ -3418,6 +3418,326 @@ fn replayed_conversation_snapshot(
     conversation.updated_at_ms = message.created_at_ms;
     conversation.last_message_preview = message.body_text.chars().take(160).collect();
     Ok(conversation)
+}
+
+fn upsert_conversation_with_options(
+    tx: &Transaction<'_>,
+    config: &StoreConfig,
+    now_ms: TimestampMs,
+    req: &SendHumanMessageRequest,
+    effective_project_id: Option<ProjectId>,
+    options: SendHumanMessageTxOptions<'_>,
+) -> Result<(Uuid, Revision, Option<ProjectId>), StoreError> {
+    upsert_conversation_tx(
+        tx,
+        config,
+        now_ms,
+        req,
+        (effective_project_id, options.expected_revision),
+    )
+}
+
+fn tx_send_human_message_default(
+    tx: &Transaction<'_>,
+    config: &StoreConfig,
+    now_ms: TimestampMs,
+    req: &SendHumanMessageRequest,
+    command_digest: Sha256Digest,
+    policy: &dyn crate::decisions::DecisionProgressPolicyPort,
+) -> Result<SendHumanMessageResult, StoreError> {
+    tx_send_human_message(
+        tx,
+        config,
+        now_ms,
+        req,
+        command_digest,
+        policy,
+        SendHumanMessageTxOptions::default(),
+    )
+}
+
+/// Options transactionnelles internes pour `tx_send_human_message`.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct SendHumanMessageTxOptions<'a> {
+    pub(crate) assistant: Option<&'a crate::conversation_turns::PreparedConversationTurn>,
+    pub(crate) expected_revision: Option<Revision>,
+}
+
+/// Champs documentés complémentaires pour `ReviseGoal` (`M338-UNL-E-MOTEUR-002`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoalRevisionMetadata {
+    /// Nouveau titre éventuel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Critères mis à jour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criteria: Option<Vec<String>>,
+    /// Contraintes mises à jour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraints: Option<Vec<String>>,
+    /// Priorité mise à jour (`1..=10`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+}
+
+impl GoalRevisionMetadata {
+    fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.criteria.is_none()
+            && self.constraints.is_none()
+            && self.priority.is_none()
+    }
+}
+
+/// Champs documentés complémentaires pour `ReviseMission` (`M338-UNL-E-MOTEUR-003`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissionRevisionMetadata {
+    /// Nouveau titre éventuel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Mandat révisé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mandate: Option<String>,
+    /// Dépendances déclarées.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<Vec<String>>,
+}
+
+impl MissionRevisionMetadata {
+    fn is_empty(&self) -> bool {
+        self.title.is_none() && self.mandate.is_none() && self.dependencies.is_none()
+    }
+}
+
+impl UnleashStore {
+    /// Variante de [`Self::send_human_message_with`] vérifiant atomiquement `expected_revision`
+    /// dans la transaction writer `SQLite` après le contrôle d'idempotence (`M338-UNL-E-MOTEUR-004`).
+    ///
+    /// # Errors
+    /// Retourne [`StoreError::RevisionConflict`] si la révision courante de la conversation
+    /// diverge de `expected_revision`, ainsi que les erreurs de [`Self::send_human_message_with`].
+    pub fn send_human_message_with_revision(
+        &self,
+        req: SendHumanMessageRequest,
+        expected_revision: Option<Revision>,
+        policy: &'static dyn crate::decisions::DecisionProgressPolicyPort,
+    ) -> Result<SendHumanMessageResult, StoreError> {
+        if req.body_text.trim().is_empty() || req.subject_id.trim().is_empty() {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "SendHumanMessage exige body_text et subject_id non vides".to_owned(),
+            });
+        }
+        let command_digest = compute_request_command_digest("SendHumanMessage", &req)?;
+        let config = self.config().clone();
+        self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now_ms| {
+            tx_send_human_message(
+                tx,
+                &config,
+                now_ms,
+                &req,
+                command_digest,
+                policy,
+                SendHumanMessageTxOptions {
+                    assistant: None,
+                    expected_revision,
+                },
+            )
+        })
+    }
+
+    /// Variante de [`Self::revise_goal_with`] enregistrant les métadonnées documentées
+    /// (`title`, `criteria`, `constraints`, `priority`) dans `GoalRevised`.
+    ///
+    /// # Errors
+    /// Retourne [`StoreError::InvalidArgument`] si un champ fourni est invalide, ainsi que les
+    /// erreurs de [`Self::revise_goal_with`].
+    pub fn revise_goal_with_metadata(
+        &self,
+        req: ReviseGoalRequest,
+        meta: GoalRevisionMetadata,
+        policy: &'static dyn crate::decisions::DecisionProgressPolicyPort,
+    ) -> Result<ReviseGoalResult, StoreError> {
+        if req.reason.trim().is_empty() {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "ReviseGoal exige un reason non vide".to_owned(),
+            });
+        }
+        if meta.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "ReviseGoal : title ne peut pas être vide".to_owned(),
+            });
+        }
+        if let Some(p) = meta.priority
+            && !(1..=10).contains(&p)
+        {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "ReviseGoal : priority doit être comprise entre 1 et 10".to_owned(),
+            });
+        }
+        let command_digest = if meta.is_empty() {
+            compute_request_command_digest("ReviseGoal", &req)?
+        } else {
+            canonical_sha256(&json!({
+                "command_type": "ReviseGoal",
+                "request": &req,
+                "metadata": &meta,
+            }))?
+        };
+        let config = self.config().clone();
+        self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now_ms| {
+            tx_revise_goal(
+                tx,
+                &config,
+                now_ms,
+                &req,
+                command_digest,
+                policy,
+                Some(&meta),
+            )
+        })
+    }
+
+    /// Variante de [`Self::revise_mission_with`] enregistrant les métadonnées documentées
+    /// (`title`, `mandate`, `dependencies`) dans `MissionRevised`.
+    ///
+    /// # Errors
+    /// Retourne [`StoreError::InvalidArgument`] si un champ fourni est invalide, ainsi que les
+    /// erreurs de [`Self::revise_mission_with`].
+    pub fn revise_mission_with_metadata(
+        &self,
+        req: ReviseMissionRequest,
+        meta: MissionRevisionMetadata,
+        policy: &'static dyn crate::decisions::DecisionProgressPolicyPort,
+    ) -> Result<ReviseMissionResult, StoreError> {
+        if req.reason.trim().is_empty() {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "ReviseMission exige un reason non vide".to_owned(),
+            });
+        }
+        if meta.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "ReviseMission : title ne peut pas être vide".to_owned(),
+            });
+        }
+        if meta.mandate.as_deref().is_some_and(|m| m.trim().is_empty()) {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "ReviseMission : mandate ne peut pas être vide".to_owned(),
+            });
+        }
+        if meta
+            .dependencies
+            .as_ref()
+            .is_some_and(|deps| deps.iter().any(|d| d.trim().is_empty()))
+        {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "ReviseMission : dependencies ne peut contenir d'entrée vide".to_owned(),
+            });
+        }
+        let command_digest = if meta.is_empty() {
+            compute_request_command_digest("ReviseMission", &req)?
+        } else {
+            canonical_sha256(&json!({
+                "command_type": "ReviseMission",
+                "request": &req,
+                "metadata": &meta,
+            }))?
+        };
+        let config = self.config().clone();
+        self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now_ms| {
+            tx_revise_mission(
+                tx,
+                &config,
+                now_ms,
+                &req,
+                (command_digest, Some(&meta)),
+                policy,
+            )
+        })
+    }
+}
+
+fn check_conversation_expected_revision(
+    existing: Option<&ConversationRecord>,
+    expected_revision: Option<Revision>,
+    command_id: CommandId,
+) -> Result<(), StoreError> {
+    let Some(expected) = expected_revision else {
+        return Ok(());
+    };
+    let current = existing.map_or(Revision::INITIAL, |conv| conv.revision);
+    if current != expected {
+        return Err(StoreError::RevisionConflict {
+            current_revision: current,
+            expected_revision: expected,
+            command_id: Some(command_id),
+        });
+    }
+    Ok(())
+}
+
+fn build_goal_revised_payload(
+    req: &ReviseGoalRequest,
+    next_policy: CompletionPolicy,
+    next_state: &str,
+    meta: Option<&GoalRevisionMetadata>,
+) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("goal_id".to_owned(), json!(req.goal_id));
+    map.insert("completion_policy".to_owned(), json!(next_policy.as_str()));
+    map.insert("state".to_owned(), json!(next_state));
+    map.insert("reason".to_owned(), json!(req.reason));
+    if let Some(meta) = meta {
+        if let Some(ref title) = meta.title {
+            map.insert("title".to_owned(), json!(title));
+        }
+        if let Some(ref criteria) = meta.criteria {
+            map.insert("criteria".to_owned(), json!(criteria));
+        }
+        if let Some(ref constraints) = meta.constraints {
+            map.insert("constraints".to_owned(), json!(constraints));
+        }
+        if let Some(priority) = meta.priority {
+            map.insert("priority".to_owned(), json!(priority));
+        }
+    }
+    Value::Object(map)
+}
+
+fn build_mission_revised_payload(
+    req: &ReviseMissionRequest,
+    next_goal_id: Option<GoalId>,
+    next_policy: CompletionPolicy,
+    next_leader: Option<AgentId>,
+    next_worktree: Option<WorktreeId>,
+    meta: Option<&MissionRevisionMetadata>,
+) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("mission_id".to_owned(), json!(req.mission_id));
+    map.insert("goal_id".to_owned(), json!(next_goal_id));
+    map.insert("completion_policy".to_owned(), json!(next_policy.as_str()));
+    map.insert("leader_agent_id".to_owned(), json!(next_leader));
+    map.insert("worktree_id".to_owned(), json!(next_worktree));
+    map.insert("reason".to_owned(), json!(req.reason));
+    if let Some(meta) = meta {
+        if let Some(ref title) = meta.title {
+            map.insert("title".to_owned(), json!(title));
+        }
+        if let Some(ref mandate) = meta.mandate {
+            map.insert("mandate".to_owned(), json!(mandate));
+        }
+        if let Some(ref dependencies) = meta.dependencies {
+            map.insert("dependencies".to_owned(), json!(dependencies));
+        }
+    }
+    Value::Object(map)
 }
 
 #[cfg(test)]

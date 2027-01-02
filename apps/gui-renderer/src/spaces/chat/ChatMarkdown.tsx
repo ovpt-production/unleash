@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { OvptTable } from "../../components/ovpt-ui/OvptTable";
 import { Skeleton } from "../../components/Skeleton";
@@ -21,15 +21,37 @@ export function CopyText({
   label?: string;
 }) {
   useI18n();
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    readonly text: string;
+    readonly message: string;
+  } | null>(null);
+  const latestTextRef = useRef(text);
+  latestTextRef.current = text;
+
+  useEffect(() => {
+    setFeedback((prev) => (prev && prev.text !== text ? null : prev));
+  }, [text]);
+
   async function copy() {
+    const targetText = text;
     try {
-      await navigator.clipboard.writeText(text);
-      setFeedback(t("ui.components.VersionBadge.copie_b3ae01"));
+      await navigator.clipboard.writeText(targetText);
+      if (latestTextRef.current === targetText) {
+        setFeedback({
+          text: targetText,
+          message: t("ui.components.VersionBadge.copie_b3ae01"),
+        });
+      }
     } catch {
-      setFeedback(t("ui.spaces.chat.ChatMarkdown.copie_indisponible_selection_e98ded"));
+      if (latestTextRef.current === targetText) {
+        setFeedback({
+          text: targetText,
+          message: t("ui.spaces.chat.ChatMarkdown.copie_indisponible_selection_e98ded"),
+        });
+      }
     }
   }
+  const visibleFeedback = feedback?.text === text ? feedback.message : null;
   return (
     <span className="chat-copy-control">
       <Button
@@ -41,9 +63,9 @@ export function CopyText({
       >
         {label}
       </Button>
-      {feedback ? (
+      {visibleFeedback ? (
         <span role="status" data-testid="chat-markdown-alert-item-l42">
-          {feedback}
+          {visibleFeedback}
         </span>
       ) : null}
     </span>

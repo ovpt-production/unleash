@@ -125,6 +125,9 @@ export function MissionDependencies({
   >(() => new Map());
   const [failedPeers, setFailedPeers] = useState<ReadonlySet<string>>(() => new Set());
   const inFlightPeersRef = useRef<Set<string>>(new Set());
+  const peerQueueRef = useRef<string[]>([]);
+  const activePeerWorkersRef = useRef(0);
+  const peerSessionRef = useRef(0);
 
   const page = cursorHistory.length - 1;
   const currentCursors = cursorHistory[page] ?? { from: null, to: null };
@@ -143,9 +146,7 @@ export function MissionDependencies({
     const onPopState = (): void => {
       const nextDep = readUrlSearchParam("missionDependency") ?? "";
       setSelectedId(nextDep);
-      if (nextDep || readUrlSearchParam("missionDependencies") === "1") {
-        setOpened(true);
-      }
+      setOpened(Boolean(nextDep) || readUrlSearchParam("missionDependencies") === "1");
       const nextFrom = readUrlSearchParam("missionDepFrom");
       const nextTo = readUrlSearchParam("missionDepTo");
       if (nextFrom || nextTo) {
@@ -248,8 +249,11 @@ export function MissionDependencies({
       return null;
     }
     const row = directDepRead.data;
-    return row.source === mission.id || row.destination === mission.id ? row : null;
-  }, [directDepRead, directDepRequest, mission.id]);
+    return row.id === selectedId.trim() &&
+      (row.source === mission.id || row.destination === mission.id)
+      ? row
+      : null;
+  }, [directDepRead, directDepRequest, mission.id, selectedId]);
 
   const selected = selectedInPage ?? directSelected ?? undefined;
 
@@ -274,68 +278,95 @@ export function MissionDependencies({
     return [...ids];
   }, [directSelected, failedPeers, knownMissions, mission.id, resolvedPeers, rows]);
 
+  // Distingue la durée de vie du lot de lectures (repli / changement de cible) des résultats accumulés.
+  useEffect(() => {
+    const inFlightPeers = inFlightPeersRef.current;
+    const queue = peerQueueRef.current;
+    return () => {
+      peerSessionRef.current += 1;
+      inFlightPeers.clear();
+      queue.length = 0;
+      activePeerWorkersRef.current = 0;
+    };
+  }, [mission.id, mission.projectId, opened, transport]);
+
   useEffect(() => {
     if (!opened || missingPeerIds.length === 0) {
       return;
     }
-    let cancelled = false;
-    const isCancelled = (): boolean => cancelled;
+    const session = peerSessionRef.current;
     const inFlightPeers = inFlightPeersRef.current;
-    const queue = [...missingPeerIds];
-    const startedHere = new Set<string>();
-    for (const peerId of queue) {
-      inFlightPeers.add(peerId);
-      startedHere.add(peerId);
+    const queue = peerQueueRef.current;
+    for (const peerId of missingPeerIds) {
+      if (!inFlightPeers.has(peerId)) {
+        inFlightPeers.add(peerId);
+        queue.push(peerId);
+      }
     }
 
     const runWorker = async () => {
-      while (!isCancelled() && queue.length > 0) {
-        const peerId = queue.shift();
-        if (!peerId) break;
-        try {
-          const response = await transport.executeQuery("GetMission", {
-            project_id: mission.projectId,
-            payload: { mission_id: peerId },
-          });
-          inFlightPeers.delete(peerId);
-          startedHere.delete(peerId);
-          if (isCancelled()) continue;
-          const rec = asOptionalRecord(response.result);
-          const rawTitle = rec ? readString(rec, "title", "").trim() : "";
-          const title =
-            rawTitle && rawTitle !== peerId && !isValidUuid(rawTitle)
-              ? rawTitle
-              : t("ui.spaces.MissionDependencies.mission_liee_50cd39");
-          const state = rec ? readString(rec, "state", "unknown") : "unknown";
-          setResolvedPeers((prev) => {
-            const next = new Map(prev);
-            next.set(peerId, { title, state });
-            return next;
-          });
-        } catch {
-          inFlightPeers.delete(peerId);
-          startedHere.delete(peerId);
-          if (isCancelled()) continue;
-          setFailedPeers((prev) => {
-            const next = new Set(prev);
-            next.add(peerId);
-            return next;
-          });
+      try {
+        while (peerSessionRef.current === session && queue.length > 0) {
+          const peerId = queue.shift();
+          if (!peerId) break;
+          try {
+            const response = await transport.executeQuery("GetMission", {
+              project_id: mission.projectId,
+              payload: { mission_id: peerId },
+            });
+            if (peerSessionRef.current !== session) return;
+            inFlightPeers.delete(peerId);
+            const rec = asOptionalRecord(response.result);
+            const returnedMissionId = rec ? readOptionalString(rec, "mission_id") : null;
+            const returnedProjectId = rec ? readOptionalString(rec, "project_id") : null;
+            if (
+              rec &&
+              (returnedMissionId !== peerId ||
+                (returnedProjectId !== null &&
+                  mission.projectId &&
+                  returnedProjectId !== mission.projectId))
+            ) {
+              setFailedPeers((prev) => {
+                const next = new Set(prev);
+                next.add(peerId);
+                return next;
+              });
+              continue;
+            }
+            const rawTitle = rec ? readString(rec, "title", "").trim() : "";
+            const title =
+              rawTitle && rawTitle !== peerId && !isValidUuid(rawTitle)
+                ? rawTitle
+                : t("ui.spaces.MissionDependencies.mission_liee_50cd39");
+            const state = rec ? readString(rec, "state", "unknown") : "unknown";
+            setResolvedPeers((prev) => {
+              const next = new Map(prev);
+              next.set(peerId, { title, state });
+              return next;
+            });
+          } catch {
+            if (peerSessionRef.current !== session) return;
+            inFlightPeers.delete(peerId);
+            setFailedPeers((prev) => {
+              const next = new Set(prev);
+              next.add(peerId);
+              return next;
+            });
+          }
+        }
+      } finally {
+        if (peerSessionRef.current === session) {
+          activePeerWorkersRef.current = Math.max(0, activePeerWorkersRef.current - 1);
         }
       }
     };
 
-    const workerCount = Math.min(MAX_PEER_CONCURRENCY, queue.length);
+    const availableSlots = MAX_PEER_CONCURRENCY - activePeerWorkersRef.current;
+    const workerCount = Math.min(availableSlots, queue.length);
     for (let index = 0; index < workerCount; index += 1) {
+      activePeerWorkersRef.current += 1;
       void runWorker();
     }
-
-    return () => {
-      cancelled = true;
-      for (const peerId of startedHere) {
-        inFlightPeers.delete(peerId);
-      }
-    };
   }, [mission.projectId, missingPeerIds, opened, transport]);
 
   const otherMissionId = selected

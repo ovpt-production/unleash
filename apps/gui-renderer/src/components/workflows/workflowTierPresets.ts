@@ -1014,8 +1014,16 @@ export function parseImportedWorkflowJson(
   try {
     parsed = JSON.parse(trimmed);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Syntaxe JSON invalide";
-    return { ok: false, error: `JSON invalide : ${message}` };
+    const message =
+      err instanceof Error
+        ? err.message
+        : t("ui.components.workflows.workflowTierPresets.syntaxe_json_invalide");
+    return {
+      ok: false,
+      error: t("ui.components.workflows.workflowTierPresets.json_invalide_detail", {
+        p0: message,
+      }),
+    };
   }
   const rec = asOptionalRecord(parsed);
   if (!rec) {
@@ -1028,15 +1036,21 @@ export function parseImportedWorkflowJson(
   if (!schema || !schema.startsWith("unleash.workflow.")) {
     return {
       ok: false,
-      error: "Champ `schema_version` attendu (ex. `unleash.workflow.v1.2`).",
+      error: t("ui.components.workflows.workflowTierPresets.champ_schema_version_attendu"),
     };
   }
   if (!readOptionalString(rec, "workflow_id")) {
-    return { ok: false, error: "Champ `workflow_id` requis." };
+    return {
+      ok: false,
+      error: t("ui.components.workflows.workflowTierPresets.champ_workflow_id_requis"),
+    };
   }
   const body = asOptionalRecord(rec.body);
   if (!body || !readOptionalString(body, "kind")) {
-    return { ok: false, error: "Champ `body.kind` requis pour le graphe du workflow." };
+    return {
+      ok: false,
+      error: t("ui.components.workflows.workflowTierPresets.champ_body_kind_requis"),
+    };
   }
   if (!asOptionalRecord(rec.completion)) {
     return {

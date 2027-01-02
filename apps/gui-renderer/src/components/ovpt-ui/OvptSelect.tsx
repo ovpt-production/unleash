@@ -61,8 +61,16 @@ export function OvptSelect<TValue extends string = string>({
     );
   }, [options, query, searchable]);
 
+  const isOpen = open && !disabled;
+
   useEffect(() => {
-    if (!open) {
+    if (disabled && open) {
+      setOpen(false);
+    }
+  }, [disabled, open]);
+
+  useEffect(() => {
+    if (!isOpen) {
       setQuery("");
       setActiveIndex(-1);
       return;
@@ -75,10 +83,10 @@ export function OvptSelect<TValue extends string = string>({
         searchRef.current?.focus();
       });
     }
-  }, [open, searchable, value, filteredOptions]);
+  }, [isOpen, searchable, value, filteredOptions]);
 
   useEffect(() => {
-    if (!open) {
+    if (!isOpen) {
       return;
     }
     function handleOutsidePointer(event: MouseEvent) {
@@ -87,14 +95,22 @@ export function OvptSelect<TValue extends string = string>({
         setOpen(false);
       }
     }
+    function handleOutsideFocus(event: FocusEvent) {
+      const target = event.target;
+      if (rootRef.current && target instanceof Node && !rootRef.current.contains(target)) {
+        setOpen(false);
+      }
+    }
     document.addEventListener("mousedown", handleOutsidePointer);
+    document.addEventListener("focusin", handleOutsideFocus);
     return () => {
       document.removeEventListener("mousedown", handleOutsidePointer);
+      document.removeEventListener("focusin", handleOutsideFocus);
     };
-  }, [open]);
+  }, [isOpen]);
 
   function selectOption(opt: OvptSelectOption<TValue>) {
-    if (opt.disabled) {
+    if (disabled || opt.disabled) {
       return;
     }
     onChange(opt.value);
@@ -122,7 +138,7 @@ export function OvptSelect<TValue extends string = string>({
       return;
     }
     if (event.key === "Escape") {
-      if (open) {
+      if (isOpen) {
         event.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();
@@ -131,7 +147,7 @@ export function OvptSelect<TValue extends string = string>({
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (!open) {
+      if (!isOpen) {
         setOpen(true);
       } else {
         moveActive(1);
@@ -140,14 +156,14 @@ export function OvptSelect<TValue extends string = string>({
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (!open) {
+      if (!isOpen) {
         setOpen(true);
       } else {
         moveActive(-1);
       }
       return;
     }
-    if (event.key === "Home" && open) {
+    if (event.key === "Home" && isOpen) {
       event.preventDefault();
       const firstIdx = filteredOptions.findIndex((opt) => !opt.disabled);
       if (firstIdx >= 0) {
@@ -155,7 +171,7 @@ export function OvptSelect<TValue extends string = string>({
       }
       return;
     }
-    if (event.key === "End" && open) {
+    if (event.key === "End" && isOpen) {
       event.preventDefault();
       for (let i = filteredOptions.length - 1; i >= 0; i -= 1) {
         const candidate = filteredOptions.at(i);
@@ -166,7 +182,7 @@ export function OvptSelect<TValue extends string = string>({
       }
       return;
     }
-    if (event.key === "Enter" && open && activeIndex >= 0) {
+    if (event.key === "Enter" && isOpen && activeIndex >= 0) {
       const current = filteredOptions.at(activeIndex);
       if (current && !current.disabled) {
         event.preventDefault();
@@ -177,20 +193,26 @@ export function OvptSelect<TValue extends string = string>({
 
   const activeOption = activeIndex >= 0 ? filteredOptions.at(activeIndex) : undefined;
   const activeDescendantId =
-    open && activeOption ? `${listboxId}-opt-${activeOption.value}` : undefined;
+    isOpen && activeOption ? `${listboxId}-opt-${activeOption.value}` : undefined;
 
   return (
     <div
       ref={rootRef}
       className={ovptCx("ovpt-ui-select", className)}
       data-testid={`${testId}-root`}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (isOpen && next instanceof Node && rootRef.current && !rootRef.current.contains(next)) {
+          setOpen(false);
+        }
+      }}
     >
       <button
         ref={triggerRef}
         type="button"
         role="combobox"
         aria-label={label}
-        aria-expanded={open}
+        aria-expanded={isOpen}
         aria-haspopup="listbox"
         aria-controls={listboxId}
         aria-activedescendant={activeDescendantId}
@@ -230,7 +252,7 @@ export function OvptSelect<TValue extends string = string>({
         </svg>
       </button>
 
-      {open ? (
+      {isOpen ? (
         <div className="ovpt-ui-select-popover" data-testid={`${testId}-popover`}>
           {searchable ? (
             <div className="ovpt-ui-select-search-wrap">

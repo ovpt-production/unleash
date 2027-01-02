@@ -25,17 +25,19 @@ import argparse
 import concurrent.futures
 import fnmatch
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import time
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 _TEST_ATTR_RE = re.compile(
-    r"^\s*#\[(?:cfg\((?:test|all\(test\b[^)]*\))\)|(?:tokio::)?test\b)"
+    r"^#\[\s*(?:cfg\(\s*(?:test|all\(\s*test\b[^)]*\))\s*\)|(?:tokio::)?test\b)"
 )
 
 
@@ -60,15 +62,97 @@ def resolve_llvm_tools_bin() -> Path:
     return llvm_bin
 
 
-def _tokenize_rust_delimiters(source_text: str) -> list[tuple[int, str]]:
-    """Lex Rust source to extract structural `{`, `}`, `;` with 1-based line numbers.
+def _skip_rust_non_code(source_text: str, i: int, line: int) -> tuple[int, int, bool]:
+    """Advance past a Rust comment, raw string, regular string, or char/byte literal."""
+    n = len(source_text)
+    ch = source_text[i]
+    # Line comment
+    if ch == "/" and i + 1 < n and source_text[i + 1] == "/":
+        i += 2
+        while i < n and source_text[i] != "\n":
+            i += 1
+        return i, line, True
+    # Nested block comment
+    if ch == "/" and i + 1 < n and source_text[i + 1] == "*":
+        depth = 1
+        i += 2
+        while i < n and depth > 0:
+            if source_text[i] == "\n":
+                line += 1
+                i += 1
+            elif source_text[i] == "/" and i + 1 < n and source_text[i + 1] == "*":
+                depth += 1
+                i += 2
+            elif source_text[i] == "*" and i + 1 < n and source_text[i + 1] == "/":
+                depth -= 1
+                i += 2
+            else:
+                i += 1
+        return i, line, True
+    # Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+    raw_prefix = 0
+    prev_is_ident = i > 0 and (source_text[i - 1].isalnum() or source_text[i - 1] == "_")
+    if not prev_is_ident:
+        if ch == "r":
+            raw_prefix = 1
+        elif ch in ("b", "c") and i + 1 < n and source_text[i + 1] == "r":
+            raw_prefix = 2
+    if raw_prefix:
+        j = i + raw_prefix
+        hashes = 0
+        while j < n and source_text[j] == "#":
+            hashes += 1
+            j += 1
+        if j < n and source_text[j] == '"':
+            j += 1
+            end_marker = '"' + ("#" * hashes)
+            end_idx = source_text.find(end_marker, j)
+            if end_idx == -1:
+                line += source_text[j:].count("\n")
+                return n, line, True
+            line += source_text[j:end_idx].count("\n")
+            return end_idx + len(end_marker), line, True
+    # Regular string literal
+    if ch == '"':
+        i += 1
+        while i < n:
+            c = source_text[i]
+            if c == "\n":
+                line += 1
+                i += 1
+            elif c == "\\":
+                if i + 1 < n and source_text[i + 1] == "\n":
+                    line += 1
+                i += 2
+            elif c == '"':
+                i += 1
+                break
+            else:
+                i += 1
+        return i, line, True
+    # Char / byte literal (distinct from lifetimes `'a` / `'static`)
+    if ch == "'":
+        if i + 1 < n and source_text[i + 1] == "\\":
+            j = i + 2
+            while j < n and source_text[j] != "'" and source_text[j] != "\n":
+                j += 1
+            if j < n and source_text[j] == "'":
+                return j + 1, line, True
+        elif i + 2 < n and source_text[i + 1] != "\n" and source_text[i + 2] == "'":
+            return i + 3, line, True
+        return i + 1, line, True
+    return i, line, False
+
+
+def _tokenize_rust_structure(source_text: str) -> list[tuple[int, int, str, str]]:
+    """Lex Rust source into outer attributes (`#[...]`) and structural `{`, `}`, `;` tokens.
 
     Skips line comments (`//`), nested block comments (`/* ... */`), raw string
     literals (`r#"..."#`, `br#"..."#`, `cr#"..."#`), regular string literals
     (`"..."`), and char/byte literals (`'{'`, `'\''`) without confusing lifetimes
     like `'a` or `'static`.
     """
-    tokens: list[tuple[int, str]] = []
+    tokens: list[tuple[int, int, str, str]] = []
     n = len(source_text)
     i = 0
     line = 1
@@ -79,141 +163,84 @@ def _tokenize_rust_delimiters(source_text: str) -> list[tuple[int, str]]:
             line += 1
             i += 1
             continue
-        # Line comment
-        if ch == "/" and i + 1 < n and source_text[i + 1] == "/":
-            i += 2
-            while i < n and source_text[i] != "\n":
-                i += 1
+        next_i, next_line, skipped = _skip_rust_non_code(source_text, i, line)
+        if skipped:
+            i, line = next_i, next_line
             continue
-        # Nested block comment
-        if ch == "/" and i + 1 < n and source_text[i + 1] == "*":
-            depth = 1
+        # Outer attribute `#[...]`
+        if ch == "#" and i + 1 < n and source_text[i + 1] == "[":
+            attr_start_line = line
+            attr_start_idx = i
+            bracket_depth = 1
             i += 2
-            while i < n and depth > 0:
-                if source_text[i] == "\n":
+            while i < n and bracket_depth > 0:
+                ac = source_text[i]
+                if ac == "\n":
                     line += 1
                     i += 1
-                elif source_text[i] == "/" and i + 1 < n and source_text[i + 1] == "*":
-                    depth += 1
-                    i += 2
-                elif source_text[i] == "*" and i + 1 < n and source_text[i + 1] == "/":
-                    depth -= 1
-                    i += 2
-                else:
-                    i += 1
-            continue
-        # Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
-        raw_prefix = 0
-        prev_is_ident = i > 0 and (source_text[i - 1].isalnum() or source_text[i - 1] == "_")
-        if not prev_is_ident:
-            if ch == "r":
-                raw_prefix = 1
-            elif ch in ("b", "c") and i + 1 < n and source_text[i + 1] == "r":
-                raw_prefix = 2
-        if raw_prefix:
-            j = i + raw_prefix
-            hashes = 0
-            while j < n and source_text[j] == "#":
-                hashes += 1
-                j += 1
-            if j < n and source_text[j] == '"':
-                j += 1
-                end_marker = '"' + ("#" * hashes)
-                end_idx = source_text.find(end_marker, j)
-                if end_idx == -1:
-                    line += source_text[j:].count("\n")
-                    i = n
-                else:
-                    line += source_text[j:end_idx].count("\n")
-                    i = end_idx + len(end_marker)
-                continue
-        # Regular string literal
-        if ch == '"':
-            i += 1
-            while i < n:
-                c = source_text[i]
-                if c == "\n":
-                    line += 1
-                    i += 1
-                elif c == "\\":
-                    if i + 1 < n and source_text[i + 1] == "\n":
-                        line += 1
-                    i += 2
-                elif c == '"':
-                    i += 1
-                    break
-                else:
-                    i += 1
-            continue
-        # Char / byte literal (distinct from lifetimes `'a` / `'static`)
-        if ch == "'":
-            if i + 1 < n and source_text[i + 1] == "\\":
-                j = i + 2
-                while j < n and source_text[j] != "'" and source_text[j] != "\n":
-                    j += 1
-                if j < n and source_text[j] == "'":
-                    i = j + 1
                     continue
-            elif i + 2 < n and source_text[i + 1] != "\n" and source_text[i + 2] == "'":
-                i += 3
-                continue
-            i += 1
+                ni, nl, sk = _skip_rust_non_code(source_text, i, line)
+                if sk:
+                    i, line = ni, nl
+                    continue
+                if ac == "[":
+                    bracket_depth += 1
+                elif ac == "]":
+                    bracket_depth -= 1
+                i += 1
+            tokens.append((attr_start_line, line, "attr", source_text[attr_start_idx:i]))
             continue
         if ch in "{};":
-            tokens.append((line, ch))
+            tokens.append((line, line, "delim", ch))
         i += 1
     return tokens
 
 
+def _tokenize_rust_delimiters(source_text: str) -> list[tuple[int, str]]:
+    """Lex Rust source to extract structural `{`, `}`, `;` with 1-based line numbers."""
+    return [(sline, text) for sline, _, kind, text in _tokenize_rust_structure(source_text) if kind == "delim"]
+
+
 def compute_inline_test_lines(source_text: str) -> set[int]:
     """Return 1-based line numbers belonging to `#[cfg(test)]` or `#[test]` items."""
-    lines = source_text.splitlines()
-    tokens = _tokenize_rust_delimiters(source_text)
+    tokens = _tokenize_rust_structure(source_text)
     test_lines: set[int] = set()
-    n = len(lines)
     num_toks = len(tokens)
-    tok_idx = 0
-    i = 0
+    idx = 0
 
-    while i < n:
-        if _TEST_ATTR_RE.match(lines[i]):
-            start_line = i + 1
-            j = i
-            while j < n and (
-                lines[j].lstrip().startswith("#[")
-                or lines[j].lstrip().startswith("//")
-                or not lines[j].strip()
-            ):
-                j += 1
-            item_start_line = j + 1
-            while tok_idx < num_toks and tokens[tok_idx][0] < item_start_line:
-                tok_idx += 1
+    while idx < num_toks:
+        sline, eline, kind, text = tokens[idx]
+        if kind == "attr" and _TEST_ATTR_RE.match(text):
+            start_line = sline
+            end_line = eline
+            idx += 1
+            # Consume any stacked outer attributes attached to the same annotated item.
+            while idx < num_toks and tokens[idx][2] == "attr":
+                end_line = tokens[idx][1]
+                idx += 1
             brace_depth = 0
             seen_brace = False
-            end_line = item_start_line
-            k = tok_idx
-            while k < num_toks:
-                tline, tch = tokens[k]
-                if tch == "{":
-                    brace_depth += 1
-                    seen_brace = True
-                elif tch == "}":
-                    brace_depth -= 1
-                    if seen_brace and brace_depth <= 0:
-                        end_line = tline
-                        k += 1
+            while idx < num_toks:
+                _, t_eline, t_kind, t_text = tokens[idx]
+                if t_kind == "delim":
+                    if t_text == "{":
+                        brace_depth += 1
+                        seen_brace = True
+                    elif t_text == "}":
+                        brace_depth -= 1
+                        if seen_brace and brace_depth <= 0:
+                            end_line = t_eline
+                            idx += 1
+                            break
+                    elif t_text == ";" and not seen_brace:
+                        end_line = t_eline
+                        idx += 1
                         break
-                elif tch == ";" and not seen_brace:
-                    end_line = tline
-                    k += 1
-                    break
-                k += 1
+                idx += 1
             for ln in range(start_line, end_line + 1):
                 test_lines.add(ln)
-            tok_idx = k
-            i = max(end_line, j + 1)
         else:
-            i += 1
+            idx += 1
     return test_lines
 
 
@@ -342,6 +369,35 @@ def is_scoped_production_source(
     return True
 
 
+def _parse_counter_pair(
+    group_obj: Any,
+    *,
+    group_name: str,
+    rel_path: str,
+) -> tuple[int, int]:
+    """Validate and return `(covered, count)` for a coverage summary group."""
+    if group_obj is None:
+        return 0, 0
+    if not isinstance(group_obj, dict):
+        raise ValueError(f"Invalid {group_name} summary for {rel_path}: expected object.")
+    raw_cnt = group_obj.get("count", 0)
+    raw_cov = group_obj.get("covered", 0)
+    if isinstance(raw_cnt, bool) or not isinstance(raw_cnt, int):
+        raise ValueError(
+            f"Invalid {group_name}.count for {rel_path}: expected int, got {raw_cnt!r}"
+        )
+    if isinstance(raw_cov, bool) or not isinstance(raw_cov, int):
+        raise ValueError(
+            f"Invalid {group_name}.covered for {rel_path}: expected int, got {raw_cov!r}"
+        )
+    if raw_cnt < 0 or raw_cov < 0 or raw_cov > raw_cnt:
+        raise ValueError(
+            f"Inconsistent {group_name} counters for {rel_path}: "
+            f"covered={raw_cov}, count={raw_cnt} (expected 0 <= covered <= count)"
+        )
+    return raw_cov, raw_cnt
+
+
 def aggregate_llvm_cov_export(
     export_payload: dict[str, Any],
     *,
@@ -352,12 +408,18 @@ def aggregate_llvm_cov_export(
     documented_exclusions: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Filter an `llvm-cov export` JSON payload to strictly production-only Rust code."""
+    if not isinstance(export_payload, dict):
+        raise ValueError("Invalid llvm-cov export JSON: root must be a JSON object.")
     data_list = export_payload.get("data")
     if not isinstance(data_list, list) or not data_list:
         raise ValueError("Invalid llvm-cov export JSON: missing non-empty `data` array.")
-    files = data_list[0].get("files")
-    if not isinstance(files, list):
-        raise ValueError("Invalid llvm-cov export JSON: missing `data[0].files` array.")
+    files: list[Any] = []
+    for idx, section in enumerate(data_list):
+        if not isinstance(section, dict) or not isinstance(section.get("files"), list):
+            raise ValueError(
+                f"Invalid llvm-cov export JSON: missing `data[{idx}].files` array."
+            )
+        files.extend(section["files"])
 
     totals = {
         "regions": {"count": 0, "covered": 0, "notcovered": 0},
@@ -377,13 +439,16 @@ def aggregate_llvm_cov_export(
         for c in crates
     }
     per_file: list[dict[str, Any]] = []
-    seen_rel: set[str] = set()
+    seen_excluded: set[str] = set()
+    seen_metrics: dict[str, tuple[int, int, int, int, int, int]] = {}
     excluded_test_files = 0
     excluded_documented: list[dict[str, str]] = []
     excluded_by_glob: list[str] = []
     inline_test_files_trimmed = 0
 
     for entry in files:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid llvm-cov export JSON: file entry must be an object.")
         fn = entry.get("filename", "")
         rel = _normalize_rel_path(fn, repo_root)
         if not rel or not rel.endswith(".rs") or not rel.startswith("crates/"):
@@ -397,24 +462,23 @@ def aggregate_llvm_cov_export(
         if parts[2] != "src" or is_test_source_path(rel):
             excluded_test_files += 1
             continue
-        if rel in seen_rel:
-            continue
 
         if include_globs and not _matches_any(rel, include_globs):
             continue
 
+        if rel in seen_excluded:
+            continue
+
         doc_match = match_documented_exclusion(rel, documented_exclusions)
         if doc_match is not None:
-            seen_rel.add(rel)
+            seen_excluded.add(rel)
             excluded_documented.append(doc_match)
             continue
 
         if exclude_globs and _matches_any(rel, exclude_globs):
-            seen_rel.add(rel)
+            seen_excluded.add(rel)
             excluded_by_glob.append(rel)
             continue
-
-        seen_rel.add(rel)
 
         src_file = repo_root / rel
         excluded_lines: set[int] = set()
@@ -426,28 +490,51 @@ def aggregate_llvm_cov_export(
             except OSError:
                 excluded_lines = set()
 
+        summary_raw = entry.get("summary")
+        if summary_raw is not None and not isinstance(summary_raw, dict):
+            raise ValueError(f"Invalid summary for {rel}: expected object.")
+        summary = summary_raw or {}
+
         segments = entry.get("segments")
         if isinstance(segments, list) and segments:
             r_cov, r_cnt, l_cov, l_cnt = count_production_segments(segments, excluded_lines)
-            if excluded_lines:
-                inline_test_files_trimmed += 1
+            trimmed_inline = bool(excluded_lines)
         else:
-            summary = entry.get("summary", {})
-            rg = summary.get("regions", {})
-            ln = summary.get("lines", {})
-            r_cnt = int(rg.get("count", 0))
-            r_cov = int(rg.get("covered", 0))
-            l_cnt = int(ln.get("count", 0))
-            l_cov = int(ln.get("covered", 0))
+            r_cov, r_cnt = _parse_counter_pair(
+                summary.get("regions"), group_name="regions", rel_path=rel
+            )
+            l_cov, l_cnt = _parse_counter_pair(
+                summary.get("lines"), group_name="lines", rel_path=rel
+            )
+            trimmed_inline = False
 
-        r_miss = max(0, r_cnt - r_cov)
+        # Branch metrics must strictly come from real branch instrumentation counters,
+        # never copied from MIR region totals.
+        b_cov, b_cnt = _parse_counter_pair(
+            summary.get("branches"), group_name="branches", rel_path=rel
+        )
+
+        metrics_key = (r_cov, r_cnt, b_cov, b_cnt, l_cov, l_cnt)
+        if rel in seen_metrics:
+            if seen_metrics[rel] == metrics_key:
+                continue
+            raise ValueError(
+                f"Conflicting duplicate coverage measurements for {rel}: "
+                f"{seen_metrics[rel]} vs {metrics_key}"
+            )
+        seen_metrics[rel] = metrics_key
+        if trimmed_inline:
+            inline_test_files_trimmed += 1
+
+        r_miss = r_cnt - r_cov
+        b_miss = b_cnt - b_cov
 
         totals["regions"]["count"] += r_cnt
         totals["regions"]["covered"] += r_cov
         totals["regions"]["notcovered"] += r_miss
-        totals["branches"]["count"] += r_cnt
-        totals["branches"]["covered"] += r_cov
-        totals["branches"]["notcovered"] += r_miss
+        totals["branches"]["count"] += b_cnt
+        totals["branches"]["covered"] += b_cov
+        totals["branches"]["notcovered"] += b_miss
         totals["lines"]["count"] += l_cnt
         totals["lines"]["covered"] += l_cov
 
@@ -455,13 +542,14 @@ def aggregate_llvm_cov_export(
         c_row["files"] += 1
         c_row["regions_covered"] += r_cov
         c_row["regions_total"] += r_cnt
-        c_row["branches_covered"] += r_cov
-        c_row["branches_total"] += r_cnt
+        c_row["branches_covered"] += b_cov
+        c_row["branches_total"] += b_cnt
         c_row["lines_covered"] += l_cov
         c_row["lines_total"] += l_cnt
 
-        r_pct = round((100.0 * r_cov / r_cnt), 2) if r_cnt else 100.0
-        l_pct = round((100.0 * l_cov / l_cnt), 2) if l_cnt else 100.0
+        r_pct = round((100.0 * r_cov / r_cnt), 2) if r_cnt > 0 else None
+        b_pct = round((100.0 * b_cov / b_cnt), 2) if b_cnt > 0 else None
+        l_pct = round((100.0 * l_cov / l_cnt), 2) if l_cnt > 0 else None
 
         per_file.append(
             {
@@ -470,13 +558,14 @@ def aggregate_llvm_cov_export(
                 "regions_total": r_cnt,
                 "regions_missed": r_miss,
                 "region_pct": r_pct,
-                "branches_covered": r_cov,
-                "branches_total": r_cnt,
-                "branches_missed": r_miss,
-                "branch_pct": r_pct,
+                "branches_covered": b_cov,
+                "branches_total": b_cnt,
+                "branches_missed": b_miss,
+                "branch_pct": b_pct,
                 "lines_covered": l_cov,
                 "lines_total": l_cnt,
                 "line_pct": l_pct,
+                "measured": r_cnt > 0 or l_cnt > 0 or b_cnt > 0,
                 "inline_test_lines_excluded": len(excluded_lines),
             }
         )
@@ -485,21 +574,25 @@ def aggregate_llvm_cov_export(
         return round((100.0 * cov / tot), 2) if tot > 0 else 0.0
 
     for c_row in per_crate.values():
-        rp = _pct(c_row["regions_covered"], c_row["regions_total"])
-        c_row["region_pct"] = rp
-        c_row["branch_pct"] = rp
+        c_row["region_pct"] = _pct(c_row["regions_covered"], c_row["regions_total"])
+        c_row["branch_pct"] = _pct(c_row["branches_covered"], c_row["branches_total"])
         c_row["line_pct"] = _pct(c_row["lines_covered"], c_row["lines_total"])
 
     region_pct = _pct(totals["regions"]["covered"], totals["regions"]["count"])
     line_pct = _pct(totals["lines"]["covered"], totals["lines"]["count"])
+    b_total = totals["branches"]["count"]
+    branch_pct: float | None = (
+        round((100.0 * totals["branches"]["covered"] / b_total), 2) if b_total > 0 else None
+    )
 
     per_file.sort(key=lambda item: (-item["regions_missed"], item["path"]))
 
     return {
         "metric_basis": "llvm-mir-regions-prod-only",
+        "branch_measurement_available": b_total > 0,
         "inline_cfg_test_excluded": True,
         "files_counted": len(per_file),
-        "branch_coverage_pct": region_pct,
+        "branch_coverage_pct": branch_pct,
         "region_coverage_pct": region_pct,
         "line_coverage_pct": line_pct,
         "totals": totals,
@@ -512,48 +605,203 @@ def aggregate_llvm_cov_export(
     }
 
 
+def _validate_pct_value(label: str, value: Any, *, allow_none: bool) -> tuple[float | None, str | None]:
+    if value is None:
+        if allow_none:
+            return None, None
+        return None, f"{label} coverage unavailable (None)."
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None, f"{label} coverage percentage must be numeric, got {value!r}."
+    fval = float(value)
+    if not math.isfinite(fval) or fval < 0.0 or fval > 100.0:
+        return None, f"{label} coverage percentage is non-finite or out of bounds: {value!r}."
+    return fval, None
+
+
+def _exact_meets_floor(covered: int, total: int, floor: float) -> bool:
+    if total <= 0:
+        return False
+    return Fraction(covered * 100, total) >= Fraction(str(float(floor)))
+
+
+def _extract_ratchet_counts(container: dict[str, Any], cov_key: str, tot_key: str, label: str) -> tuple[int, int, str | None]:
+    raw_cov = container.get(cov_key)
+    raw_tot = container.get(tot_key)
+    if isinstance(raw_cov, bool) or not isinstance(raw_cov, int) or isinstance(raw_tot, bool) or not isinstance(raw_tot, int):
+        return 0, 0, f"{label} counters must be integers (covered={raw_cov!r}, total={raw_tot!r})."
+    if raw_tot < 0 or raw_cov < 0 or raw_cov > raw_tot:
+        return 0, 0, f"{label} counters out of bounds (covered={raw_cov}, total={raw_tot})."
+    return raw_cov, raw_tot, None
+
+
 def evaluate_ratchet(
     aggregated: dict[str, Any],
     *,
-    min_branch_pct: float,
-    min_line_pct: float,
+    min_branch_pct: float = 0.0,
+    min_line_pct: float = 0.0,
+    min_region_pct: float | None = None,
     per_crate_min_branch_pct: dict[str, float] | None = None,
+    per_crate_min_region_pct: dict[str, float] | None = None,
 ) -> tuple[bool, list[str]]:
     """Evaluate fail-closed ratchet thresholds on aggregated prod-only coverage results."""
     errors: list[str] = []
-    if aggregated.get("files_counted", 0) < 1:
+
+    for label, thr in (
+        ("min_branch_pct", min_branch_pct),
+        ("min_line_pct", min_line_pct),
+        *([] if min_region_pct is None else [("min_region_pct", min_region_pct)]),
+    ):
+        _, err = _validate_pct_value(label, thr, allow_none=False)
+        if err:
+            errors.append(err)
+
+    files_counted = aggregated.get("files_counted", 0)
+    if isinstance(files_counted, bool) or not isinstance(files_counted, int) or files_counted < 1:
         errors.append("Zero production Rust source files measured (invalid scope or empty build).")
-    r_total = int(
-        aggregated.get("totals", {})
-        .get("regions", aggregated.get("totals", {}).get("branches", {}))
-        .get("count", 0)
-    )
+
+    totals = aggregated.get("totals")
+    if not isinstance(totals, dict):
+        errors.append("Missing `totals` object in coverage report.")
+        return False, errors
+
+    regions_obj = totals.get("regions")
+    r_cov, r_total = 0, 0
+    if isinstance(regions_obj, dict):
+        r_cov, r_total, r_err = _extract_ratchet_counts(regions_obj, "covered", "count", "regions")
+        if r_err:
+            errors.append(r_err)
     if r_total < 1:
         errors.append(
             "Zero LLVM region instrumentation points found (ensure `-C instrument-coverage` is active)."
         )
-    branch_pct = float(aggregated.get("branch_coverage_pct", 0.0))
-    line_pct = float(aggregated.get("line_coverage_pct", 0.0))
-    if branch_pct + 1e-9 < min_branch_pct:
-        errors.append(
-            f"Backend prod-only region/branch coverage {branch_pct:.2f}% < ratchet threshold {min_branch_pct:.2f}%"
+
+    # Check MIR regions if a region threshold is specified.
+    if min_region_pct is not None:
+        reg_pct, reg_err = _validate_pct_value(
+            "Backend prod-only region", aggregated.get("region_coverage_pct"), allow_none=False
         )
-    if line_pct + 1e-9 < min_line_pct:
+        if reg_err:
+            errors.append(reg_err)
+        elif r_total >= 1 and not _exact_meets_floor(r_cov, r_total, min_region_pct):
+            errors.append(
+                f"Backend prod-only region coverage {reg_pct:.2f}% ({r_cov}/{r_total}) < ratchet threshold {min_region_pct:.2f}%"
+            )
+
+    # Check real LLVM branches (never aliased to regions).
+    branches_obj = totals.get("branches")
+    b_cov, b_total = 0, 0
+    if isinstance(branches_obj, dict):
+        b_cov, b_total, b_err = _extract_ratchet_counts(branches_obj, "covered", "count", "branches")
+        if b_err:
+            errors.append(b_err)
+    branch_pct, branch_pct_err = _validate_pct_value(
+        "Backend prod-only branch",
+        aggregated.get("branch_coverage_pct"),
+        allow_none=(min_branch_pct <= 0.0),
+    )
+    if branch_pct_err:
+        errors.append(branch_pct_err)
+    elif min_branch_pct > 0.0:
+        if b_total < 1:
+            errors.append(
+                f"Real LLVM branch instrumentation unavailable (0 branches); cannot satisfy threshold {min_branch_pct:.2f}%."
+            )
+        elif not _exact_meets_floor(b_cov, b_total, min_branch_pct):
+            errors.append(
+                f"Backend prod-only branch coverage {branch_pct:.2f}% ({b_cov}/{b_total}) < ratchet threshold {min_branch_pct:.2f}%"
+            )
+
+    # Check lines using exact integer ratio (avoiding rounding up to 100%).
+    lines_obj = totals.get("lines")
+    line_pct, line_pct_err = _validate_pct_value(
+        "Backend prod-only line", aggregated.get("line_coverage_pct"), allow_none=False
+    )
+    if line_pct_err:
+        errors.append(line_pct_err)
+    elif isinstance(lines_obj, dict):
+        l_cov, l_total, l_err = _extract_ratchet_counts(lines_obj, "covered", "count", "lines")
+        if l_err:
+            errors.append(l_err)
+        elif l_total < 1:
+            if min_line_pct > 0.0:
+                errors.append(
+                    f"Zero LLVM line instrumentation points found; cannot satisfy threshold {min_line_pct:.2f}%."
+                )
+        elif not _exact_meets_floor(l_cov, l_total, min_line_pct):
+            errors.append(
+                f"Backend prod-only line coverage {line_pct:.2f}% ({l_cov}/{l_total}) < ratchet threshold {min_line_pct:.2f}%"
+            )
+    elif line_pct is not None and line_pct < min_line_pct:
         errors.append(
             f"Backend prod-only line coverage {line_pct:.2f}% < ratchet threshold {min_line_pct:.2f}%"
         )
+
     if per_crate_min_branch_pct:
         per_crate = aggregated.get("per_crate", {})
         for crate, floor in sorted(per_crate_min_branch_pct.items()):
+            _, ferr = _validate_pct_value(f"Crate `{crate}` branch floor", floor, allow_none=False)
+            if ferr:
+                errors.append(ferr)
+                continue
             row = per_crate.get(crate)
-            if row is None or row.get("files", 0) == 0:
+            if not isinstance(row, dict) or row.get("files", 0) == 0:
                 errors.append(f"Crate `{crate}` missing from coverage report (floor {floor:.2f}%).")
                 continue
-            cpct = float(row.get("branch_pct", row.get("region_pct", 0.0)))
-            if cpct + 1e-9 < floor:
-                errors.append(
-                    f"Crate `{crate}` prod-only region/branch coverage {cpct:.2f}% < floor {floor:.2f}%"
-                )
+            cpct, cerr = _validate_pct_value(
+                f"Crate `{crate}` branch", row.get("branch_pct"), allow_none=(floor <= 0.0)
+            )
+            if cerr:
+                errors.append(cerr)
+                continue
+            cb_cov, cb_tot, cb_err = _extract_ratchet_counts(
+                row, "branches_covered", "branches_total", f"Crate `{crate}` branches"
+            )
+            if cb_err:
+                errors.append(cb_err)
+                continue
+            if floor > 0.0:
+                if cb_tot < 1:
+                    errors.append(
+                        f"Crate `{crate}` has no branch instrumentation points (floor {floor:.2f}%)."
+                    )
+                elif not _exact_meets_floor(cb_cov, cb_tot, floor):
+                    errors.append(
+                        f"Crate `{crate}` prod-only branch coverage {cpct:.2f}% ({cb_cov}/{cb_tot}) < floor {floor:.2f}%"
+                    )
+
+    if per_crate_min_region_pct:
+        per_crate = aggregated.get("per_crate", {})
+        for crate, floor in sorted(per_crate_min_region_pct.items()):
+            _, ferr = _validate_pct_value(f"Crate `{crate}` region floor", floor, allow_none=False)
+            if ferr:
+                errors.append(ferr)
+                continue
+            row = per_crate.get(crate)
+            if not isinstance(row, dict) or row.get("files", 0) == 0:
+                errors.append(f"Crate `{crate}` missing from coverage report (floor {floor:.2f}%).")
+                continue
+            cpct, cerr = _validate_pct_value(
+                f"Crate `{crate}` region", row.get("region_pct"), allow_none=(floor <= 0.0)
+            )
+            if cerr:
+                errors.append(cerr)
+                continue
+            cr_cov, cr_tot, cr_err = _extract_ratchet_counts(
+                row, "regions_covered", "regions_total", f"Crate `{crate}` regions"
+            )
+            if cr_err:
+                errors.append(cr_err)
+                continue
+            if floor > 0.0:
+                if cr_tot < 1:
+                    errors.append(
+                        f"Crate `{crate}` has no region instrumentation points (floor {floor:.2f}%)."
+                    )
+                elif not _exact_meets_floor(cr_cov, cr_tot, floor):
+                    errors.append(
+                        f"Crate `{crate}` prod-only region coverage {cpct:.2f}% ({cr_cov}/{cr_tot}) < floor {floor:.2f}%"
+                    )
+
     return len(errors) == 0, errors
 
 
@@ -855,20 +1103,28 @@ def main(argv: list[str] | None = None) -> int:
         reuse_export=args.reuse_export,
     )
 
-    min_branch = float(cfg.get("ratchet_backend_branch_pct", 80.0))
+    min_region_raw = cfg.get("ratchet_backend_region_pct")
+    min_region = float(min_region_raw) if min_region_raw is not None else None
+    min_branch = float(cfg.get("ratchet_backend_branch_pct", 0.0 if min_region is not None else 80.0))
     min_line = float(cfg.get("ratchet_backend_line_pct", 80.0))
     per_crate_floors = {
         str(k): float(v) for k, v in dict(cfg.get("per_crate_min_branch_pct", {})).items()
+    }
+    per_crate_region_floors = {
+        str(k): float(v) for k, v in dict(cfg.get("per_crate_min_region_pct", {})).items()
     }
 
     ok, errors = evaluate_ratchet(
         aggregated,
         min_branch_pct=min_branch,
         min_line_pct=min_line,
+        min_region_pct=min_region,
         per_crate_min_branch_pct=per_crate_floors or None,
+        per_crate_min_region_pct=per_crate_region_floors or None,
     )
     aggregated["ratchet"] = {
         "enforced": bool(args.enforce_ratchet),
+        "min_region_pct": min_region,
         "min_branch_pct": min_branch,
         "min_line_pct": min_line,
         "passed": ok,
@@ -891,12 +1147,19 @@ def main(argv: list[str] | None = None) -> int:
         )
     tr = aggregated["totals"]["regions"]
     tl = aggregated["totals"]["lines"]
+    tb = aggregated["totals"]["branches"]
+    branch_summary = (
+        f"{tb['covered']}/{tb['count']} ({aggregated['branch_coverage_pct']:.2f}%)"
+        if aggregated["branch_coverage_pct"] is not None
+        else "n/a"
+    )
     print(
         f"TOTAL ({aggregated['files_counted']} prod files, "
         f"{aggregated['inline_test_files_trimmed']} inline #[cfg(test)] trimmed, "
         f"{len(aggregated['excluded_documented'])} documented exclusions, "
         f"{aggregated['duration_seconds']}s): "
-        f"regions/branches={tr['covered']}/{tr['count']} ({aggregated['branch_coverage_pct']:.2f}%) | "
+        f"regions={tr['covered']}/{tr['count']} ({aggregated['region_coverage_pct']:.2f}%) | "
+        f"branches={branch_summary} | "
         f"lines={tl['covered']}/{tl['count']} ({aggregated['line_coverage_pct']:.2f}%)"
     )
 
@@ -916,8 +1179,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[RATCHET FAIL] {err}", file=sys.stderr)
         return 1
     if ok:
+        region_floor = min_region if min_region is not None else min_branch
         print(
-            f"[RATCHET PASS] prod-only regions/branches {aggregated['branch_coverage_pct']:.2f}% >= {min_branch:.2f}% "
+            f"[RATCHET PASS] prod-only regions {aggregated['region_coverage_pct']:.2f}% >= {region_floor:.2f}% "
             f"| lines {aggregated['line_coverage_pct']:.2f}% >= {min_line:.2f}%"
         )
     return 0

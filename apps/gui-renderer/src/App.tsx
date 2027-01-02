@@ -1146,7 +1146,10 @@ export function App({
     }
   }, [activeSpace]);
 
+  const lastAppliedThemeRef = useRef<ThemeMode | null>(null);
+
   useLayoutEffect(() => {
+    lastAppliedThemeRef.current = theme;
     document.documentElement.setAttribute("data-theme", theme);
     document.documentElement.dataset.themePreference = themePreference;
   }, [theme, themePreference]);
@@ -1212,8 +1215,17 @@ export function App({
       setThemePreference(snapshot.preference);
     });
     const themeAttrObserver = new MutationObserver(() => {
+      const prefAttr = document.documentElement.dataset.themePreference;
+      if (prefAttr === "system") {
+        setThemePreference((cur) => (cur === "system" ? cur : "system"));
+        return;
+      }
       const attr = document.documentElement.getAttribute("data-theme");
       if (attr === "light" || attr === "dark") {
+        if (attr === lastAppliedThemeRef.current) {
+          return;
+        }
+        lastAppliedThemeRef.current = attr;
         setThemePreference((cur) => (cur === attr ? cur : attr));
       }
     });
@@ -2597,6 +2609,12 @@ export function App({
     const ctx = resolveOvptSuiteContext({ currentApp: "unleash" });
     const parsed = parseSuiteInboundContext(window.location.search, ctx);
     if (!parsed.from && !parsed.aiguardResolved && !parsed.action) return null;
+    if (parsed.from && parsed.returnUrl) {
+      const dismissed = readStoredSessionValue("dismissed-suite-inbound");
+      if (dismissed === `${parsed.from}|${parsed.returnUrl}`) {
+        return null;
+      }
+    }
     return parsed;
   });
   const [aiguardResolvedBanner, setAiguardResolvedBanner] = useState<{
@@ -2695,12 +2713,36 @@ export function App({
         });
       } catch (error) {
         const details = extractErrorDetails(error);
-        if (!isOutcomeUnknownError(details) && details.code !== "OutcomeUnknown") {
+        const keepIntentForRetry =
+          isOutcomeUnknownError(details) ||
+          details.code === "OutcomeUnknown" ||
+          details.code === "ResourceBusy" ||
+          details.retryClass === "after_backoff" ||
+          details.retryClass === "after_reconciliation" ||
+          details.retryClass === "immediate";
+        if (!keepIntentForRetry) {
           pendingInlineCreateRef.current = null;
         }
         throw error;
       }
-      if (receipt.command_id !== intent.commandId || receipt.aggregate_id !== intent.projectId) {
+      const receiptCursor = receipt.event_cursor;
+      const receiptValid =
+        receipt.command_id === intent.commandId &&
+        receipt.aggregate_id === intent.projectId &&
+        typeof receipt.receipt_id === "string" &&
+        receipt.receipt_id.trim().length > 0 &&
+        typeof receipt.accepted_at === "string" &&
+        receipt.accepted_at.trim().length > 0 &&
+        typeof receipt.new_revision === "number" &&
+        Number.isSafeInteger(receipt.new_revision) &&
+        receipt.new_revision >= 0 &&
+        (receipt.operation_id === null || typeof receipt.operation_id === "string") &&
+        typeof receiptCursor.stream_id === "string" &&
+        receiptCursor.stream_id.trim().length > 0 &&
+        typeof receiptCursor.sequence === "number" &&
+        Number.isSafeInteger(receiptCursor.sequence) &&
+        receiptCursor.sequence >= 0;
+      if (!receiptValid) {
         throw new Error(t("ui.spaces.shared.recu_incoherent_avec_la_cible"));
       }
       pendingInlineCreateRef.current = null;
@@ -3283,6 +3325,27 @@ export function App({
                     <Button
                       className="control-button"
                       onPress={() => {
+                        if (suiteInbound.from && suiteInbound.returnUrl) {
+                          writeStoredSessionValue(
+                            "dismissed-suite-inbound",
+                            `${suiteInbound.from}|${suiteInbound.returnUrl}`,
+                          );
+                        }
+                        if (typeof window !== "undefined") {
+                          try {
+                            const nextUrl = new URL(window.location.href);
+                            nextUrl.searchParams.delete("from");
+                            nextUrl.searchParams.delete("return");
+                            nextUrl.searchParams.delete("return_url");
+                            window.history.replaceState(
+                              window.history.state,
+                              "",
+                              `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+                            );
+                          } catch {
+                            // Ignore History API errors.
+                          }
+                        }
                         setSuiteInbound(null);
                       }}
                       data-testid="app-btn-close-4"

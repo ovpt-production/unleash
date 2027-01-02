@@ -46,6 +46,8 @@ const WORKFLOW_STATUS_LABELS: ReadonlyMap<string, string> = createLocalizedMap([
 type ExtraPageState = {
   items: ChatReference[];
   nextCursor: string | null;
+  consumedCursors: readonly string[];
+  stagnant: boolean;
   loaded: boolean;
   loading: boolean;
   error: boolean;
@@ -60,6 +62,8 @@ type ExtraKnowledgePageState = ExtraPageState & {
 const INITIAL_EXTRA_PAGE: ExtraPageState = {
   items: [],
   nextCursor: null,
+  consumedCursors: [],
+  stagnant: false,
   loaded: false,
   loading: false,
   error: false,
@@ -158,7 +162,7 @@ function knowledgeReferences(value: unknown): KnowledgePage {
       const fields = record(item);
       const freshness = optionalText(fields.freshness);
       const confidence = optionalText(fields.confidence);
-      const descParts = ["Connaissance"];
+      const descParts = [t("ui.spaces.chat.ChatReferencePicker.connaissance_singulier")];
       const freshnessLabel = freshness ? FRESHNESS_LABELS.get(freshness) : undefined;
       if (freshnessLabel) {
         descParts.push(freshnessLabel);
@@ -199,7 +203,9 @@ export function ChatReferencePicker({
   const [categoryFilter, setCategoryFilter] = useState<
     "all" | "skills" | "workflows" | "knowledge" | "projects"
   >("all");
-  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedRefs, setSelectedRefs] = useState<ReadonlyMap<string, ChatReference>>(
+    () => new Map(),
+  );
   const term = useSearchTerm(input);
   const [attempts, setAttempts] = useState({
     projects: 0,
@@ -221,6 +227,10 @@ export function ChatReferencePicker({
     workflowsGenRef.current += 1;
     setExtraWorkflows(INITIAL_EXTRA_PAGE);
   }, [projectId, attempts.workflows]);
+
+  useEffect(() => {
+    setSelectedRefs(new Map());
+  }, [projectId]);
 
   useEffect(() => {
     skillsGenRef.current += 1;
@@ -320,22 +330,35 @@ export function ChatReferencePicker({
 
   async function loadMoreWorkflows() {
     if (!projectId || !workflowNextCursor || extraWorkflows.loading) return;
+    if (extraWorkflows.consumedCursors.includes(workflowNextCursor)) {
+      setExtraWorkflows((prev) => ({ ...prev, nextCursor: null, stagnant: true }));
+      return;
+    }
+    const usedCursor = workflowNextCursor;
     const gen = workflowsGenRef.current;
     setExtraWorkflows((prev) => ({ ...prev, loading: true, error: false }));
     try {
       const { result } = await transport.executeQuery("ListWorkflows", {
         project_id: projectId,
-        payload: { page_size: 100, opaque_cursor: workflowNextCursor },
+        payload: { page_size: 100, opaque_cursor: usedCursor },
       });
       if (workflowsGenRef.current !== gen) return;
       const page = workflowReferences(result);
-      setExtraWorkflows((prev) => ({
-        items: [...prev.items, ...page.items],
-        nextCursor: page.nextCursor,
-        loaded: true,
-        loading: false,
-        error: false,
-      }));
+      setExtraWorkflows((prev) => {
+        const consumedCursors = prev.consumedCursors.includes(usedCursor)
+          ? prev.consumedCursors
+          : [...prev.consumedCursors, usedCursor];
+        const stagnant = page.nextCursor !== null && consumedCursors.includes(page.nextCursor);
+        return {
+          items: [...prev.items, ...page.items],
+          nextCursor: stagnant ? null : page.nextCursor,
+          consumedCursors,
+          stagnant,
+          loaded: true,
+          loading: false,
+          error: false,
+        };
+      });
     } catch {
       if (workflowsGenRef.current !== gen) return;
       setExtraWorkflows((prev) => ({ ...prev, loading: false, error: true }));
@@ -344,22 +367,35 @@ export function ChatReferencePicker({
 
   async function loadMoreSkills() {
     if (!skillsNextCursor || extraSkills.loading) return;
+    if (extraSkills.consumedCursors.includes(skillsNextCursor)) {
+      setExtraSkills((prev) => ({ ...prev, nextCursor: null, stagnant: true }));
+      return;
+    }
+    const usedCursor = skillsNextCursor;
     const gen = skillsGenRef.current;
     setExtraSkills((prev) => ({ ...prev, loading: true, error: false }));
     try {
       const { result } = await transport.executeQuery("SearchSkills", {
         project_id: projectId,
-        payload: { query: term, page_size: 25, opaque_cursor: skillsNextCursor },
+        payload: { query: term, page_size: 25, opaque_cursor: usedCursor },
       });
       if (skillsGenRef.current !== gen) return;
       const page = skillReferences(result);
-      setExtraSkills((prev) => ({
-        items: [...prev.items, ...page.items],
-        nextCursor: page.nextCursor,
-        loaded: true,
-        loading: false,
-        error: false,
-      }));
+      setExtraSkills((prev) => {
+        const consumedCursors = prev.consumedCursors.includes(usedCursor)
+          ? prev.consumedCursors
+          : [...prev.consumedCursors, usedCursor];
+        const stagnant = page.nextCursor !== null && consumedCursors.includes(page.nextCursor);
+        return {
+          items: [...prev.items, ...page.items],
+          nextCursor: stagnant ? null : page.nextCursor,
+          consumedCursors,
+          stagnant,
+          loaded: true,
+          loading: false,
+          error: false,
+        };
+      });
     } catch {
       if (skillsGenRef.current !== gen) return;
       setExtraSkills((prev) => ({ ...prev, loading: false, error: true }));
@@ -368,34 +404,47 @@ export function ChatReferencePicker({
 
   async function loadMoreKnowledge() {
     if (!projectId || !knowledgeNextCursor || extraKnowledge.loading) return;
+    if (extraKnowledge.consumedCursors.includes(knowledgeNextCursor)) {
+      setExtraKnowledge((prev) => ({ ...prev, nextCursor: null, stagnant: true }));
+      return;
+    }
+    const usedCursor = knowledgeNextCursor;
     const gen = knowledgeGenRef.current;
     setExtraKnowledge((prev) => ({ ...prev, loading: true, error: false }));
     try {
       const { result } = await transport.executeQuery("SearchKnowledge", {
         project_id: projectId,
-        payload: { query: term, page_size: 25, opaque_cursor: knowledgeNextCursor },
+        payload: { query: term, page_size: 25, opaque_cursor: usedCursor },
       });
       if (knowledgeGenRef.current !== gen) return;
       const page = knowledgeReferences(result);
-      setExtraKnowledge((prev) => ({
-        items: [...prev.items, ...page.items],
-        nextCursor: page.nextCursor,
-        coverageStatuses:
-          page.coverageStatus && !prev.coverageStatuses.includes(page.coverageStatus)
-            ? [...prev.coverageStatuses, page.coverageStatus]
-            : prev.coverageStatuses,
-        freshnessStatuses:
-          page.freshnessStatus && !prev.freshnessStatuses.includes(page.freshnessStatus)
-            ? [...prev.freshnessStatuses, page.freshnessStatus]
-            : prev.freshnessStatuses,
-        limitations: [
-          ...prev.limitations,
-          ...page.limitations.filter((lim) => !prev.limitations.includes(lim)),
-        ],
-        loaded: true,
-        loading: false,
-        error: false,
-      }));
+      setExtraKnowledge((prev) => {
+        const consumedCursors = prev.consumedCursors.includes(usedCursor)
+          ? prev.consumedCursors
+          : [...prev.consumedCursors, usedCursor];
+        const stagnant = page.nextCursor !== null && consumedCursors.includes(page.nextCursor);
+        return {
+          items: [...prev.items, ...page.items],
+          nextCursor: stagnant ? null : page.nextCursor,
+          consumedCursors,
+          stagnant,
+          coverageStatuses:
+            page.coverageStatus && !prev.coverageStatuses.includes(page.coverageStatus)
+              ? [...prev.coverageStatuses, page.coverageStatus]
+              : prev.coverageStatuses,
+          freshnessStatuses:
+            page.freshnessStatus && !prev.freshnessStatuses.includes(page.freshnessStatus)
+              ? [...prev.freshnessStatuses, page.freshnessStatus]
+              : prev.freshnessStatuses,
+          limitations: [
+            ...prev.limitations,
+            ...page.limitations.filter((lim) => !prev.limitations.includes(lim)),
+          ],
+          loaded: true,
+          loading: false,
+          error: false,
+        };
+      });
     } catch {
       if (knowledgeGenRef.current !== gen) return;
       setExtraKnowledge((prev) => ({ ...prev, loading: false, error: true }));
@@ -494,7 +543,8 @@ export function ChatReferencePicker({
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
-        item.attachment.id.toLowerCase().includes(q),
+        item.attachment.id.toLowerCase().includes(q) ||
+        (item.keywords?.some((kw) => kw.toLowerCase().includes(q)) ?? false),
     );
   }, [
     allItems,
@@ -510,20 +560,19 @@ export function ChatReferencePicker({
     workflows,
   ]);
 
-  const toggleMultiSelection = (key: string) => {
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
+  const toggleMultiSelection = (key: string, reference: ChatReference) => {
+    setSelectedRefs((prev) => {
+      const next = new Map(prev);
       if (next.has(key)) next.delete(key);
-      else next.add(key);
+      else next.set(key, reference);
       return next;
     });
   };
 
   const confirmMultiSelection = () => {
     const chosen: ChatReference[] = [];
-    for (const key of selectedKeys) {
-      const ref = options.get(key);
-      if (ref) chosen.push(ref);
+    for (const [key, savedRef] of selectedRefs) {
+      chosen.push(options.get(key) ?? savedRef);
     }
     if (chosen.length === 0) return;
     if (onSelectMany) {
@@ -534,6 +583,17 @@ export function ChatReferencePicker({
       }
     }
   };
+
+  const showWorkflowMore =
+    (categoryFilter === "all" || categoryFilter === "workflows") && Boolean(workflowNextCursor);
+  const showSkillsMore =
+    (categoryFilter === "all" || categoryFilter === "skills") && Boolean(skillsNextCursor);
+  const showKnowledgeMore =
+    (categoryFilter === "all" || categoryFilter === "knowledge") && Boolean(knowledgeNextCursor);
+  const hasVisibleStagnantPagination =
+    ((categoryFilter === "all" || categoryFilter === "workflows") && extraWorkflows.stagnant) ||
+    ((categoryFilter === "all" || categoryFilter === "skills") && extraSkills.stagnant) ||
+    ((categoryFilter === "all" || categoryFilter === "knowledge") && extraKnowledge.stagnant);
 
   return (
     <ModalOverlay
@@ -648,7 +708,7 @@ export function ChatReferencePicker({
             >
               {filteredItems.map((reference) => {
                 const key = referenceKey(reference.attachment);
-                const checked = selectedKeys.has(key);
+                const checked = selectedRefs.has(key);
                 const checkboxId = `chat-ref-item-${reference.attachment.kind}-${reference.attachment.id}`;
                 return (
                   <li key={key} className="space-list-row">
@@ -659,7 +719,7 @@ export function ChatReferencePicker({
                         data-testid={`chat-ref-checkbox-${reference.attachment.id}`}
                         checked={checked}
                         onChange={() => {
-                          toggleMultiSelection(key);
+                          toggleMultiSelection(key, reference);
                         }}
                       />
                       <span>
@@ -721,9 +781,9 @@ export function ChatReferencePicker({
               </Button>
             </div>
           ) : null}
-          {workflowNextCursor || skillsNextCursor || knowledgeNextCursor ? (
+          {showWorkflowMore || showSkillsMore || showKnowledgeMore ? (
             <div className="chat-inline">
-              {workflowNextCursor ? (
+              {showWorkflowMore ? (
                 <Button
                   className="chat-text-button"
                   isDisabled={extraWorkflows.loading}
@@ -733,11 +793,11 @@ export function ChatReferencePicker({
                   data-testid="chat-reference-picker-btn-charger-plus-de-workflows"
                 >
                   {extraWorkflows.loading
-                    ? "Chargement…"
+                    ? t("m321.chat.refScrollLoading")
                     : t("ui.spaces.chat.ChatReferencePicker.charger_plus_de_workflows_4020f0")}
                 </Button>
               ) : null}
-              {skillsNextCursor ? (
+              {showSkillsMore ? (
                 <Button
                   className="chat-text-button"
                   isDisabled={extraSkills.loading}
@@ -747,11 +807,11 @@ export function ChatReferencePicker({
                   data-testid="chat-reference-picker-btn-charger-plus-de-competences"
                 >
                   {extraSkills.loading
-                    ? "Chargement…"
+                    ? t("m321.chat.refScrollLoading")
                     : t("ui.spaces.chat.ChatReferencePicker.charger_plus_de_competences_fb3cc8")}
                 </Button>
               ) : null}
-              {knowledgeNextCursor ? (
+              {showKnowledgeMore ? (
                 <Button
                   className="chat-text-button"
                   isDisabled={extraKnowledge.loading}
@@ -761,11 +821,20 @@ export function ChatReferencePicker({
                   data-testid="chat-reference-picker-btn-charger-plus-de-connaissance"
                 >
                   {extraKnowledge.loading
-                    ? "Chargement…"
+                    ? t("m321.chat.refScrollLoading")
                     : t("ui.spaces.chat.ChatReferencePicker.charger_plus_de_connaissance_891e83")}
                 </Button>
               ) : null}
             </div>
+          ) : null}
+          {hasVisibleStagnantPagination ? (
+            <p
+              className="chat-muted"
+              role="status"
+              data-testid="chat-reference-picker-alert-pagination-stagnante"
+            >
+              {t("ui.spaces.chat.ChatReferencePicker.pagination_stagnante")}
+            </p>
           ) : null}
           {extraWorkflows.error || extraSkills.error || extraKnowledge.error ? (
             <p
@@ -777,13 +846,13 @@ export function ChatReferencePicker({
             </p>
           ) : null}
           <div className="space-actions">
-            {selectedKeys.size > 0 ? (
+            {selectedRefs.size > 0 ? (
               <Button
                 className="control-button control-button-primary"
                 data-testid="chat-ref-confirm-multi"
                 onPress={confirmMultiSelection}
               >
-                {t("m321.chat.refAttachCount", { count: String(selectedKeys.size) })}
+                {t("m321.chat.refAttachCount", { count: String(selectedRefs.size) })}
               </Button>
             ) : null}
             <Button

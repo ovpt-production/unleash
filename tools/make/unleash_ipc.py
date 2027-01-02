@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import select
 import subprocess
 import tempfile
 import time
@@ -168,10 +170,25 @@ def _is_ready_record(parsed: Any) -> bool:
 
 
 def _wait_ready_json(proc: subprocess.Popen[bytes], timeout_s: float = 15.0) -> dict[str, Any]:
-    deadline = time.monotonic() + timeout_s
     assert proc.stdout is not None
+    now = time.monotonic()
+    deadline = now + timeout_s
     last_ignored = ""
-    while time.monotonic() < deadline:
+    while now < deadline:
+        if hasattr(proc.stdout, "fileno"):
+            try:
+                fd = proc.stdout.fileno()
+            except (AttributeError, OSError, TypeError, ValueError):
+                fd = None
+            if isinstance(fd, int) and not isinstance(fd, bool) and fd >= 0:
+                remaining = max(0.0, deadline - now)
+                ready, _, _ = select.select([fd], [], [], min(remaining, 0.05))
+                if not ready:
+                    if proc.poll() is not None:
+                        err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+                        raise RuntimeError(f"unleashd s'est arrêté prématurément ({proc.returncode}): {err}")
+                    now = time.monotonic()
+                    continue
         line = proc.stdout.readline()
         if line:
             text = line.decode("utf-8", errors="replace").strip()
@@ -182,7 +199,9 @@ def _wait_ready_json(proc: subprocess.Popen[bytes], timeout_s: float = 15.0) -> 
                     last_ignored = text
                 else:
                     if _is_ready_record(parsed):
-                        return parsed
+                        if time.monotonic() < deadline:
+                            return parsed
+                        break
                     last_ignored = text
             elif text:
                 last_ignored = text
@@ -190,6 +209,7 @@ def _wait_ready_json(proc: subprocess.Popen[bytes], timeout_s: float = 15.0) -> 
             err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
             raise RuntimeError(f"unleashd s'est arrêté prématurément ({proc.returncode}): {err}")
         time.sleep(0.05)
+        now = time.monotonic()
     suffix = f" (dernière ligne ignorée: {last_ignored!r})" if last_ignored else ""
     raise TimeoutError(f"Timeout en attendant --ready-json d'unleashd{suffix}")
 
@@ -208,29 +228,47 @@ def _is_validation_report_valid(val: Any) -> bool:
     return True
 
 
-def _default_for_each_inputs(workflow_doc: Any) -> dict[str, Any] | None:
+def _check_validation_identity(
+    val: dict[str, Any],
+    *,
+    project_id: str,
+    draft_id: str,
+    draft_revision: int,
+    validation_report_id: str,
+) -> None:
+    for field, expected in (
+        ("project_id", project_id),
+        ("validation_report_id", validation_report_id),
+        ("draft_id", draft_id),
+        ("draft_revision", draft_revision),
+    ):
+        if field in val:
+            actual = val[field]
+            if isinstance(actual, bool) or actual != expected:
+                raise RuntimeError(
+                    f"Validation workflow incohérente ({field}={actual!r}, attendu {expected!r}): "
+                    f"{json.dumps(val, ensure_ascii=False)}"
+                )
+
+
+def _decode_json_pointer_token(token: str) -> str:
+    return re.sub(r"~([01])", lambda m: "/" if m.group(1) == "1" else "~", token)
+
+
+def _iter_for_each_nodes(workflow_doc: Any) -> list[dict[str, Any]]:
     if not isinstance(workflow_doc, dict):
-        return None
+        return []
     body = workflow_doc.get("body")
     if not isinstance(body, dict):
-        return None
-    derived: dict[str, Any] = {}
+        return []
+    found: list[dict[str, Any]] = []
     stack: list[Any] = [body]
     while stack:
         node = stack.pop()
         if not isinstance(node, dict):
             continue
         if node.get("kind") == "for_each":
-            items = node.get("items")
-            if isinstance(items, dict) and items.get("source") == "path":
-                path = items.get("path")
-                if isinstance(path, str) and path.startswith("/input/"):
-                    key = path[len("/input/") :]
-                    if key and "/" not in key and key not in derived:
-                        raw_max = node.get("max_items", 3)
-                        max_items = raw_max if isinstance(raw_max, int) and raw_max >= 1 else 3
-                        count = min(3, max_items)
-                        derived[key] = [f"lot-{idx}" for idx in range(1, count + 1)]
+            found.append(node)
             if isinstance(node.get("body"), dict):
                 stack.append(node["body"])
         for child_key in ("steps", "branches"):
@@ -244,7 +282,44 @@ def _default_for_each_inputs(workflow_doc: Any) -> dict[str, Any] | None:
                     stack.append(case["then"])
         if isinstance(node.get("otherwise"), dict):
             stack.append(node["otherwise"])
-    return derived or None
+    return found
+
+
+def _unsupported_for_each_input_paths(workflow_doc: Any) -> list[str]:
+    unsupported: list[str] = []
+    for node in _iter_for_each_nodes(workflow_doc):
+        items = node.get("items")
+        if isinstance(items, dict) and items.get("source") == "path":
+            path = items.get("path")
+            if isinstance(path, str) and path.startswith("/input/"):
+                raw_key = path[len("/input/") :]
+                if not raw_key or "/" in raw_key:
+                    unsupported.append(path)
+    return unsupported
+
+
+def _default_for_each_inputs(workflow_doc: Any) -> dict[str, Any] | None:
+    min_counts: dict[str, int] = {}
+    for node in _iter_for_each_nodes(workflow_doc):
+        items = node.get("items")
+        if isinstance(items, dict) and items.get("source") == "path":
+            path = items.get("path")
+            if isinstance(path, str) and path.startswith("/input/"):
+                raw_key = path[len("/input/") :]
+                if raw_key and "/" not in raw_key:
+                    key = _decode_json_pointer_token(raw_key)
+                    raw_max = node.get("max_items", 3)
+                    max_items = (
+                        raw_max
+                        if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max >= 1
+                        else 3
+                    )
+                    count = min(3, max_items)
+                    prev = min_counts.get(key)
+                    min_counts[key] = count if prev is None else min(prev, count)
+    if not min_counts:
+        return None
+    return {key: [f"lot-{idx}" for idx in range(1, count + 1)] for key, count in min_counts.items()}
 
 
 class UnleashCli:
@@ -422,6 +497,13 @@ class UnleashCli:
         )
         if not _is_validation_report_valid(val):
             raise RuntimeError(f"Validation workflow refusée: {json.dumps(val, ensure_ascii=False)}")
+        _check_validation_identity(
+            val,
+            project_id=project_id,
+            draft_id=draft_id,
+            draft_revision=1,
+            validation_report_id=val_id,
+        )
         digest = val["normalized_digest"]
 
         self.command(
@@ -451,7 +533,16 @@ class UnleashCli:
             "selection_reason": reason,
             "scope_ref": scope_ref,
         }
-        effective_inputs = inputs if inputs is not None else _default_for_each_inputs(workflow_doc)
+        if inputs is None:
+            unsupported_paths = _unsupported_for_each_input_paths(workflow_doc)
+            if unsupported_paths:
+                raise RuntimeError(
+                    "InvalidArgument: entrées explicites requises pour les chemins for_each "
+                    f"non pris en charge: {unsupported_paths}"
+                )
+            effective_inputs = _default_for_each_inputs(workflow_doc)
+        else:
+            effective_inputs = inputs
         if effective_inputs is not None:
             create_payload["inputs"] = effective_inputs
         self.command(
@@ -471,9 +562,21 @@ class UnleashCli:
             reached_terminal = False
             while time.monotonic() < deadline:
                 run_state = self.query("GetRun", {"run_id": run_id}, project_id=project_id)
+                if not isinstance(run_state, dict):
+                    raise RuntimeError(f"Projection GetRun invalide: {run_state!r}")
+                for field, expected in (
+                    ("run_id", run_id),
+                    ("mission_id", mission_id),
+                    ("project_id", project_id),
+                ):
+                    if field in run_state and run_state[field] != expected:
+                        raise RuntimeError(
+                            f"GetRun incohérent ({field}={run_state[field]!r}, attendu {expected!r}): {run_state}"
+                        )
                 st = run_state.get("state")
                 if st in terminal_states:
-                    reached_terminal = True
+                    if time.monotonic() < deadline:
+                        reached_terminal = True
                     break
                 time.sleep(0.15)
             timed_out = not reached_terminal

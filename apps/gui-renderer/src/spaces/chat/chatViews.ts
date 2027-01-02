@@ -5,6 +5,7 @@ import type { GuiCommandInput } from "../../ipc/types";
 import type { ConversationAssistantRequest } from "../../generated";
 import { asOptionalRecord, isValidUuid } from "../shared";
 import { getDateTimeFormatter, getRelativeTimeFormatter } from "../../i18n/formatters";
+import { t } from "../../i18n";
 import { civilDayIndex } from "../../utils/civilDay";
 
 export function operatorUidFromDaemonStatus(value: unknown): number | null {
@@ -113,7 +114,12 @@ export type AssistantTurn = ReturnType<typeof assistantTurn>;
 export type ChatConversation = ReturnType<typeof readConversation>;
 
 export function conversationLabel(conversation: ChatConversation) {
-  return conversation.title ?? `Conversation du ${CHAT_DATE.format(conversation.createdAt)}`;
+  return (
+    conversation.title ??
+    t("ui.spaces.chat.chatViews.conversation_du_p0", {
+      p0: CHAT_DATE.format(conversation.createdAt),
+    })
+  );
 }
 
 export function conversationPage(value: unknown) {

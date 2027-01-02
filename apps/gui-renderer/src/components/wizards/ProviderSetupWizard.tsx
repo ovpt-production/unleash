@@ -1221,8 +1221,34 @@ function ProviderSetupWizardSession({
         error: t("ui.components.wizards.ProviderSetupWizard.le_service_local_a_refuse_ce_c54d89"),
       };
     }
-    const nextVersion =
-      receipt.new_revision > 0 ? receipt.new_revision : committedStateRef.current.version + 1;
+    let confirmedVersion =
+      Number.isSafeInteger(receipt.new_revision) && receipt.new_revision > 0
+        ? receipt.new_revision
+        : 0;
+    if (confirmedVersion <= 0 || receipt.state === "accepted") {
+      try {
+        const readBack = await transport.executeQuery("GetProviderProfile", {
+          project_id: scope,
+          payload: { profile_id: profileIdRef.current },
+        });
+        const reloaded = profileDetail(readBack.result);
+        if (
+          reloaded.id === profileIdRef.current &&
+          Number.isSafeInteger(reloaded.version) &&
+          reloaded.version > committedStateRef.current.version
+        ) {
+          confirmedVersion = reloaded.version;
+        }
+      } catch {
+        // Profile not yet readable / revision not yet confirmed.
+      }
+    }
+    if (confirmedVersion <= 0) {
+      return {
+        error: t("ui.components.wizards.ProviderSetupWizard.revision_en_attente_confirmation"),
+      };
+    }
+    const nextVersion = confirmedVersion;
     committedStateRef.current = { version: nextVersion, signature };
     // AUI-1131 : si l'assistant a été démonté/annulé pendant la création en vol sans gestion active
     // par handleDismiss, lancer immédiatement la révocation différée pour éviter tout profil orphelin.
@@ -1532,26 +1558,87 @@ function ProviderSetupWizardSession({
         const savedProfileId = profileIdRef.current;
         const savedVersion = committedStateRef.current.version;
         if (savedProfileId) {
+          let qualificationSucceeded = false;
           try {
-            await transport.submitCommand("TestProviderProfile", {
+            const testReceipt = await transport.submitCommand("TestProviderProfile", {
               command_id: newUuid(),
               project_id: scope,
               aggregate_id: savedProfileId,
               expected_revision: savedVersion,
               payload: { profile_id: savedProfileId },
             });
+            qualificationSucceeded = testReceipt.state === "completed";
           } catch {
-            // Best-effort auto-qualification; profile is already persisted.
+            qualificationSucceeded = false;
           }
-          try {
-            if (typeof window !== "undefined") {
-              window.localStorage.setItem(
-                `unleash.chat.profile.${scope ?? "global"}`,
-                savedProfileId,
-              );
+          if (qualificationSucceeded) {
+            let settingsRevision = 0;
+            try {
+              const settingsRes = await transport.executeQuery("ReadSettings", {
+                project_id: scope,
+                payload: {},
+              });
+              const settingsRec = asOptionalRecord(settingsRes.result);
+              const parsedRev = settingsRec ? readOptionalNumber(settingsRec, "revision") : null;
+              if (parsedRev !== null && Number.isSafeInteger(parsedRev) && parsedRev >= 0) {
+                settingsRevision = parsedRev;
+              }
+            } catch {
+              // Keep expected_revision 0 when ReadSettings is unavailable.
             }
-          } catch {
-            // Ignore restricted storage.
+            let settingsAggregateId: string | null = scope;
+            if (settingsAggregateId === null) {
+              try {
+                const statusRes = await transport.executeQuery("GetDaemonStatus", {
+                  project_id: null,
+                  payload: {},
+                });
+                settingsAggregateId = readOptionalString(
+                  asRecord(statusRes.result),
+                  "authority_generation",
+                );
+              } catch {
+                settingsAggregateId = null;
+              }
+            }
+            let settingsAccepted = true;
+            if (settingsAggregateId) {
+              try {
+                const settingsReceipt = await transport.submitCommand("SetSettings", {
+                  command_id: newUuid(),
+                  project_id: scope,
+                  aggregate_id: settingsAggregateId,
+                  expected_revision: settingsRevision,
+                  payload: {
+                    scope_kind: scope === null ? "user" : "project",
+                    scope_id: scope ?? "default",
+                    patch: {
+                      chat_default_profile: {
+                        operation: "set",
+                        profile_id: savedProfileId,
+                        profile_version: savedVersion,
+                      },
+                    },
+                  },
+                });
+                settingsAccepted =
+                  settingsReceipt.state !== "rejected" && settingsReceipt.state !== "blocked";
+              } catch {
+                // Best-effort preference persistence when SetSettings is unavailable.
+              }
+            }
+            if (settingsAccepted) {
+              try {
+                if (typeof window !== "undefined") {
+                  window.localStorage.setItem(
+                    `unleash.chat.profile.${scope ?? "global"}`,
+                    savedProfileId,
+                  );
+                }
+              } catch {
+                // Ignore restricted storage.
+              }
+            }
           }
         }
       }
@@ -2650,7 +2737,7 @@ function ProviderSetupWizardSession({
                   setStep(3);
                 }}
               >
-                <span>Continuer</span>
+                <span>{t("ui.components.wizards.ProviderSetupWizard.continuer")}</span>
                 <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
               </Button>
             ) : (
@@ -2664,7 +2751,7 @@ function ProviderSetupWizardSession({
                 }}
               >
                 {saving
-                  ? "Enregistrement…"
+                  ? t("ui.components.wizards.ProviderSetupWizard.enregistrement_en_cours")
                   : t("ui.components.CloudProviderProfileForm.enregistrer_le_profil_f563d0")}
               </Button>
             )}

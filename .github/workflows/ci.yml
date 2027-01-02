@@ -82,6 +82,21 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -B -m pytest -q \
             tests/test_m338d_py_demo.py \
             tests/test_m338d_py_paquets.py
+      - name: Tests Python & OSSU M338 E+F (compteur, inventaire, sources, canaux, étapes, seuils, profils, démo)
+        run: |
+          python -c "import pytest, yaml, debian.debian_support" >/dev/null 2>&1 || \
+            python -m pip install --quiet pytest PyYAML "python-debian==1.0.1"
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -B -m pytest -q \
+            tests/test_m338e_py_compteur.py \
+            tests/test_m338e_py_inventaire.py \
+            tests/test_m338e_py_sources.py \
+            tests/test_m338f_py_canaux.py \
+            tests/test_m338f_py_etapes.py \
+            tests/test_m338f_py_seuils.py
+          python -B -m unittest -v \
+            tests/test_m338f_ossu_demo.py \
+            tests/test_m338f_ossu_edges.py \
+            tests/test_m338f_ossu_profiles.py
       - run: python -B -m unittest discover -s .github/scripts -t .github/scripts -v
       - run: python -B tools/generate_sbom.py --check
 
@@ -196,11 +211,66 @@ jobs:
           python3 -B crates/unleash-model-router/tests/m338c_rust_streams.py -v
       - name: Tests Quick Start daemon réel M338D (workflows, project, validation)
         run: |
-          cargo build --workspace --all-features --locked --bin unleash --bin unleashd
+          cargo build --workspace --all-features --locked --bin unleash --bin unleashd --bin unleash-process-host --bin unleash-agent-worker
           export BIN_DIR="${CARGO_TARGET_DIR:-${GITHUB_WORKSPACE}/target}/debug"
           python3 -B tests/m338d_quick_workflows.py -v
           python3 -B tests/m338d_quick_project.py -v
           python3 -B tests/m338d_quick_validation.py -v
+      - name: Tests moteur daemon réel M338 E+F (16 suites)
+        timeout-minutes: 20
+        run: |
+          export BIN_DIR="${CARGO_TARGET_DIR:-${GITHUB_WORKSPACE}/target}/debug"
+          unset UNLEASH_SOCKET_PATH SOCKET_PATH
+          m338_tmp=$(mktemp -d /tmp/m338m.XXXXXX)
+          trap 'rm -rf "$m338_tmp"' EXIT
+          export TMPDIR="$m338_tmp"
+          python3 -B - <<'PY'
+          import concurrent.futures
+          import subprocess
+          import sys
+
+          suites = [
+              "tests/test_m338e_moteur_documents.py",
+              "tests/test_m338e_moteur_guided.py",
+              "tests/test_m338e_moteur_interruption.py",
+              "tests/test_m338e_moteur_messages.py",
+              "tests/test_m338e_moteur_missions.py",
+              "tests/test_m338e_moteur_projects.py",
+              "tests/test_m338e_moteur_publication.py",
+              "tests/test_m338e_moteur_reports.py",
+              "tests/test_m338e_moteur_runs.py",
+              "tests/test_m338e_moteur_simulation.py",
+              "tests/test_m338f_moteur_defaults.py",
+              "tests/test_m338f_moteur_frontieres.py",
+              "tests/test_m338f_moteur_normalisation.py",
+              "tests/test_m338f_moteur_rapport.py",
+              "tests/test_m338f_moteur_reprise.py",
+              "tests/test_m338f_moteur_revisions.py",
+          ]
+
+          def run_suite(path: str) -> tuple[str, int, str]:
+              proc = subprocess.run(
+                  [sys.executable, "-B", "-m", "unittest", "-v", path],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  check=False,
+              )
+              return path, proc.returncode, proc.stdout
+
+          failed: list[tuple[str, int, str]] = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              for path, rc, out in pool.map(run_suite, suites):
+                  status = "PASS" if rc == 0 else f"FAIL (rc={rc})"
+                  print(f"=== {path}: {status} ===", flush=True)
+                  if rc != 0:
+                      print(out, flush=True)
+                      failed.append((path, rc, out))
+          if failed:
+              print(f"\n[FAIL] {len(failed)}/{len(suites)} suites moteur M338 E+F en échec.", file=sys.stderr)
+              sys.exit(1)
+          print(f"\n[OK] {len(suites)}/{len(suites)} suites moteur M338 E+F PASS.")
+          PY
       - name: Sonde de qualification BARB2-258 (comptage workflows en échec)
         run: python3 -B qualification/probes/test_failed_workflow_counts.py
       - run: cargo doc --workspace --no-deps --locked

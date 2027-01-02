@@ -18,8 +18,9 @@ import {
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
-import { readWebBasePath } from "../ipc/webBridge";
+import { readPublishedActiveWorkspaceSlug, readWebBasePath } from "../ipc/webBridge";
 import type {
+  CommandReceipt,
   DiffDocument,
   GuiQueryInput,
   MarkdownDocumentAst,
@@ -204,6 +205,166 @@ function normalizeFsPath(raw: string | null | undefined): string {
   return (raw ?? "").trim().replace(/[\\/]+$/, "");
 }
 
+function extractGitRepoFolderName(rawUrl: string): string {
+  const trimmed = rawUrl
+    .trim()
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "");
+  let pathPart = trimmed;
+  if (/^git@[A-Za-z0-9._-]+:/i.test(trimmed)) {
+    const colonIdx = trimmed.indexOf(":");
+    pathPart = colonIdx >= 0 ? trimmed.slice(colonIdx + 1) : trimmed;
+  } else {
+    try {
+      pathPart = new URL(trimmed).pathname;
+    } catch {
+      pathPart = trimmed;
+    }
+  }
+  const lastSegment = pathPart
+    .split("/")
+    .filter(Boolean)
+    .at(-1)
+    ?.replace(/\.git$/i, "")
+    .trim();
+  return lastSegment && lastSegment !== "." && lastSegment !== ".." ? lastSegment : "repo";
+}
+
+type WorkspacePersistedFile = {
+  readonly name: string;
+  readonly sizeBytes: number;
+  readonly modifiedAt: string | null;
+};
+
+type InlineImportBatchState = {
+  readonly names: readonly string[];
+  readonly status: "uploading" | "completed" | "failed";
+};
+
+function decodeWorkspacePersistedFiles(value: unknown): readonly WorkspacePersistedFile[] | null {
+  if (!Array.isArray(value)) return null;
+  const entries: WorkspacePersistedFile[] = [];
+  for (const item of value) {
+    const rec = asOptionalRecord(item);
+    if (!rec) continue;
+    const name = readOptionalString(rec, "name");
+    const sizeBytes = readOptionalNumber(rec, "size_bytes");
+    if (!name || sizeBytes === null) continue;
+    entries.push({
+      name,
+      sizeBytes,
+      modifiedAt: readOptionalString(rec, "modified_at"),
+    });
+  }
+  return entries;
+}
+
+function buildWorkspaceFilesHeaders(
+  csrfToken: string | null | undefined,
+  includeJsonBody: boolean,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (includeJsonBody) {
+    headers["Content-Type"] = "application/json";
+  }
+  const trimmedCsrf = csrfToken?.trim();
+  if (trimmedCsrf) {
+    headers["X-Unleash-CSRF"] = trimmedCsrf;
+  }
+  const activeWorkspace = readPublishedActiveWorkspaceSlug()?.trim();
+  if (activeWorkspace) {
+    headers["X-Unleash-Workspace"] = activeWorkspace;
+  }
+  return headers;
+}
+
+function readJsdomFileBytes(file: File): Uint8Array | null {
+  const rawRecord = file as unknown as Record<symbol, unknown>;
+  for (const sym of Object.getOwnPropertySymbols(file)) {
+    const impl = asOptionalRecord(rawRecord[sym]);
+    const buf = impl?._buffer;
+    if (ArrayBuffer.isView(buf)) {
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    }
+  }
+  return null;
+}
+
+async function readFileAsBytes(file: File): Promise<Uint8Array> {
+  if (typeof file.arrayBuffer === "function") {
+    return new Uint8Array(await file.arrayBuffer());
+  }
+  const jsdomBytes = readJsdomFileBytes(file);
+  if (jsdomBytes !== null) {
+    return jsdomBytes;
+  }
+  if (typeof FileReader === "function") {
+    return await new Promise<Uint8Array>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (reader.result instanceof ArrayBuffer) {
+          resolve(new Uint8Array(reader.result));
+        } else {
+          reject(new Error("Unreadable file buffer"));
+        }
+      };
+      reader.onerror = () => {
+        reject(reader.error ?? new Error("File read failed"));
+      };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+  if (typeof Response === "function") {
+    return new Uint8Array(await new Response(file).arrayBuffer());
+  }
+  throw new Error("File reading API unavailable");
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const slice = bytes.subarray(offset, offset + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return globalThis.btoa(binary);
+}
+
+function extractDroppedFiles(dataTransfer: DataTransfer | null | undefined): File[] {
+  if (!dataTransfer) return [];
+  const rawFiles = (dataTransfer as { files?: FileList | null }).files;
+  const fromFiles = rawFiles ? Array.from(rawFiles) : [];
+  if (fromFiles.length > 0) return fromFiles;
+  const fromItems: File[] = [];
+  const rawItems = (dataTransfer as { items?: DataTransferItemList | null }).items;
+  if (rawItems) {
+    for (const item of Array.from(rawItems)) {
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) fromItems.push(file);
+      }
+    }
+  }
+  return fromItems;
+}
+
+async function readHttpErrorDetail(response: Response): Promise<string | null> {
+  try {
+    const raw: unknown = await response.json();
+    const rec = asOptionalRecord(raw);
+    if (!rec) return null;
+    return (
+      readOptionalString(rec, "detail") ??
+      readOptionalString(rec, "message") ??
+      readOptionalString(rec, "error")
+    );
+  } catch {
+    return null;
+  }
+}
+
 function formatPersistentWorkspaceSummary(label: string | null): string {
   const trimmed = label?.trim() ?? "";
   if (trimmed.length === 0 || /^espace\s+persistant$/i.test(trimmed)) {
@@ -267,14 +428,29 @@ export function WorkspacesSpace({
   const [storageRefreshLoading, setStorageRefreshLoading] = useState(false);
   const [storageRefreshError, setStorageRefreshError] = useState<string | null>(null);
   const [quickGuideMode, setQuickGuideMode] = useState<"import" | "clone" | null>(null);
-  const [stagedImportFiles, setStagedImportFiles] = useState<readonly string[]>([]);
+  const [inlineImportBatch, setInlineImportBatch] = useState<InlineImportBatchState | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [persistedFiles, setPersistedFiles] = useState<readonly WorkspacePersistedFile[]>([]);
   const [inlineCloneUrl, setInlineCloneUrl] = useState("");
   const [inlineCloneBranch, setInlineCloneBranch] = useState("");
+  const [inlineClonePending, setInlineClonePending] = useState(false);
   const [inlineCloneStatus, setInlineCloneStatus] = useState<{
-    readonly kind: "ok" | "error";
+    readonly kind: "ok" | "error" | "pending";
     readonly text: string;
   } | null>(null);
   const [retireSwitchedNotice, setRetireSwitchedNotice] = useState(false);
+  const mountedRef = useRef(true);
+  const isMounted = useCallback(() => mountedRef.current, []);
+  const storageRequestGenRef = useRef(0);
+  const filesListGenRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const hasAuthenticatedWebSession =
+    k8sManaged && runtime.runtimeMode === "web" && runtime.remoteSession?.authenticated === true;
 
   const { t } = useI18n();
   const headingId = useId();
@@ -399,7 +575,7 @@ export function WorkspacesSpace({
       rootPath: row.path ?? row.label,
       status: row.status,
       repoId: row.repoId,
-      worktreeId: null,
+      worktreeId: row.worktreeId,
     }));
   const worktreeData =
     worktreesRead.state === "ready" ? worktreesRead.data : worktreesRead.previousData;
@@ -612,8 +788,51 @@ export function WorkspacesSpace({
     }
   }, [activeProject, activeRepoId, retireConfirmTarget, selectedId, t]);
 
+  const loadPersistentFiles = useCallback(async () => {
+    if (!hasAuthenticatedWebSession || typeof globalThis.fetch !== "function") return;
+    const gen = ++filesListGenRef.current;
+    try {
+      const response = await globalThis.fetch(`${readWebBasePath()}/api/v1/workspace/files`, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: buildWorkspaceFilesHeaders(null, false),
+      });
+      if (gen !== filesListGenRef.current || !isMounted() || !response.ok) return;
+      const rawBody: unknown = await response.json();
+      if (gen !== filesListGenRef.current || !isMounted()) return;
+      const body = asOptionalRecord(rawBody);
+      if (!body) return;
+      const decodedFiles = decodeWorkspacePersistedFiles(body.files);
+      if (decodedFiles === null) return;
+      setPersistedFiles(decodedFiles);
+      const rawDir = readOptionalString(body, "workspace_dir");
+      const nextUsed = readOptionalNumber(body, "storage_used_bytes");
+      const nextLimit = readOptionalNumber(body, "storage_limit_mib");
+      if (
+        storageRequestGenRef.current === 0 &&
+        (nextUsed !== null || nextLimit !== null || rawDir !== null)
+      ) {
+        setLivePersistentStats({
+          usedBytes: nextUsed,
+          limitMib: nextLimit,
+          workspaceDir: rawDir,
+          confirmedDir: Boolean(rawDir),
+          measuredAt: new Date(),
+        });
+      }
+    } catch {
+      // Lecture silencieuse au montage : aucun faux succès ni pollution si l'endpoint est injoignable.
+    }
+  }, [hasAuthenticatedWebSession, isMounted]);
+
+  useEffect(() => {
+    if (!hasAuthenticatedWebSession) return;
+    void loadPersistentFiles();
+  }, [hasAuthenticatedWebSession, loadPersistentFiles]);
+
   const refreshPersistentStorage = useCallback(async () => {
     if (!k8sManaged || typeof globalThis.fetch !== "function") return;
+    const gen = ++storageRequestGenRef.current;
     setStorageRefreshLoading(true);
     setStorageRefreshError(null);
     try {
@@ -622,10 +841,12 @@ export function WorkspacesSpace({
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
+      if (gen !== storageRequestGenRef.current || !isMounted()) return;
       if (!response.ok) {
         throw new Error(`HTTP ${String(response.status)}`);
       }
       const rawBody: unknown = await response.json();
+      if (gen !== storageRequestGenRef.current || !isMounted()) return;
       const body = asOptionalRecord(rawBody);
       if (!body) throw new Error(t("ui.spaces.WorkspacesSpace.reponse_invalide_3ed27e"));
       const pw = asOptionalRecord(body.persistent_workspace);
@@ -646,25 +867,147 @@ export function WorkspacesSpace({
         measuredAt: new Date(),
       });
     } catch {
+      if (gen !== storageRequestGenRef.current || !isMounted()) return;
       setStorageRefreshError("Actualisation de la mesure indisponible.");
     } finally {
-      setStorageRefreshLoading(false);
+      if (gen === storageRequestGenRef.current && isMounted()) {
+        setStorageRefreshLoading(false);
+      }
     }
-  }, [k8sManaged, t]);
+  }, [isMounted, k8sManaged, t]);
+
+  const uploadPersistentFiles = useCallback(
+    async (files: readonly File[]) => {
+      if (files.length === 0) return;
+      const names = files.map((file) => file.name);
+      if (!k8sManaged || runtime.runtimeMode !== "web" || typeof globalThis.fetch !== "function") {
+        setImportError(t("m323.workspaces.inlineImportUnavailable"));
+        setInlineImportBatch({ names, status: "failed" });
+        return;
+      }
+      const gen = ++storageRequestGenRef.current;
+      setStorageRefreshLoading(true);
+      setStorageRefreshError(null);
+      setImportError(null);
+      setInlineImportBatch({ names, status: "uploading" });
+      try {
+        const encodedFiles = await Promise.all(
+          files.map(async (file) => ({
+            name: file.name,
+            content_base64: bytesToBase64(await readFileAsBytes(file)),
+          })),
+        );
+        if (gen !== storageRequestGenRef.current || !isMounted()) return;
+        const response = await globalThis.fetch(`${readWebBasePath()}/api/v1/workspace/files`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: buildWorkspaceFilesHeaders(runtime.remoteSession?.csrf_token ?? null, true),
+          body: JSON.stringify({ files: encodedFiles }),
+        });
+        if (gen !== storageRequestGenRef.current || !isMounted()) return;
+        if (!response.ok) {
+          const detail = await readHttpErrorDetail(response);
+          if (gen !== storageRequestGenRef.current || !isMounted()) return;
+          const message =
+            detail ??
+            t("m323.workspaces.inlineImportErrorHttp", { status: String(response.status) });
+          setImportError(message);
+          setStorageRefreshError(message);
+          setInlineImportBatch({ names, status: "failed" });
+          return;
+        }
+        const rawBody: unknown = await response.json();
+        if (gen !== storageRequestGenRef.current || !isMounted()) return;
+        const body = asOptionalRecord(rawBody);
+        if (!body) {
+          throw new Error(t("ui.spaces.WorkspacesSpace.reponse_invalide_3ed27e"));
+        }
+        const pw = asOptionalRecord(body.persistent_workspace);
+        const rawDir =
+          readOptionalString(body, "workspace_dir") ??
+          (pw ? readOptionalString(pw, "workspace_dir") : null);
+        const nextUsed =
+          readOptionalNumber(body, "storage_used_bytes") ??
+          (pw ? readOptionalNumber(pw, "storage_used_bytes") : null);
+        const nextLimit =
+          readOptionalNumber(body, "storage_limit_mib") ??
+          (pw ? readOptionalNumber(pw, "storage_limit_mib") : null);
+        const serverFiles = decodeWorkspacePersistedFiles(body.files);
+        let confirmedNames: readonly string[];
+        if (Array.isArray(body.imported)) {
+          confirmedNames = body.imported.filter(
+            (entry): entry is string => typeof entry === "string" && entry.length > 0,
+          );
+          if (confirmedNames.length === 0) {
+            throw new Error(t("m323.workspaces.inlineImportErrorGeneric"));
+          }
+        } else if (
+          serverFiles !== null ||
+          nextUsed !== null ||
+          nextLimit !== null ||
+          rawDir !== null
+        ) {
+          confirmedNames = names;
+        } else {
+          throw new Error(t("ui.spaces.WorkspacesSpace.reponse_invalide_3ed27e"));
+        }
+        if (nextUsed !== null || nextLimit !== null || rawDir !== null) {
+          setLivePersistentStats({
+            usedBytes: nextUsed,
+            limitMib: nextLimit,
+            workspaceDir: rawDir,
+            confirmedDir: Boolean(rawDir),
+            measuredAt: new Date(),
+          });
+        }
+        if (serverFiles !== null) {
+          setPersistedFiles(serverFiles);
+        }
+        setImportError(null);
+        setStorageRefreshError(null);
+        setInlineImportBatch({ names: confirmedNames, status: "completed" });
+      } catch {
+        if (gen !== storageRequestGenRef.current || !isMounted()) return;
+        const message = t("m323.workspaces.inlineImportErrorGeneric");
+        setImportError(message);
+        setStorageRefreshError(message);
+        setInlineImportBatch({ names, status: "failed" });
+      } finally {
+        if (gen === storageRequestGenRef.current && isMounted()) {
+          setStorageRefreshLoading(false);
+        }
+      }
+    },
+    [isMounted, k8sManaged, runtime.remoteSession?.csrf_token, runtime.runtimeMode, t],
+  );
+
+  const toggleQuickGuideMode = useCallback((mode: "import" | "clone") => {
+    setQuickGuideMode((current) => {
+      const next = current === mode ? null : mode;
+      if (current === "import" && next !== "import") {
+        setInlineImportBatch(null);
+        setImportError(null);
+      }
+      return next;
+    });
+  }, []);
 
   const refresh = useCallback(() => {
     setAttempt((number) => number + 1);
     if (k8sManaged) {
       void refreshPersistentStorage();
+      if (hasAuthenticatedWebSession) {
+        void loadPersistentFiles();
+      }
     }
-  }, [k8sManaged, refreshPersistentStorage]);
+  }, [hasAuthenticatedWebSession, k8sManaged, loadPersistentFiles, refreshPersistentStorage]);
   const handleCommandSuccess = useCallback(
-    (operation: string) => {
+    (operation: string, receipt: CommandReceipt) => {
       if (operation === "RetireWorktree") {
         const retired = retiringIdRef.current;
-        if (retired) {
-          retiringIdRef.current = null;
-          setRetiringId(null);
+        retiringIdRef.current = null;
+        setRetiringId(null);
+        if (retired && receipt.state === "completed") {
           setRetiredIds((prev) => {
             const next = new Set(prev);
             next.add(retired);
@@ -672,10 +1015,12 @@ export function WorkspacesSpace({
           });
           setSelected(null);
           if (contextWorktreeId === retired) {
+            const candidates = workspacesListRef.current.filter(
+              (item) =>
+                item.status !== "retired" && item.id !== retired && item.worktreeId !== retired,
+            );
             const primaryWorkspace =
-              workspacesListRef.current.find(
-                (item) => item.id !== retired && item.status !== "retired",
-              ) ?? null;
+              candidates.find((item) => item.worktreeId === null) ?? candidates[0] ?? null;
             context?.setWorkspace?.(primaryWorkspace);
             if (primaryWorkspace) {
               setRetireSwitchedNotice(true);
@@ -1073,7 +1418,7 @@ export function WorkspacesSpace({
               <Button
                 className="control-button control-button-primary"
                 onPress={() => {
-                  setQuickGuideMode((current) => (current === "import" ? null : "import"));
+                  toggleQuickGuideMode("import");
                 }}
                 data-testid="workspaces-btn-item-l1060"
               >
@@ -1083,13 +1428,36 @@ export function WorkspacesSpace({
               <Button
                 className="control-button"
                 onPress={() => {
-                  setQuickGuideMode((current) => (current === "clone" ? null : "clone"));
+                  toggleQuickGuideMode("clone");
                 }}
                 data-testid="workspaces-btn-item-l1069"
               >
                 <GitBranch size={15} strokeWidth={1.85} aria-hidden="true" />
                 <span>{t("ui.spaces.WorkspacesSpace.cloner_un_depot_git_e400f2")}</span>
               </Button>
+            </div>
+          ) : null}
+          {persistedFiles.length > 0 ? (
+            <div className="space-stack space-mt-2" data-testid="workspace-persisted-files-section">
+              <strong>
+                {t("m323.workspaces.persistedFilesTitle", {
+                  count: String(persistedFiles.length),
+                })}
+              </strong>
+              <ul className="space-stack" data-testid="workspace-persisted-files-list">
+                {persistedFiles.map((file) => (
+                  <li
+                    key={file.name}
+                    className="catalog-row"
+                    data-testid="workspace-persisted-file-item"
+                  >
+                    <span className="mono">{file.name}</span>
+                    <span className="catalog-caption tabular-nums">
+                      {formatBytesAsMib(file.sizeBytes)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
           ) : null}
           {quickGuideMode === "import" ? (
@@ -1099,7 +1467,19 @@ export function WorkspacesSpace({
               aria-label={t("ui.spaces.WorkspacesSpace.importer_des_fichiers_dans_l_4560b6")}
               data-testid="workspace-quick-import-guide"
             >
-              <div className="space-stack" data-testid="workspace-inline-import-zone">
+              <div
+                className="space-stack"
+                data-testid="workspace-inline-import-zone"
+                onDragOver={(event) => {
+                  event.preventDefault();
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const dropped = extractDroppedFiles(event.dataTransfer);
+                  if (dropped.length === 0) return;
+                  void uploadPersistentFiles(dropped);
+                }}
+              >
                 <strong>{t("m321.workspaces.inlineImportTitle")}</strong>
                 <p className="space-subtitle">
                   {t("m321.workspaces.inlineImportDrop", { dir: effectiveWorkspaceDir })}
@@ -1111,11 +1491,13 @@ export function WorkspacesSpace({
                       multiple
                       className="sr-only"
                       data-testid="workspace-inline-import-input"
+                      onClick={(event) => {
+                        event.currentTarget.value = "";
+                      }}
                       onChange={(event) => {
                         const files = Array.from(event.currentTarget.files ?? []);
                         if (files.length === 0) return;
-                        setStagedImportFiles(files.map((f) => f.name));
-                        void refreshPersistentStorage();
+                        void uploadPersistentFiles(files);
                       }}
                     />
                   </label>
@@ -1132,16 +1514,32 @@ export function WorkspacesSpace({
                     {t("ui.spaces.WorkspacesSpace.ouvrir_le_chat_pour_deposer__48df5f")}{" "}
                   </Button>
                 </div>
-                {stagedImportFiles.length > 0 ? (
+                {inlineImportBatch ? (
                   <p
                     role="status"
                     className="catalog-caption"
                     data-testid="workspace-inline-import-status"
                   >
-                    {t("m321.workspaces.inlineImportDone", {
-                      count: String(stagedImportFiles.length),
-                    })}{" "}
-                    ({stagedImportFiles.join(", ")})
+                    {inlineImportBatch.status === "completed"
+                      ? `${t("m321.workspaces.inlineImportDone", {
+                          count: String(inlineImportBatch.names.length),
+                        })} (${inlineImportBatch.names.join(", ")})`
+                      : inlineImportBatch.status === "uploading"
+                        ? `${t("m323.workspaces.inlineImportUploading", {
+                            count: String(inlineImportBatch.names.length),
+                          })} (${inlineImportBatch.names.join(", ")})`
+                        : `${t("m323.workspaces.inlineImportNotConfirmed", {
+                            count: String(inlineImportBatch.names.length),
+                          })} ${inlineImportBatch.names.join(", ")}`}
+                  </p>
+                ) : null}
+                {importError ? (
+                  <p
+                    role="alert"
+                    className="space-error-box"
+                    data-testid="workspace-inline-import-error"
+                  >
+                    {importError}
                   </p>
                 ) : null}
               </div>
@@ -1158,6 +1556,7 @@ export function WorkspacesSpace({
                 data-testid="workspace-inline-clone-form"
                 onSubmit={(event) => {
                   event.preventDefault();
+                  if (inlineClonePending) return;
                   const trimmedUrl = inlineCloneUrl.trim();
                   const isSafeGitUrl =
                     /^https:\/\/[A-Za-z0-9._-]+(?::\d+)?\/[^\s]+$/i.test(trimmedUrl) ||
@@ -1170,30 +1569,52 @@ export function WorkspacesSpace({
                     });
                     return;
                   }
-                  setInlineCloneStatus({
-                    kind: "ok",
-                    text: t("m321.workspaces.inlineCloneQueued", { url: trimmedUrl }),
-                  });
-                  if (activeProject) {
-                    void command.submit("DeclareWorkIntent", {
-                      projectId: activeProject,
-                      aggregateId: activeProject,
-                      expectedRevision: 0,
-                      payload: {
-                        kind: "git_clone",
-                        root_path: `${effectiveWorkspaceDir}/${
-                          trimmedUrl
-                            .split("/")
-                            .filter(Boolean)
-                            .at(-1)
-                            ?.replace(/\.git$/i, "") ?? "repo"
-                        }`,
-                        remote_url: trimmedUrl,
-                        ...(inlineCloneBranch.trim() ? { branch: inlineCloneBranch.trim() } : {}),
-                      },
+                  if (!activeProject) {
+                    setInlineCloneStatus({
+                      kind: "error",
+                      text: t("empty.workspacesNoProject"),
                     });
+                    return;
                   }
-                  refresh();
+                  const trimmedBranch = inlineCloneBranch.trim();
+                  const repoFolder = extractGitRepoFolderName(trimmedUrl);
+                  setInlineClonePending(true);
+                  setInlineCloneStatus({
+                    kind: "pending",
+                    text: t("m323.workspaces.inlineCloneSubmitting", { url: trimmedUrl }),
+                  });
+                  void (async () => {
+                    try {
+                      const receipt = await command.submitReceipt("DeclareWorkIntent", {
+                        projectId: activeProject,
+                        aggregateId: activeProject,
+                        expectedRevision: 0,
+                        payload: {
+                          kind: "git_clone",
+                          root_path: `${effectiveWorkspaceDir}/${repoFolder}`,
+                          remote_url: trimmedUrl,
+                          ...(trimmedBranch ? { branch: trimmedBranch } : {}),
+                        },
+                      });
+                      if (!isMounted()) return;
+                      if (receipt) {
+                        setInlineCloneStatus({
+                          kind: "ok",
+                          text: t("m321.workspaces.inlineCloneQueued", { url: trimmedUrl }),
+                        });
+                        refresh();
+                      } else {
+                        setInlineCloneStatus({
+                          kind: "error",
+                          text: t("m323.workspaces.inlineCloneFailed", { url: trimmedUrl }),
+                        });
+                      }
+                    } finally {
+                      if (isMounted()) {
+                        setInlineClonePending(false);
+                      }
+                    }
+                  })();
                 }}
               >
                 <strong>{t("m321.workspaces.inlineCloneTitle")}</strong>
@@ -1224,6 +1645,7 @@ export function WorkspacesSpace({
                   <button
                     type="submit"
                     className="control-button control-button-primary"
+                    disabled={inlineClonePending}
                     data-testid="workspace-inline-clone-submit"
                   >
                     {t("m321.workspaces.inlineCloneSubmit")}
@@ -1597,6 +2019,7 @@ export function WorkspacesSpace({
                 activeProject={activeProject}
                 activeRepoId={activeRepoId}
                 source={preferredWorktree}
+                sourceRevision={managed?.revision ?? null}
                 worktrees={selectableWorktrees}
                 defaultBranch={defaultBranch}
                 attempt={attempt}

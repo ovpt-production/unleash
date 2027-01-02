@@ -16,12 +16,14 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { parseCsvText } from "../../ipc/csvEditor";
 import { useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
 import { newUuid } from "../../ipc/uuid";
 import {
   extractErrorDetails,
   isOutcomeUnknownError,
+  isSuccessReceiptState,
   readUrlSearchParam,
   useProjectDirectory,
   useUrlSearchParamSync,
@@ -105,6 +107,34 @@ const WIZARD_DRAFT_STORAGE_KEY = "unleash:workflow-wizard-draft";
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function detectInlineCsvSeparator(raw: string): "," | ";" {
+  const cleaned = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+  let inQuotes = false;
+  let seenNonWhitespace = false;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned.charAt(i);
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleaned[i + 1] === '"') i += 1;
+        else inQuotes = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      seenNonWhitespace = true;
+      continue;
+    }
+    if (ch === "\r" || ch === "\n") {
+      if (seenNonWhitespace) break;
+      continue;
+    }
+    if (ch === ";") return ";";
+    if (ch !== " " && ch !== "\t") seenNonWhitespace = true;
+  }
+  return ",";
 }
 
 function readStoredWizardDrafts(): Map<WorkflowTemplateSpec["id"], TemplateCustomizationDraft> {
@@ -437,6 +467,10 @@ export function WorkflowCreationWizard({
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [wasOpen, setWasOpen] = useState(isOpen);
   const pendingDraft = useRef<string | null>(null);
+  const wizardSessionRef = useRef(0);
+  const verifySequenceRef = useRef(0);
+  const csvReadSequenceRef = useRef(0);
+  const lastInlineCsvSuffixRef = useRef<string | null>(null);
   const templateRadioRefs = useRef(new Map<WorkflowTemplateSpec["id"], HTMLButtonElement | null>());
   const initialStoredDrafts = useMemo(() => readStoredWizardDrafts(), []);
   const draftsByTemplateRef = useRef(
@@ -445,6 +479,9 @@ export function WorkflowCreationWizard({
   useLayoutEffect(() => {
     return () => {
       pendingDraft.current = null;
+      wizardSessionRef.current += 1;
+      verifySequenceRef.current += 1;
+      csvReadSequenceRef.current += 1;
     };
   }, [isOpen]);
   const [step, setStep] = useState<1 | 2>(() => (readUrlSearchParam("wizardStep") === "2" ? 2 : 1));
@@ -508,6 +545,8 @@ export function WorkflowCreationWizard({
       setRestoredNoticeKind(null);
       setSaveError(null);
       setSavedNotice(null);
+      setInlineCsvReport(null);
+      lastInlineCsvSuffixRef.current = null;
       setUncertainOutcome(null);
       setSaving(false);
     }
@@ -546,6 +585,8 @@ export function WorkflowCreationWizard({
   if (!isOpen) return null;
 
   function handleCloseWizard() {
+    verifySequenceRef.current += 1;
+    csvReadSequenceRef.current += 1;
     clearStoredWizardDrafts();
     onClose();
   }
@@ -573,9 +614,9 @@ export function WorkflowCreationWizard({
     setDescription(preserved ? preserved.description : next.summary);
     setPolicy(preserved ? preserved.policy : next.defaultPolicy);
     setCustomSource(preserved ? preserved.customSource : null);
+    lastInlineCsvSuffixRef.current = null;
     setRestoredNoticeKind(null);
     setSaveError(null);
-    setUncertainOutcome(null);
   }
 
   function resetCurrentTemplateToDefaults() {
@@ -586,18 +627,53 @@ export function WorkflowCreationWizard({
     setDescription(template.summary);
     setPolicy(template.defaultPolicy);
     setCustomSource(null);
+    setInlineCsvReport(null);
+    lastInlineCsvSuffixRef.current = null;
     setRestoredNoticeKind(null);
   }
 
   async function verifyUncertainOutcome() {
     if (!uncertainOutcome || uncertainOutcome.checking) return;
     const target = uncertainOutcome;
+    const session = wizardSessionRef.current;
+    const verifySeq = ++verifySequenceRef.current;
+    const isStillCurrent = () =>
+      wizardSessionRef.current === session && verifySequenceRef.current === verifySeq;
     setUncertainOutcome({ ...target, checking: true, checkMessage: null });
     try {
-      await transport.executeQuery("GetWorkflowDraft", {
+      const draftResponse = await transport.executeQuery("GetWorkflowDraft", {
         project_id: target.projectId,
         payload: { draft_id: target.draftId },
       });
+      const draftRec = isPlainRecord(draftResponse.result) ? draftResponse.result : null;
+      if (
+        !draftRec ||
+        draftRec.draft_id !== target.draftId ||
+        draftRec.project_id !== target.projectId
+      ) {
+        if (isStillCurrent()) {
+          setUncertainOutcome({
+            ...target,
+            checking: false,
+            checkMessage: t(
+              "ui.components.wizards.WorkflowCreationWizard.brouillon_relu_incoherent",
+            ),
+            confirmedAbsent: false,
+          });
+        }
+        return;
+      }
+      if (!isStillCurrent()) {
+        onSubmissionStateChange?.({
+          kind: "created",
+          draftId: target.draftId,
+          name: target.name,
+          source: target.source,
+          projectId: target.projectId,
+          closedDuringRequest: true,
+        });
+        return;
+      }
       clearStoredWizardDrafts();
       onSubmissionStateChange?.({
         kind: "created",
@@ -612,6 +688,7 @@ export function WorkflowCreationWizard({
       onClose();
       return;
     } catch (draftError) {
+      if (!isStillCurrent()) return;
       const draftDetails = extractErrorDetails(draftError);
       if (draftDetails.code !== "NotFound" && draftDetails.code !== "NotFoundOrHidden") {
         setUncertainOutcome({
@@ -631,7 +708,20 @@ export function WorkflowCreationWizard({
         project_id: target.projectId,
         payload: { command_id: target.commandId },
       });
+      if (!isStillCurrent()) return;
       const rec = isPlainRecord(receiptResponse.result) ? receiptResponse.result : null;
+      const receiptIdMismatch =
+        (typeof rec?.command_id === "string" && rec.command_id !== target.commandId) ||
+        (typeof rec?.aggregate_id === "string" && rec.aggregate_id !== target.draftId);
+      if (receiptIdMismatch) {
+        setUncertainOutcome({
+          ...target,
+          checking: false,
+          checkMessage: t("ui.components.wizards.WorkflowCreationWizard.recu_creation_incoherent"),
+          confirmedAbsent: false,
+        });
+        return;
+      }
       const state = typeof rec?.state === "string" ? rec.state.toLowerCase() : "";
       if (state === "accepted" || state === "applied" || state === "completed") {
         setUncertainOutcome({
@@ -664,6 +754,7 @@ export function WorkflowCreationWizard({
         confirmedAbsent: false,
       });
     } catch (receiptError) {
+      if (!isStillCurrent()) return;
       const receiptDetails = extractErrorDetails(receiptError);
       if (receiptDetails.code === "NotFound" || receiptDetails.code === "NotFoundOrHidden") {
         setUncertainOutcome({
@@ -732,6 +823,34 @@ export function WorkflowCreationWizard({
         payload: { source: { kind: "text", text: sourceToSave } },
       });
       const stillOpenOnThisDraft = current();
+      const receiptMatches = receipt.command_id === commandId && receipt.aggregate_id === draftId;
+      if (!receiptMatches) {
+        const msg = t("ui.components.wizards.WorkflowCreationWizard.recu_creation_incoherent");
+        onSubmissionStateChange?.({
+          kind: "failed",
+          draftId,
+          name: draftTitle,
+          projectId: targetProjectId,
+          message: msg,
+          uncertain: true,
+          closedDuringRequest: !stillOpenOnThisDraft,
+        });
+        if (stillOpenOnThisDraft) {
+          setUncertainOutcome({
+            draftId,
+            commandId,
+            projectId: targetProjectId,
+            name: draftTitle,
+            source: sourceToSave,
+            message: msg,
+            checking: false,
+            checkMessage: null,
+            confirmedAbsent: false,
+          });
+          setSaveError(null);
+        }
+        return;
+      }
       if (receipt.state === "blocked" || receipt.state === "rejected") {
         const msg = t(
           "ui.components.wizards.WorkflowCreationWizard.le_service_a_refuse_ce_broui_88b542",
@@ -746,6 +865,33 @@ export function WorkflowCreationWizard({
           closedDuringRequest: !stillOpenOnThisDraft,
         });
         if (stillOpenOnThisDraft) setSaveError(msg);
+        return;
+      }
+      if (!isSuccessReceiptState(receipt.state)) {
+        const msg = t("ui.components.wizards.WorkflowCreationWizard.recu_creation_incoherent");
+        onSubmissionStateChange?.({
+          kind: "failed",
+          draftId,
+          name: draftTitle,
+          projectId: targetProjectId,
+          message: msg,
+          uncertain: true,
+          closedDuringRequest: !stillOpenOnThisDraft,
+        });
+        if (stillOpenOnThisDraft) {
+          setUncertainOutcome({
+            draftId,
+            commandId,
+            projectId: targetProjectId,
+            name: draftTitle,
+            source: sourceToSave,
+            message: msg,
+            checking: false,
+            checkMessage: null,
+            confirmedAbsent: false,
+          });
+          setSaveError(null);
+        }
         return;
       }
 
@@ -1317,6 +1463,7 @@ export function WorkflowCreationWizard({
                 <div className="space-subcard space-stack" data-testid="workflow-inline-csv-import">
                   <label className="space-field">
                     <span>{t("m321.workflows.inlineCsvLabel")}</span>
+                    {/* ovpt-front-guard-allow: GUARD-RAW-HTML pre-existing wizard CSV file input targeted by workflow-inline-csv-input tests */}
                     <input
                       type="file"
                       accept=".csv,.tsv,text/csv"
@@ -1326,6 +1473,8 @@ export function WorkflowCreationWizard({
                       onChange={(event) => {
                         const file = event.currentTarget.files?.[0];
                         if (!file) return;
+                        const readSeq = ++csvReadSequenceRef.current;
+                        const session = wizardSessionRef.current;
                         const readPromise =
                           typeof file.text === "function"
                             ? file.text()
@@ -1339,44 +1488,85 @@ export function WorkflowCreationWizard({
                                 };
                                 reader.readAsText(file);
                               });
-                        void readPromise.then((raw) => {
-                          const lines = raw
-                            .split(/\r?\n/)
-                            .map((line) => line.trim())
-                            .filter((line) => line.length > 0);
-                          if (lines.length < 2) {
+                        void readPromise
+                          .then((raw) => {
+                            if (
+                              readSeq !== csvReadSequenceRef.current ||
+                              session !== wizardSessionRef.current
+                            ) {
+                              return;
+                            }
+                            if (!raw.trim()) {
+                              setInlineCsvReport({
+                                ok: false,
+                                filename: file.name,
+                                error: t("m321.workflows.inlineCsvTooShort"),
+                              });
+                              return;
+                            }
+                            const sep = detectInlineCsvSeparator(raw);
+                            let parsedTable;
+                            try {
+                              parsedTable = parseCsvText(raw, sep);
+                            } catch (parseErr) {
+                              const details = extractErrorDetails(parseErr);
+                              setInlineCsvReport({
+                                ok: false,
+                                filename: file.name,
+                                error: details.message || t("m321.workflows.inlineCsvNoHeaders"),
+                              });
+                              return;
+                            }
+                            const headers = parsedTable.headers
+                              .map((h) => h.trim())
+                              .filter(Boolean);
+                            if (headers.length === 0) {
+                              setInlineCsvReport({
+                                ok: false,
+                                filename: file.name,
+                                error: t("m321.workflows.inlineCsvNoHeaders"),
+                              });
+                              return;
+                            }
+                            if (parsedTable.rows.length < 1) {
+                              setInlineCsvReport({
+                                ok: false,
+                                filename: file.name,
+                                error: t("m321.workflows.inlineCsvTooShort"),
+                              });
+                              return;
+                            }
+                            setInlineCsvReport({
+                              ok: true,
+                              filename: file.name,
+                              rows: parsedTable.rows.length,
+                              columns: headers,
+                            });
+                            const summarySuffix = ` [CSV: ${file.name} (${String(parsedTable.rows.length)} rows, cols: ${headers.slice(0, 6).join(", ")})]`;
+                            const previousSuffix = lastInlineCsvSuffixRef.current;
+                            lastInlineCsvSuffixRef.current = summarySuffix;
+                            setCustomSource(null);
+                            setDescription((prev) => {
+                              const base =
+                                previousSuffix && prev.includes(previousSuffix)
+                                  ? prev.replace(previousSuffix, "").trim()
+                                  : prev.replace(/\s*\[CSV:[^\]]+\]\s*$/u, "").trim();
+                              return base ? `${base}${summarySuffix}` : summarySuffix.trim();
+                            });
+                          })
+                          .catch((readErr: unknown) => {
+                            if (
+                              readSeq !== csvReadSequenceRef.current ||
+                              session !== wizardSessionRef.current
+                            ) {
+                              return;
+                            }
                             setInlineCsvReport({
                               ok: false,
                               filename: file.name,
-                              error: t("m321.workflows.inlineCsvTooShort"),
+                              error: extractErrorDetails(readErr).message,
                             });
-                            return;
-                          }
-                          const sep = lines[0]?.includes(";") ? ";" : ",";
-                          const headers = (lines[0] ?? "")
-                            .split(sep)
-                            .map((h) => h.trim())
-                            .filter(Boolean);
-                          if (headers.length === 0) {
-                            setInlineCsvReport({
-                              ok: false,
-                              filename: file.name,
-                              error: t("m321.workflows.inlineCsvNoHeaders"),
-                            });
-                            return;
-                          }
-                          const dataRows = lines.slice(1);
-                          setInlineCsvReport({
-                            ok: true,
-                            filename: file.name,
-                            rows: dataRows.length,
-                            columns: headers,
                           });
-                          const summarySuffix = ` [CSV: ${file.name} (${String(dataRows.length)} rows, cols: ${headers.slice(0, 6).join(", ")})]`;
-                          setDescription((prev) =>
-                            prev.includes(file.name) ? prev : `${prev.trim()}${summarySuffix}`,
-                          );
-                        });
                       }}
                     />
                   </label>
@@ -1537,7 +1727,7 @@ export function WorkflowCreationWizard({
                   setStep(2);
                 }}
               >
-                <span>Continuer</span>
+                <span>{t("ui.components.wizards.WorkflowCreationWizard.continuer")}</span>
                 <ArrowRight size={14} strokeWidth={1.85} aria-hidden="true" />
               </Button>
             ) : (

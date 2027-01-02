@@ -406,18 +406,41 @@ export function HierarchyInspector({
     return out;
   }, [activeExtraInv?.items, agentId, invocationsRead]);
 
+  const activePendingInterrupt = useMemo(() => {
+    if (!pendingInterrupt || isReadOnly || controlsLocked || !projectId) {
+      return null;
+    }
+    const current = allInvocations.find((item) => item.id === pendingInterrupt.id);
+    if (
+      !current ||
+      current.revision === null ||
+      current.revision !== pendingInterrupt.revision ||
+      !isInterruptibleInvocationState(current.state)
+    ) {
+      return null;
+    }
+    return current;
+  }, [allInvocations, controlsLocked, isReadOnly, pendingInterrupt, projectId]);
+
+  useEffect(() => {
+    if (pendingInterrupt !== null && activePendingInterrupt === null) {
+      setPendingInterrupt(null);
+    }
+  }, [activePendingInterrupt, pendingInterrupt]);
+
   const terminals = useMemo(() => {
     const first = terminalsRead.state === "ready" ? terminalsRead.data.items : [];
     const extra = activeExtraTerm?.items ?? [];
     const seen = new Set<string>();
     const out: TerminalSummary[] = [];
     for (const item of [...first, ...extra]) {
+      if (item.ownerAgentId !== null && item.ownerAgentId !== agentId) continue;
       if (seen.has(item.id)) continue;
       seen.add(item.id);
       out.push(item);
     }
     return out;
-  }, [activeExtraTerm?.items, terminalsRead]);
+  }, [activeExtraTerm?.items, agentId, terminalsRead]);
 
   const relatedEvents = agentId
     ? recentEvents.filter((item) => eventRelatesToAgent(item, agentId))
@@ -664,13 +687,13 @@ export function HierarchyInspector({
             )}
           </QueryStateView>
           <InlineConfirmDialog
-            open={pendingInterrupt !== null && !isReadOnly}
+            open={activePendingInterrupt !== null}
             title={t("ui.components.HierarchyInspector.confirmer_l_interruption_de__25592f")}
             description={
-              pendingInterrupt
+              activePendingInterrupt
                 ? t("ui.components.HierarchyInspector.une_demande_d_interruption_v_733e13", {
-                    p0: pendingInterrupt.id.slice(0, 8),
-                    p1: formatEnumLabel(pendingInterrupt.state),
+                    p0: activePendingInterrupt.id.slice(0, 8),
+                    p1: formatEnumLabel(activePendingInterrupt.state),
                     p2: agent.name,
                   })
                 : ""
@@ -680,7 +703,7 @@ export function HierarchyInspector({
             isPending={mutationBlocked}
             testId="hierarchy-interrupt-confirm"
             onConfirm={() => {
-              const target = pendingInterrupt;
+              const target = activePendingInterrupt;
               setPendingInterrupt(null);
               if (
                 !target ||

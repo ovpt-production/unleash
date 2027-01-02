@@ -315,6 +315,7 @@ function WorkflowSkillContract({
 }) {
   useI18n();
   const [cursor, setCursor] = useState<string | null>(null);
+  const [seenCursors, setSeenCursors] = useState<readonly string[]>([]);
   const [pagesLoaded, setPagesLoaded] = useState(1);
   const [retryAttempt, setRetryAttempt] = useState(0);
   const search = useMemo<GuiQueryInput>(
@@ -340,14 +341,18 @@ function WorkflowSkillContract({
         )
       : "";
   const nextCursor = candidates.state === "ready" ? candidates.data.nextCursor : null;
+  const cursorRepeated =
+    nextCursor !== null && (nextCursor === cursor || seenCursors.includes(nextCursor));
   const shouldAutoAdvance =
     candidates.state === "ready" &&
     !matchedVersionId &&
     nextCursor !== null &&
+    !cursorRepeated &&
     pagesLoaded < MAX_AUTO_SKILL_PAGES;
 
   useEffect(() => {
     if (!shouldAutoAdvance || !nextCursor) return;
+    setSeenCursors((prev) => (prev.includes(nextCursor) ? prev : [...prev, nextCursor]));
     setCursor(nextCursor);
     setPagesLoaded((count) => count + 1);
   }, [nextCursor, shouldAutoAdvance]);
@@ -444,7 +449,14 @@ function WorkflowSkillContract({
           <Button
             className="control-button"
             onPress={() => {
-              setCursor(nextCursor);
+              if (nextCursor === cursor) {
+                setRetryAttempt((n) => n + 1);
+              } else {
+                setSeenCursors((prev) =>
+                  prev.includes(nextCursor) ? prev : [...prev, nextCursor],
+                );
+                setCursor(nextCursor);
+              }
               setPagesLoaded((count) => count + 1);
             }}
             data-testid="workflow-role-contract-btn-poursuivre-la-recherche"

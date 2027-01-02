@@ -8,8 +8,13 @@ import "../styles/terminal-emulator.css";
 import { Button } from "react-aria-components";
 import { ProjectContext } from "../ipc/projectContext";
 import { useRuntimeContext } from "../ipc/runtimeContext";
-import { buildSendTerminalInputCommand } from "../ipc/terminalInput";
+import {
+  buildSendTerminalInputCommand,
+  MAX_TERMINAL_INPUT_BYTES,
+  measureTerminalInputBytes,
+} from "../ipc/terminalInput";
 import type { CommandReceipt, TerminalProjection, TransportAdapter } from "../ipc/types";
+import { formatLocalizedNumber } from "../i18n/formatters";
 import { extractErrorDetails } from "../spaces/shared";
 import { formatPlainTerminalLog } from "../spaces/terminals/terminalReads";
 import { EmptyState } from "./ui/EmptyState";
@@ -365,11 +370,13 @@ export function TerminalPanel({
   const terminalKey = terminal
     ? `${terminal.terminalId ?? "proc"}:${terminal.processRunUuid}:${String(terminal.fence)}`
     : "none";
+  const currentTerminalKeyRef = useRef(terminalKey);
+  currentTerminalKeyRef.current = terminalKey;
   const [commandInputState, setCommandInputState] = useState<{
     readonly key: string;
     readonly value: string;
   }>({ key: terminalKey, value: "" });
-  const [inputSeq, setInputSeq] = useState<number>(terminal?.nextInputSeq ?? 1);
+  const [inputSeqByKey, setInputSeqByKey] = useState<Readonly<Record<string, number>>>({});
   const [extraLinesState, setExtraLinesState] = useState<{
     key: string;
     lines: string[];
@@ -403,10 +410,6 @@ export function TerminalPanel({
   useEffect(() => {
     latestOutputRef.current = output;
   }, [output]);
-
-  useEffect(() => {
-    setInputSeq(terminal?.nextInputSeq ?? 1);
-  }, [terminalKey, terminal?.nextInputSeq]);
 
   useEffect(() => {
     const host = xtermHostRef.current;
@@ -738,15 +741,18 @@ export function TerminalPanel({
     );
   }
 
-  const effectiveSeq = Math.max(inputSeq, terminal.nextInputSeq ?? 1);
+  const effectiveSeq = Math.max(inputSeqByKey[terminalKey] ?? 1, terminal.nextInputSeq ?? 1);
   const effectiveProjectId = terminal.projectId ?? projectCtx?.projectId ?? null;
   const hasVerifiedTarget = Boolean(effectiveProjectId && terminal.terminalId);
+  const inputByteLength = measureTerminalInputBytes(commandInput);
+  const inputTooLarge = inputByteLength > MAX_TERMINAL_INPUT_BYTES;
   const canSend = Boolean(
     !readOnlySession &&
     !isSending &&
     hasVerifiedTarget &&
     terminal.leaseId &&
-    commandInput.trim().length > 0,
+    commandInput.trim().length > 0 &&
+    !inputTooLarge,
   );
   const sendDisabledReason = readOnlySession
     ? t("ui.components.TerminalPanel.envoi_desactive_en_session_l_b11ea9")
@@ -756,16 +762,22 @@ export function TerminalPanel({
         ? t("ui.components.TerminalPanel.vue_consultative_le_projet_a_18582a")
         : !terminal.leaseId
           ? t("ui.components.TerminalPanel.session_interactive_non_acqu_3ef3d9")
-          : commandInput.trim().length === 0
-            ? t("ui.components.TerminalPanel.saisissez_une_commande_pour__7ab543")
-            : null;
+          : inputTooLarge
+            ? t("ui.components.TerminalPanel.commande_trop_longue_octets", {
+                bytes: formatLocalizedNumber(inputByteLength),
+                max: formatLocalizedNumber(MAX_TERMINAL_INPUT_BYTES),
+              })
+            : commandInput.trim().length === 0
+              ? t("ui.components.TerminalPanel.saisissez_une_commande_pour__7ab543")
+              : null;
 
   const handleSendCommand = async (): Promise<void> => {
-    if (readOnlySession || isSending) {
+    if (readOnlySession || isSending || inputTooLarge) {
       return;
     }
     const targetKey = terminalKey;
     const submittedText = commandInput;
+    const sentSeq = effectiveSeq;
     const command = buildSendTerminalInputCommand({
       projectId: effectiveProjectId,
       terminalId: terminal.terminalId ?? null,
@@ -773,7 +785,7 @@ export function TerminalPanel({
       leaseId: terminal.leaseId,
       fence: terminal.fence,
       controlRevision: terminal.controlRevision ?? terminal.fence,
-      inputSeq: effectiveSeq,
+      inputSeq: sentSeq,
       inputText: submittedText,
     });
     if (!command) {
@@ -783,25 +795,35 @@ export function TerminalPanel({
     setStatusMessageState({ key: targetKey, message: "Envoi en cours…" });
     try {
       const receipt = await transport.submitCommand("SendTerminalInput", command);
-      setLastReceiptState({ key: targetKey, receipt });
-      if (receipt.state === "accepted" || receipt.state === "completed") {
-        const echoLine = `> ${submittedText.trim()}`;
-        setExtraLinesState((prev) => ({
-          key: targetKey,
-          lines: prev.key === targetKey ? [...prev.lines, echoLine].slice(-2000) : [echoLine],
+      const isCurrentTarget = currentTerminalKeyRef.current === targetKey;
+      const receiptMatches =
+        receipt.command_id === command.command_id && receipt.aggregate_id === command.aggregate_id;
+      if (isCurrentTarget) {
+        setLastReceiptState({ key: targetKey, receipt });
+      }
+      if (receiptMatches && (receipt.state === "accepted" || receipt.state === "completed")) {
+        setInputSeqByKey((prev) => ({
+          ...prev,
+          [targetKey]: Math.max(prev[targetKey] ?? 1, sentSeq + 1),
         }));
-        setStatusMessageState({
-          key: targetKey,
-          message: t("ui.components.TerminalPanel.commande_envoyee_00277c"),
-        });
-        setCommandInputState((prev) =>
-          prev.key === targetKey && prev.value === submittedText
-            ? { key: targetKey, value: "" }
-            : prev,
-        );
-        setInputSeq(effectiveSeq + 1);
-        onInputSent?.();
-      } else {
+        if (isCurrentTarget) {
+          const echoLine = `> ${submittedText.trim()}`;
+          setExtraLinesState((prev) => ({
+            key: targetKey,
+            lines: prev.key === targetKey ? [...prev.lines, echoLine].slice(-2000) : [echoLine],
+          }));
+          setStatusMessageState({
+            key: targetKey,
+            message: t("ui.components.TerminalPanel.commande_envoyee_00277c"),
+          });
+          setCommandInputState((prev) =>
+            prev.key === targetKey && prev.value === submittedText
+              ? { key: targetKey, value: "" }
+              : prev,
+          );
+          onInputSent?.();
+        }
+      } else if (isCurrentTarget) {
         setStatusMessageState({
           key: targetKey,
           message: t("ui.components.TerminalPanel.envoi_refuse_par_le_service_5210f3"),
@@ -809,14 +831,16 @@ export function TerminalPanel({
         ptyInputRef.current?.focus();
       }
     } catch (error) {
-      const details = extractErrorDetails(error);
-      setStatusMessageState({
-        key: targetKey,
-        message: t("ui.components.TerminalPanel.echec_de_l_envoi_vers_le_ter_6edfdb", {
-          p0: details.message,
-        }),
-      });
-      ptyInputRef.current?.focus();
+      if (currentTerminalKeyRef.current === targetKey) {
+        const details = extractErrorDetails(error);
+        setStatusMessageState({
+          key: targetKey,
+          message: t("ui.components.TerminalPanel.echec_de_l_envoi_vers_le_ter_6edfdb", {
+            p0: details.message,
+          }),
+        });
+        ptyInputRef.current?.focus();
+      }
     } finally {
       setSendingForKey((prev) => (prev === targetKey ? null : prev));
     }

@@ -4,9 +4,11 @@
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Copy, Info, X } from "lucide-react";
 import {
+  UNKNOWN_REVISION,
   UNLEASH_PRODUCT_DISPLAY,
   formatRevisionDisplay,
   formatVersionClipboardText,
+  normalizeGitRevision,
   type ProductVersionInfo,
 } from "../ipc/version";
 import { t, useI18n } from "../i18n";
@@ -22,6 +24,11 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const copyReqIdRef = useRef(0);
+  const versionKey = `${version.product}|${version.release}|${version.version}|${version.revision}`;
+  const versionKeyRef = useRef(versionKey);
+  versionKeyRef.current = versionKey;
   const popoverId = useId();
   const titleId = useId();
 
@@ -60,16 +67,30 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
     };
   }, [closePopover, open]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      copyReqIdRef.current += 1;
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
+
+  useEffect(() => {
+    copyReqIdRef.current += 1;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopyState("idle");
+  }, [versionKey]);
 
   const handleCopy = useCallback(async () => {
+    const reqId = ++copyReqIdRef.current;
+    const targetVersionKey = versionKey;
     const payload = formatVersionClipboardText(version);
     try {
       const clipboard =
@@ -78,22 +99,49 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
           : undefined;
       if (clipboard && typeof clipboard.writeText === "function") {
         await clipboard.writeText(payload);
+        if (
+          !mountedRef.current ||
+          copyReqIdRef.current !== reqId ||
+          versionKeyRef.current !== targetVersionKey
+        ) {
+          return;
+        }
         setCopyState("copied");
       } else {
+        if (
+          !mountedRef.current ||
+          copyReqIdRef.current !== reqId ||
+          versionKeyRef.current !== targetVersionKey
+        ) {
+          return;
+        }
         setCopyState("error");
       }
     } catch {
+      if (
+        !mountedRef.current ||
+        copyReqIdRef.current !== reqId ||
+        versionKeyRef.current !== targetVersionKey
+      ) {
+        return;
+      }
       setCopyState("error");
     }
     if (copyTimerRef.current !== null) {
       clearTimeout(copyTimerRef.current);
     }
     copyTimerRef.current = setTimeout(() => {
-      setCopyState("idle");
+      copyTimerRef.current = null;
+      if (mountedRef.current && copyReqIdRef.current === reqId) {
+        setCopyState("idle");
+      }
     }, 2500);
-  }, [version]);
+  }, [version, versionKey]);
 
-  const revisionDisplay = formatRevisionDisplay(version.revision);
+  const revisionDisplay =
+    normalizeGitRevision(version.revision) === UNKNOWN_REVISION
+      ? t("ui.components.VersionBadge.non_renseignee")
+      : formatRevisionDisplay(version.revision);
 
   return (
     <div ref={containerRef} className="ovpt-version-widget">
@@ -147,7 +195,7 @@ export const VersionBadge = memo(function VersionBadge({ version }: VersionBadge
           </div>
           <dl className="ovpt-version-meta">
             <div className="ovpt-version-meta-row">
-              <dt>Produit</dt>
+              <dt>{t("ui.components.VersionBadge.produit")}</dt>
               <dd data-testid="ovpt-version-product">{UNLEASH_PRODUCT_DISPLAY}</dd>
             </div>
             <div className="ovpt-version-meta-row">

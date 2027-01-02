@@ -1094,7 +1094,7 @@ fn tx_validate_guided_setup(
             message: "l'intitulé de l'objectif ne peut pas être vide".to_owned(),
         });
     }
-    if document.goal_criteria.is_empty() {
+    if !document.goal_criteria.iter().any(|c| !c.trim().is_empty()) {
         diagnostics.push(GuidedSetupDiagnostic {
             code: "GOAL_CRITERIA_REQUIRED".to_owned(),
             path: "document.goal_criteria".to_owned(),

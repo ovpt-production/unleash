@@ -49,7 +49,10 @@ def test_complete_demo_provides_the_lots_consumed_by_the_loop(monkeypatch):
     cli = client()
     cli.create_project = Mock(return_value="p")
     cli.assign_mission = Mock(return_value=("m", {"revision": 1}))
-    cli.query.side_effect = [{"status": "valid", "normalized_digest": "v1"}, {"state": "succeeded"}]
+    cli.query.side_effect = [
+        {"status": "valid", "normalized_digest": "v1"},
+        {"state": "succeeded", "for_each_cursors": [{"item_count": 3, "next_index": 3}]},
+    ]
     monkeypatch.setattr(demo, "DaemonSession", lambda: nullcontext(cli))
     assert demo.run_demo("complete", False) == 0
     draft = json.loads(cli.command.call_args_list[0].args[3]["source"]["text"])
@@ -64,7 +67,7 @@ def test_complete_demo_provides_the_lots_consumed_by_the_loop(monkeypatch):
 def test_wait_stops_on_first_terminal_state(monkeypatch, terminal):
     cli = client()
     cli.query.side_effect = [{"valid": True, "normalized_digest": "digest"}, {"state": "running"}, {"state": terminal}]
-    clock = Mock(side_effect=[0, .1, .2])
+    clock = Mock(side_effect=[0, .1, .2, .25])
     monkeypatch.setattr(ipc, "time", SimpleNamespace(monotonic=clock, sleep=Mock()))
     result = launch(cli, workflow_id="requested", inputs={"lots": [1, 2]})
     assert result["run"]["state"] == terminal and result["workflow_id"] == "requested"

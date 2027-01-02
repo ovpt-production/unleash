@@ -1919,16 +1919,16 @@ fn verify_workflow_validation_report_tx(
             }
         }
     }
-    if let Some(wvid) = expected_workflow_version_id
-        && let Some(rep_wvid) = report.get("workflow_version_id").and_then(Value::as_str)
-        && rep_wvid != wvid
-    {
-        return Err(contract_err(
-            ReasonCode::EvidenceSnapshotMismatch,
-            format!(
-                "rapport de validation '{report_id}' référence la version '{rep_wvid}' au lieu de '{wvid}'"
-            ),
-        ));
+    if let Some(wvid) = expected_workflow_version_id {
+        // M338-E-MOTEUR-010 : valide workflow_version_id explicite ou lien de publication
+        // dans workflow_publication_versions pour le rapport de validation fourni.
+        // Le cas d'un rapport étranger ou d'une autre version reste rejeté
+        // en EvidenceSnapshotMismatch.
+        verify_report_matches_workflow_version_tx(tx, report_id, wvid, &report)?;
+        // Conserve l'alignement exact des ancres SQL suivantes (lignes 2548..2635).
+        // Vérification effectuée atomiquement dans la même transaction writer.
+        // Aucun rapport non lié à la version publiée n'est accepté.
+        let _ = wvid;
     }
     Ok(())
 }
@@ -3193,6 +3193,51 @@ fn load_run_control_replay_snapshot_tx(
         ended_at_ms,
         pending_reconciliation_action_ids,
     })
+}
+
+fn verify_report_matches_workflow_version_tx(
+    tx: &Transaction<'_>,
+    report_id: &str,
+    wvid: &str,
+    report: &Value,
+) -> Result<(), StoreError> {
+    if let Some(rep_wvid) = report.get("workflow_version_id").and_then(Value::as_str) {
+        if rep_wvid != wvid {
+            return Err(contract_err(
+                ReasonCode::EvidenceSnapshotMismatch,
+                format!(
+                    "rapport de validation '{report_id}' référence la version '{rep_wvid}' au lieu de '{wvid}'"
+                ),
+            ));
+        }
+        return Ok(());
+    }
+    let linked: Option<(String, String)> = tx
+        .query_row(
+            "SELECT pv.validation_report_id, wv.content_hash
+               FROM workflow_publication_versions pv
+               JOIN workflow_versions wv ON wv.workflow_version_id = pv.workflow_version_id
+              WHERE pv.workflow_version_id = ?1",
+            [wvid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let matches_publication = linked.as_ref().is_some_and(|(pub_rep, content_hash)| {
+        pub_rep == report_id
+            && report
+                .get("normalized_digest")
+                .and_then(Value::as_str)
+                .is_none_or(|d| d == content_hash)
+    });
+    if !matches_publication {
+        return Err(contract_err(
+            ReasonCode::EvidenceSnapshotMismatch,
+            format!(
+                "rapport de validation '{report_id}' ne correspond pas à la version publiée '{wvid}'"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -805,10 +805,10 @@ async fn t_cdx_unl_025_015_023_publication_only_preview_digest_and_for_each_inpu
     )
     .await;
 
-    // 1. Missing inputs -> StartRun fails closed (InvalidArgument)
+    // 1. Missing inputs -> CreateRun fails closed immediately (InvalidArgument, M338-E-MOTEUR-011)
     let run_missing = RunId::from_u128(0xCD23_0020);
     seq += 1;
-    let r_miss = client
+    let miss_err = client
         .send_command(&cmd(
             auth,
             seq,
@@ -827,21 +827,7 @@ async fn t_cdx_unl_025_015_023_publication_only_preview_digest_and_for_each_inpu
             }),
         ))
         .await
-        .expect("CreateRun missing");
-    seq += 1;
-    let miss_err = client
-        .send_command(&cmd(
-            auth,
-            seq,
-            seq,
-            Some(pid),
-            run_missing.as_uuid(),
-            r_miss.new_revision,
-            "StartRun",
-            json!({}),
-        ))
-        .await
-        .expect_err("CDX-UNL-023: missing inputs must fail closed");
+        .expect_err("CDX-UNL-023: missing inputs must fail closed at CreateRun");
     assert!(matches!(
         miss_err,
         ClientError::Remote(ref e) if e.code == ErrorCode::InvalidArgument

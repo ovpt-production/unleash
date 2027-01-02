@@ -181,10 +181,10 @@ function makeWorkflowDoc(name: string, workflowId: string) {
   };
 }
 
-function makeConversationReply(messageId: string, body: string) {
+function makeConversationReply(messageId: string, body: string, conversationId = "conv-1") {
   return okQuery({
     conversation: {
-      conversation_id: "conv-1",
+      conversation_id: conversationId,
       state: "active",
       revision: 1,
       created_at_ms: 1,
@@ -262,6 +262,7 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
     // 1. 1re proposition -> relance en attente (bouton désactivé) -> 2e réponse appliquée
     {
       let convCall = 0;
+      let secondConvId = "conv-1";
       const secondRunDeferred = deferred<QueryResponse>();
       const onApply = vi.fn();
       const onClose = vi.fn();
@@ -272,14 +273,17 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
             profiles: [qualifiedProfile],
             next_after_profile_id: null,
           }),
-          GetConversation: () => {
+          GetConversation: (req) => {
+            const convId = String(req.payload.conversation_id);
             convCall += 1;
             if (convCall === 1) {
               return makeConversationReply(
                 "m-1",
                 `Première proposition :\n\`\`\`json\n${JSON.stringify(doc1, null, 2)}\n\`\`\``,
+                convId,
               );
             }
+            secondConvId = convId;
             return secondRunDeferred.promise;
           },
         },
@@ -327,6 +331,7 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
           makeConversationReply(
             "m-2",
             `Deuxième proposition :\n\`\`\`json\n${JSON.stringify(doc2, null, 2)}\n\`\`\``,
+            secondConvId,
           ),
         );
         await Promise.resolve();
@@ -354,12 +359,14 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
             profiles: [qualifiedProfile],
             next_after_profile_id: null,
           }),
-          GetConversation: () => {
+          GetConversation: (req) => {
+            const convId = String(req.payload.conversation_id);
             convCall += 1;
             if (convCall === 1) {
               return makeConversationReply(
                 "m-ok",
                 `Première proposition :\n\`\`\`json\n${JSON.stringify(doc1, null, 2)}\n\`\`\``,
+                convId,
               );
             }
             return failingRun.promise;
@@ -422,12 +429,14 @@ describe("M309 Post-V2 Flows A (AUI-5207, AUI-5209, AUI-5208, AUI-5211, AUI-5210
             profiles: [qualifiedProfile],
             next_after_profile_id: null,
           }),
-          GetConversation: () => {
+          GetConversation: (req) => {
+            const convId = String(req.payload.conversation_id);
             convCall += 1;
             if (convCall === 1) {
               return makeConversationReply(
                 "m-first",
                 `Première proposition :\n\`\`\`json\n${JSON.stringify(doc1, null, 2)}\n\`\`\``,
+                convId,
               );
             }
             return cancelledRun.promise;

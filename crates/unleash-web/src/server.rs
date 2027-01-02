@@ -90,6 +90,11 @@ use crate::sse::{
     DEFAULT_SSE_HEARTBEAT_INTERVAL, SseBody, SseEventSink, WorkspaceSseScope, parse_sse_request,
 };
 use crate::version::resolve_product_version_from_env;
+use crate::workspace_files::{
+    MAX_WORKSPACE_FILES_BODY_BYTES, WorkspaceFilesUploadRequest, compute_dir_bytes_bounded,
+    import_workspace_files_blocking, list_workspace_files_blocking,
+    validate_and_decode_upload_request,
+};
 
 /// Plafond de taille des requêtes d'authentification (`16 KiB`).
 const MAX_AUTH_BODY_BYTES: usize = 16 * 1024;
@@ -281,6 +286,8 @@ struct WebAppState {
     ai_guard_providers_url: Option<String>,
     /// Cache court (`5 s`) de la mesure bornée d'utilisation disque de `workspace_dir`.
     storage_usage_cache: Arc<tokio::sync::RwLock<Option<(u64, Instant)>>>,
+    /// Verrou de sérialisation des écritures fichiers dans `workspace_dir` (contrôle quota atomique).
+    workspace_files_write_lock: Arc<tokio::sync::Mutex<()>>,
     /// Registre idempotent en mémoire des espaces provisionnés via `POST /api/v1/suite/workspaces/provision` (`R-02`).
     provisioned_workspaces:
         Arc<Mutex<HashMap<String, crate::suite::SuiteProvisionedWorkspaceRecord>>>,
@@ -1066,6 +1073,7 @@ const fn http_status_error_code(status: u16) -> &'static str {
         502 => "HTTP_BAD_GATEWAY",
         503 => "HTTP_SERVICE_UNAVAILABLE",
         504 => "HTTP_GATEWAY_TIMEOUT",
+        507 => "HTTP_INSUFFICIENT_STORAGE",
         500..=599 => "HTTP_INTERNAL_ERROR",
         _ => "HTTP_CLIENT_ERROR",
     }
@@ -1417,6 +1425,9 @@ fn max_body_bytes_for_route(method: &Method, path: &str) -> usize {
         }
         if path == "/api/v1/secrets/import-write-only" {
             return MAX_SECRET_IMPORT_BODY_BYTES;
+        }
+        if path == "/api/v1/workspace/files" {
+            return MAX_WORKSPACE_FILES_BODY_BYTES;
         }
         if path == "/api/v1/markdown"
             || path.starts_with("/api/v1/query/")
@@ -1791,6 +1802,13 @@ async fn route_request(
         (Method::POST, "/api/v1/skills/sync") => {
             handle_post_skills_sync(req.headers(), req.verified_aiguard.as_ref(), peer, state).await
         }
+        (Method::GET, "/api/v1/workspace/files") => {
+            handle_get_workspace_files(req.headers(), req.verified_aiguard.as_ref(), peer, state)
+                .await
+        }
+        (Method::POST, "/api/v1/workspace/files") => {
+            handle_post_workspace_files(req, peer, state).await
+        }
         (Method::GET, "/api/v1/operations") => {
             handle_list_operations(req.headers(), req.verified_aiguard.as_ref(), peer, state).await
         }
@@ -1884,6 +1902,7 @@ fn allowed_methods_for_path(path: &str) -> Option<&'static str> {
         | "/api/v1/operations"
         | "/api/v1/suite/pending-summary"
         | "/api/v1/events" => Some("GET"),
+        "/api/v1/workspace/files" => Some("GET, POST"),
         "/api/v1/auth/login"
         | "/api/v1/auth/logout"
         | "/api/v1/skills/sync"
@@ -2149,6 +2168,7 @@ fn build_web_app_state(
         storage_limit_mib: runtime_ctx.storage_limit_mib,
         ai_guard_providers_url: runtime_ctx.ai_guard_providers_url,
         storage_usage_cache: Arc::new(tokio::sync::RwLock::new(None)),
+        workspace_files_write_lock: Arc::new(tokio::sync::Mutex::new(())),
         provisioned_workspaces: Arc::new(Mutex::new(HashMap::new())),
         keyring,
         ha_relay_auth,
@@ -2439,8 +2459,6 @@ fn resolve_ai_guard_providers_url(
 }
 
 const STORAGE_USAGE_CACHE_TTL: Duration = Duration::from_secs(5);
-const STORAGE_USAGE_MAX_ENTRIES: usize = 10_000;
-const STORAGE_USAGE_MAX_DEPTH: usize = 16;
 
 async fn measure_workspace_storage_used_bytes(state: &WebAppState) -> Option<u64> {
     let dir = state.workspace_dir.clone()?;
@@ -2460,41 +2478,6 @@ async fn measure_workspace_storage_used_bytes(state: &WebAppState) -> Option<u64
         *guard = Some((measured, Instant::now()));
     }
     Some(measured)
-}
-
-fn compute_dir_bytes_bounded(root: &Path) -> Option<u64> {
-    let root_meta = std::fs::symlink_metadata(root).ok()?;
-    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
-        return None;
-    }
-    let mut total: u64 = 0;
-    let mut visited: usize = 0;
-    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if visited >= STORAGE_USAGE_MAX_ENTRIES {
-                return Some(total);
-            }
-            visited = visited.saturating_add(1);
-            let Ok(ft) = entry.file_type() else {
-                continue;
-            };
-            if ft.is_symlink() {
-                continue;
-            }
-            if ft.is_file() {
-                if let Ok(meta) = entry.metadata() {
-                    total = total.saturating_add(meta.len());
-                }
-            } else if ft.is_dir() && depth < STORAGE_USAGE_MAX_DEPTH {
-                stack.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    Some(total)
 }
 
 fn with_configured_base_path(base_path: Option<&str>, target: &str) -> String {
@@ -4457,6 +4440,165 @@ async fn handle_post_skills_sync(
     }
     let catalog = state.skills_sync.sync_now().await;
     build_json_response(StatusCode::OK, &catalog, peer.is_secure, &[], false)
+}
+
+async fn handle_get_workspace_files(
+    headers: &HeaderMap,
+    verified_aiguard: Option<&crate::auth::aiguard_proxy::VerifiedAiGuardIdentity>,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    if let Err(err) = require_authenticated_session_with_workspace(
+        headers,
+        verified_aiguard,
+        None,
+        peer,
+        state,
+        false,
+        false,
+    )
+    .await
+    {
+        return build_error_response(&err, peer.is_secure);
+    }
+    let Some(workspace_dir) = state.workspace_dir.clone() else {
+        return build_error_response(
+            &HttpApiError::service_unavailable(
+                "Aucun répertoire de travail persistant configuré sur cette instance.",
+            ),
+            peer.is_secure,
+        );
+    };
+    let storage_limit_mib = state.storage_limit_mib;
+    let listed = tokio::task::spawn_blocking(move || {
+        list_workspace_files_blocking(&workspace_dir, storage_limit_mib)
+    })
+    .await;
+    match listed {
+        Ok(Ok(resp)) => {
+            {
+                let mut guard = state.storage_usage_cache.write().await;
+                *guard = Some((resp.storage_used_bytes, Instant::now()));
+            }
+            build_json_response(StatusCode::OK, &resp, peer.is_secure, &[], false)
+        }
+        Ok(Err(err)) => {
+            {
+                let mut guard = state.storage_usage_cache.write().await;
+                *guard = None;
+            }
+            build_error_response(&err, peer.is_secure)
+        }
+        Err(_) => build_error_response(
+            &HttpApiError::internal(
+                "Tâche de lecture des fichiers de l'espace de travail interrompue.",
+            ),
+            peer.is_secure,
+        ),
+    }
+}
+
+async fn handle_post_workspace_files(
+    req: WebRequest,
+    peer: &PeerContext,
+    state: &WebAppState,
+) -> Response<BoxBody<Bytes, std::io::Error>> {
+    let (_, session, _) = match require_authenticated_session_with_workspace(
+        req.headers(),
+        req.verified_aiguard.as_ref(),
+        None,
+        peer,
+        state,
+        true,
+        false,
+    )
+    .await
+    {
+        Ok(triple) => triple,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    if session.read_only {
+        tracing::warn!(
+            error_code = "VIEWER_WORKSPACE_FILE_IMPORT_FORBIDDEN",
+            actor = %session.actor_label,
+            "Import de fichiers workspace refusé : session Web en lecture seule (viewer)"
+        );
+        return build_error_response(
+            &HttpApiError::forbidden(
+                "Accès lecture seule (rôle viewer) : l'import de fichiers dans l'espace de travail est interdit.",
+            ),
+            peer.is_secure,
+        );
+    }
+    let Some(workspace_dir) = state.workspace_dir.clone() else {
+        return build_error_response(
+            &HttpApiError::service_unavailable(
+                "Aucun répertoire de travail persistant configuré sur cette instance.",
+            ),
+            peer.is_secure,
+        );
+    };
+    let body = match read_bounded_body(req, MAX_WORKSPACE_FILES_BODY_BYTES, state.body_read_timeout)
+        .await
+    {
+        Ok(b) => b,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+    let upload_req: WorkspaceFilesUploadRequest = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(_) => {
+            return build_error_response(
+                &HttpApiError::bad_request("Charge utile JSON d'import de fichiers invalide."),
+                peer.is_secure,
+            );
+        }
+    };
+    let decoded_files = match validate_and_decode_upload_request(upload_req) {
+        Ok(d) => d,
+        Err(err) => return build_error_response(&err, peer.is_secure),
+    };
+
+    let _write_guard = state.workspace_files_write_lock.lock().await;
+    let storage_limit_mib = state.storage_limit_mib;
+    let imported = tokio::task::spawn_blocking(move || {
+        import_workspace_files_blocking(&workspace_dir, storage_limit_mib, decoded_files)
+    })
+    .await;
+    match imported {
+        Ok(Ok(resp)) => {
+            {
+                let mut guard = state.storage_usage_cache.write().await;
+                *guard = Some((resp.storage_used_bytes, Instant::now()));
+            }
+            tracing::info!(
+                event = "workspace_files.imported",
+                actor = %session.actor_label,
+                imported_count = resp.imported.len(),
+                storage_used_bytes = resp.storage_used_bytes,
+                "Fichiers importés dans l'espace de travail persistant"
+            );
+            build_json_response(StatusCode::OK, &resp, peer.is_secure, &[], false)
+        }
+        Ok(Err(err)) => {
+            {
+                let mut guard = state.storage_usage_cache.write().await;
+                *guard = None;
+            }
+            build_error_response(&err, peer.is_secure)
+        }
+        Err(_) => {
+            {
+                let mut guard = state.storage_usage_cache.write().await;
+                *guard = None;
+            }
+            build_error_response(
+                &HttpApiError::internal(
+                    "Tâche d'écriture des fichiers de l'espace de travail interrompue.",
+                ),
+                peer.is_secure,
+            )
+        }
+    }
 }
 
 async fn handle_auth_logout(
@@ -7578,6 +7720,128 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn workspace_files_route_metadata_allow_and_body_limit() {
+        assert_eq!(
+            allowed_methods_for_path("/api/v1/workspace/files"),
+            Some("GET, POST")
+        );
+        assert_eq!(
+            max_body_bytes_for_route(&Method::POST, "/api/v1/workspace/files"),
+            MAX_WORKSPACE_FILES_BODY_BYTES
+        );
+    }
+
+    #[tokio::test]
+    async fn workspace_files_read_only_and_workspace_scope_guards() {
+        let dir = tempfile::Builder::new()
+            .prefix("ws-files-ro")
+            .tempdir()
+            .expect("tempdir");
+        let ws_dir = dir.path().join("work");
+        std::fs::create_dir_all(&ws_dir).expect("mkdir work");
+        std::fs::write(ws_dir.join("seed.txt"), b"seed").expect("write seed");
+
+        let cfg = WebConfig {
+            listen_addr: "127.0.0.1:0".parse().expect("addr"),
+            auth_mode: AuthMode::None,
+            ..WebConfig::default()
+        };
+        let client_cfg = ClientConfig::new(
+            dir.path().join("daemon.sock"),
+            unleash_protocol::ClientKind::Gui,
+            "1.0.0",
+        );
+        let opts = WebServerOptions {
+            workspace_runtime: Some(WorkspaceRuntimeOptions {
+                workspace_dir: Some(ws_dir.clone()),
+                storage_limit_mib: Some(4),
+                ..WorkspaceRuntimeOptions::default()
+            }),
+            ..WebServerOptions::default()
+        };
+        let server = WebServer::bind(cfg, client_cfg, opts).await.expect("bind");
+        let state = server.control().state;
+
+        let created = state
+            .sessions
+            .create_or_rotate_with_access_and_workspaces(
+                None,
+                String::from("oidc:viewer"),
+                Some(String::from("Viewer")),
+                true,
+                None,
+                vec![String::from("ws-alpha")],
+            )
+            .expect("create viewer session")
+            .created;
+        let peer = PeerContext {
+            peer_addr: "127.0.0.1:50000".parse().expect("peer"),
+            from_trusted_proxy: false,
+            client_ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            is_secure: false,
+            trusted_proxy_user: None,
+            trusted_proxy_groups: Vec::new(),
+        };
+        let cookie_hdr = format!(
+            "{}={}",
+            crate::LOCAL_SESSION_COOKIE_NAME,
+            created.cookie_token.as_str()
+        );
+
+        // 1. Viewer (read_only=true) peut lister les fichiers via GET -> 200 OK.
+        let mut get_headers = HeaderMap::new();
+        get_headers.insert(
+            http::header::COOKIE,
+            HeaderValue::from_str(&cookie_hdr).expect("cookie"),
+        );
+        get_headers.insert("x-unleash-workspace", HeaderValue::from_static("ws-alpha"));
+        assert_eq!(
+            handle_get_workspace_files(&get_headers, None, &peer, &state)
+                .await
+                .status(),
+            StatusCode::OK
+        );
+
+        // 2. X-Unleash-Workspace non autorisé -> 403 Forbidden sur GET.
+        let mut bad_ws_headers = get_headers.clone();
+        bad_ws_headers.insert("x-unleash-workspace", HeaderValue::from_static("ws-beta"));
+        assert_eq!(
+            handle_get_workspace_files(&bad_ws_headers, None, &peer, &state)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 3. Viewer (read_only=true) avec CSRF valide -> 403 Forbidden sur POST sans écriture.
+        let (parts, ()) = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/workspace/files")
+            .header(http::header::COOKIE, &cookie_hdr)
+            .header(
+                crate::CSRF_HEADER_NAME,
+                created.snapshot.csrf_token.as_str(),
+            )
+            .header("x-unleash-workspace", "ws-alpha")
+            .body(())
+            .expect("req")
+            .into_parts();
+        let web_req = WebRequest {
+            parts,
+            body: RequestBody::Buffered(
+                br#"{"files":[{"name":"ro.txt","content_base64":"b2s="}]}"#.to_vec(),
+            ),
+            verified_aiguard: None,
+        };
+        assert_eq!(
+            handle_post_workspace_files(web_req, &peer, &state)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(!ws_dir.join("ro.txt").exists());
     }
 }
 

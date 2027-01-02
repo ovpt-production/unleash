@@ -11,13 +11,13 @@ import { t, useI18n } from "../../i18n";
 function attachmentLabel(kind: string) {
   switch (kind) {
     case "provider_profile":
-      return "Profil de modèle";
+      return t("ui.spaces.ChatSpace.profil_de_modele_2bdf8a");
     case "project":
-      return "Projet";
+      return t("ui.components.WorkflowRunPanel.projet_a9de3a");
     case "workflow_version":
-      return "Workflow";
+      return t("ui.spaces.ChatSpace.workflow_d7a484");
     case "skill_version":
-      return "Compétence";
+      return t("ui.spaces.ChatSpace.competence_af548e");
     default:
       return t("ui.components.charts.ModelCostComparisonChart.reference_f8130b");
   }
@@ -77,7 +77,13 @@ export function ChatMessageView({
       ref={messageRef}
     >
       <div className="chat-message-meta">
-        <strong>{assistant ? "Assistant" : mine || human ? "Vous" : "Participant"}</strong>
+        <strong>
+          {assistant
+            ? t("ui.spaces.chat.ChatMessageView.auteur_assistant")
+            : mine || human
+              ? t("ui.spaces.chat.ChatMessageView.auteur_vous")
+              : t("ui.spaces.chat.ChatMessageView.auteur_participant")}
+        </strong>
         {participantDetail ? (
           <span className="chat-message-author-detail" title={item.author}>
             {participantDetail}

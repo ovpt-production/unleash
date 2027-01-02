@@ -261,8 +261,8 @@ export function ModelCombobox({
             renderEmptyState={() => (
               <span className="ui-fselect-empty" data-testid="model-combobox-view-item-l251">
                 {loading
-                  ? "Détection des modèles en cours…"
-                  : "Aucun modèle correspondant dans la liste."}
+                  ? t("ui.components.ui.ModelCombobox.detection_en_cours")
+                  : t("ui.components.ui.ModelCombobox.aucun_modele_correspondant")}
               </span>
             )}
           >

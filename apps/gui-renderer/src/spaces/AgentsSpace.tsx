@@ -163,6 +163,23 @@ export function AgentsSpace({
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(() =>
     readUrlSearchParam("directoryAgent"),
   );
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onPopState = (): void => {
+      const tab = readUrlSearchParam("agentTab");
+      setShowDirectory(tab === "directory" || tab === "both");
+      setInspectionOpen(tab === "commands" || tab === "both");
+      setSelectedMissionId(readUrlSearchParam("mission") ?? "");
+      setSelectedInvocationId(readUrlSearchParam("invocation") ?? "");
+      setLocalSelectedId(readUrlSearchParam("directoryAgent"));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
   useUrlSearchParamSync({
     mission: selectedMissionId || null,
     invocation: selectedInvocationId || null,

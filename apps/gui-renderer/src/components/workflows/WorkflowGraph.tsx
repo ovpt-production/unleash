@@ -661,8 +661,12 @@ export function WorkflowGraph({
   }, [fitAnchor]);
 
   useEffect(() => {
+    if (!followActive) {
+      lastFollowedNodeId.current = null;
+      return;
+    }
     const surface = scroller.current;
-    if (!surface || !followActive || !liveActiveNode || drag.current) return;
+    if (!surface || !liveActiveNode || drag.current) return;
     if (lastFollowedNodeId.current === liveActiveNode.id) return;
     lastFollowedNodeId.current = liveActiveNode.id;
     const pt = position(liveActiveNode, textScale);
@@ -769,6 +773,18 @@ export function WorkflowGraph({
     event.currentTarget.scrollTop = active.top + active.y - event.clientY;
   }
 
+  function endPan(event: PointerEvent<HTMLDivElement>, releaseCapture: boolean) {
+    if (drag.current?.id !== event.pointerId) return;
+    drag.current = null;
+    if (!releaseCapture) return;
+    const surface = event.currentTarget as Partial<
+      Pick<HTMLDivElement, "hasPointerCapture" | "releasePointerCapture">
+    >;
+    if (surface.hasPointerCapture?.(event.pointerId)) {
+      surface.releasePointerCapture?.(event.pointerId);
+    }
+  }
+
   function beginPan(event: PointerEvent<HTMLDivElement>) {
     const target = event.target;
     if (
@@ -862,18 +878,15 @@ export function WorkflowGraph({
               event.currentTarget.scrollTop += offset[1] ?? 0;
             }}
             onPointerUp={(event) => {
-              if (!drag.current) return;
-              drag.current = null;
-              const surface = event.currentTarget as Partial<
-                Pick<HTMLDivElement, "hasPointerCapture" | "releasePointerCapture">
-              >;
-              if (surface.hasPointerCapture?.(event.pointerId))
-                surface.releasePointerCapture?.(event.pointerId);
+              endPan(event, true);
+            }}
+            onPointerCancel={(event) => {
+              endPan(event, true);
             }}
             onPointerDown={beginPan}
             onPointerMove={moveCanvas}
-            onLostPointerCapture={() => {
-              drag.current = null;
+            onLostPointerCapture={(event) => {
+              endPan(event, false);
             }}
           >
             <div
@@ -1155,7 +1168,7 @@ export function WorkflowGraph({
                 }}
               >
                 {followActive
-                  ? "Figer la vue"
+                  ? t("ui.components.workflows.WorkflowGraph.figer_la_vue")
                   : t("ui.components.workflows.WorkflowGraph.suivre_l_etape_active_7f15dd")}
               </Button>
             ) : null}

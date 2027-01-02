@@ -20,6 +20,12 @@ import {
 } from "./shared";
 import { t, useI18n } from "../i18n";
 
+function normalizeFsPath(raw: string): string {
+  const trimmed = raw.trim();
+  const stripped = trimmed.replace(/[\\/]+$/, "");
+  return stripped.length > 0 ? stripped : trimmed.startsWith("/") ? "/" : "";
+}
+
 export function WorkspaceAddForm({
   transport,
   projectId,
@@ -184,6 +190,7 @@ export function WorkspaceAddForm({
           item.workspace_id !== workspaceId ||
           item.project_id !== projectId ||
           !rootPath ||
+          normalizeFsPath(rootPath) !== normalizeFsPath(root) ||
           item.status === "retired"
         )
           throw new Error(t("ui.spaces.WorkspaceAddForm.espace_relu_incoherent_be6486"));

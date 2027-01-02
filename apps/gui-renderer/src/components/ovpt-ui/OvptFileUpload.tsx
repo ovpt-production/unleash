@@ -46,6 +46,9 @@ export function OvptFileUpload({
         onValidationError?.("file-too-large", file);
         continue;
       }
+      if (!multiple && accepted.length >= 1) {
+        continue;
+      }
       accepted.push(file);
     }
     if (accepted.length > 0) {

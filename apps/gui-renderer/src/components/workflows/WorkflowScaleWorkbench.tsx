@@ -240,7 +240,7 @@ const StepWorkbenchRow = memo(function StepWorkbenchRow({
               <dd className="mono">{step.id}</dd>
             </div>
             <div>
-              <dt>Emplacement</dt>
+              <dt>{t("ui.components.workflows.WorkflowScaleWorkbench.emplacement")}</dt>
               <dd className="mono">{step.path}</dd>
             </div>
             {step.operationId ? (
@@ -624,11 +624,14 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
           isDisabled={disabled || !canEditProject || !catalogReady}
           onPress={() => {
             importEpoch.current += 1;
-            setFileRead("ready");
-            setPendingFileName(null);
-            setFailedFileName(null);
+            if (fileRead === "loading") {
+              setFileRead("ready");
+              setPendingFileName(null);
+            }
             setImportOpen((open) => !open);
-            setImportError(null);
+            if (fileRead !== "failed") {
+              setImportError(null);
+            }
           }}
         >
           <Upload size={14} strokeWidth={1.85} aria-hidden="true" />
@@ -815,6 +818,8 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
               onPress={() => {
                 importEpoch.current += 1;
                 setFileRead("ready");
+                setImportText("");
+                setImportOrigin(null);
                 setPendingFileName(null);
                 setFailedFileName(null);
                 setImportOpen(false);
@@ -1050,11 +1055,15 @@ export const WorkflowScaleWorkbench = memo(function WorkflowScaleWorkbench({
                   <strong>{diag.message}</strong>
                   {diag.pointer ? (
                     <TechnicalDetails
+                      testId={`workflow-scale-diagnostic-details-${String(idx)}`}
                       title={t(
                         "ui.components.workflows.WorkflowScaleWorkbench.reference_du_diagnostic_d71c62",
                       )}
                       entries={[
-                        { label: "Emplacement", value: diag.pointer },
+                        {
+                          label: t("ui.components.workflows.WorkflowScaleWorkbench.emplacement"),
+                          value: diag.pointer,
+                        },
                         { label: "Code", value: diag.code },
                       ]}
                     />

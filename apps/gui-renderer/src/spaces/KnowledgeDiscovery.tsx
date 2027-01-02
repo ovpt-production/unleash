@@ -21,7 +21,6 @@ import { t, useI18n, createLocalizedMap } from "../i18n";
 import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 // AUI-0918 : seul `technical_resource` est accepté par `crates/unleash-store/src/discovery/query.rs:350-362`.
-const supportedCategories = [{ value: "technical_resource", label: "Ressource technique" }];
 
 const coverageLabels: ReadonlyMap<string, string> = createLocalizedMap([
   ["complete", "ui.spaces.KnowledgeDiscovery.couverture_complete_2b499c"],
@@ -120,6 +119,12 @@ export function KnowledgeDiscovery({
   onChange: () => void;
 }) {
   const { t } = useI18n();
+  const supportedCategories = [
+    {
+      value: "technical_resource",
+      label: t("ui.spaces.KnowledgeDiscovery.ressource_technique"),
+    },
+  ];
   const runtime = useRuntimeContext();
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const [panelOpen, setPanelOpen] = useState(initialOpen || returnDraftId !== null);
@@ -143,6 +148,7 @@ export function KnowledgeDiscovery({
   } | null>(null);
   const [receiptState, setReceiptState] = useState<DiscoveryReceiptState | null>(null);
   const [recordedReceiptId, setRecordedReceiptId] = useState<string | null>(null);
+  const [invalidDecisionReceipt, setInvalidDecisionReceipt] = useState(false);
   const submittedIntent = useRef<{ category: string; objective: string } | null>(null);
   const justificationOriginRef = useRef<{
     readonly intentId: string | null;
@@ -238,6 +244,7 @@ export function KnowledgeDiscovery({
       setQueryInfo(null);
       setReceiptState(null);
       setRecordedReceiptId(null);
+      setInvalidDecisionReceipt(false);
     }
     if (operation === "DiscoverResources") {
       const nextQueryId = receipt.aggregate_id;
@@ -248,6 +255,7 @@ export function KnowledgeDiscovery({
         resultRef,
       });
       setRecordedReceiptId(null);
+      setInvalidDecisionReceipt(false);
       if (activeProject) {
         loadDiscoveryReceipt(activeProject, nextQueryId, receipt.command_id, resultRef);
       } else {
@@ -259,10 +267,23 @@ export function KnowledgeDiscovery({
       }
     }
     if (operation === "RecordDiscoveryDecision") {
-      const refId = receipt.result_ref?.startsWith("discovery-receipt:")
-        ? receipt.result_ref.slice("discovery-receipt:".length)
-        : receipt.aggregate_id;
-      setRecordedReceiptId(isValidUuid(refId) ? refId : receipt.aggregate_id);
+      const rawRef = receipt.result_ref;
+      if (rawRef === null || rawRef === undefined || rawRef.trim() === "") {
+        setRecordedReceiptId(isValidUuid(receipt.aggregate_id) ? receipt.aggregate_id : null);
+        setInvalidDecisionReceipt(false);
+      } else if (rawRef.startsWith("discovery-receipt:")) {
+        const refId = rawRef.slice("discovery-receipt:".length);
+        if (isValidUuid(refId)) {
+          setRecordedReceiptId(refId);
+          setInvalidDecisionReceipt(false);
+        } else {
+          setRecordedReceiptId(null);
+          setInvalidDecisionReceipt(true);
+        }
+      } else {
+        setRecordedReceiptId(null);
+        setInvalidDecisionReceipt(true);
+      }
       // AUI-4515 : une fois la décision consignée, consommer et vider le motif pour toute découverte ultérieure.
       setJustification("");
       updateJustificationOrigin(null);
@@ -312,12 +333,18 @@ export function KnowledgeDiscovery({
         updateJustificationOrigin(null);
       }
     }
-    if (queryInfo !== null || receiptState !== null || recordedReceiptId !== null) {
+    if (
+      queryInfo !== null ||
+      receiptState !== null ||
+      recordedReceiptId !== null ||
+      invalidDecisionReceipt
+    ) {
       activeQueryIdRef.current = null;
       receiptSeqRef.current += 1;
       setQueryInfo(null);
       setReceiptState(null);
       setRecordedReceiptId(null);
+      setInvalidDecisionReceipt(false);
     }
   }
 
@@ -642,6 +669,15 @@ export function KnowledgeDiscovery({
                   </p>
                 ) : null}
               </div>
+            ) : null}
+            {invalidDecisionReceipt ? (
+              <p
+                className="space-error-box space-mt-2"
+                role="alert"
+                data-testid="discovery-decision-receipt-error"
+              >
+                {t("ui.spaces.KnowledgeDiscovery.recu_decision_invalide")}
+              </p>
             ) : null}
             {returnDraftId ? (
               <div className="space-actions space-mt-2">

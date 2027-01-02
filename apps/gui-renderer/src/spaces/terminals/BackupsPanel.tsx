@@ -5,7 +5,7 @@ import { Button } from "react-aria-components";
 import { formatLocalizedTimeString, getDateTimeFormatter } from "../../i18n/formatters";
 import { SmartField } from "../../components/SmartField";
 import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
-import type { GuiQueryInput, TransportAdapter } from "../../ipc/types";
+import type { CommandReceipt, GuiQueryInput, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
 import {
@@ -13,8 +13,10 @@ import {
   asOptionalRecord,
   asRecord,
   decodeRecordList,
+  extractErrorDetails,
   formatEnumLabel,
   isOutcomeUnknownError,
+  isSuccessReceiptState,
   isValidUuid,
   readOptionalString,
   readString,
@@ -158,6 +160,23 @@ function isManifestInvalid(manifest: BackupManifestView): boolean {
   );
 }
 
+const NON_RESTORABLE_BACKUP_STATES = new Set([
+  "invalid",
+  "failed",
+  "cancelled",
+  "blocked",
+  "executing",
+  "running",
+  "claimed",
+  "requested",
+  "authorizing",
+  "dispatching",
+]);
+
+function isManifestNotRestorable(manifest: BackupManifestView): boolean {
+  return isManifestInvalid(manifest) || NON_RESTORABLE_BACKUP_STATES.has(manifest.state);
+}
+
 const BACKUP_DATE = {
   format(value: Date | number): string {
     return getDateTimeFormatter("backup-date", {
@@ -263,6 +282,31 @@ export function BackupsPanel({
     () => new Map(),
   );
   const lastBackupTargetRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Synchroniser la cible sur navigation navigateur (`popstate`) et annuler toute confirmation obsolète.
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handlePopState = () => {
+      setManualBackupInput("");
+      setBackupId(readUrlSearchParam("backup"));
+      setRestoreConfirmTarget(null);
+      setRestoreCancelNotice(null);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
 
   const backupEventsReq = useMemo<GuiQueryInput | null>(
     () =>
@@ -364,11 +408,21 @@ export function BackupsPanel({
         : null,
     [daemonReady, effectiveBackupId, workspaceScoped],
   );
+  const decodeBackupManifestForTarget = useCallback(
+    (value: unknown): BackupManifestView => {
+      const manifest = decodeBackupManifest(value);
+      if (effectiveBackupId && manifest.backupId !== effectiveBackupId) {
+        throw new Error(t("ui.spaces.shared.recu_incoherent_avec_la_cible"));
+      }
+      return manifest;
+    },
+    [effectiveBackupId, t],
+  );
   const backupManifestRead = useIpcRead(
     transport,
     "GetBackupManifest",
     backupManifestReq,
-    decodeBackupManifest,
+    decodeBackupManifestForTarget,
     attempt,
   );
 
@@ -380,27 +434,51 @@ export function BackupsPanel({
         next.set(manifest.backupId, manifest);
         return next;
       });
+      if (isManifestInvalid(manifest)) {
+        setValidatedBackupsById((prev) => {
+          if (!prev.has(manifest.backupId)) return prev;
+          const next = new Map(prev);
+          next.delete(manifest.backupId);
+          return next;
+        });
+        setPendingValidationById((prev) => {
+          if (!prev.has(manifest.backupId)) return prev;
+          const next = new Map(prev);
+          next.delete(manifest.backupId);
+          return next;
+        });
+      }
     }
   }, [backupManifestRead]);
 
-  // Réinitialiser la confirmation de restauration lors du repli du panneau sans perdre la sélection.
+  // Réinitialiser la confirmation de restauration lors du repli ou changement de portée sans perdre la sélection.
   useEffect(() => {
-    if (!active) {
+    if (!active || workspaceScoped) {
       setRestoreConfirmTarget(null);
     }
-  }, [active]);
+  }, [active, workspaceScoped]);
 
-  // Annuler explicitement la confirmation si la cible épinglée devient invalide ou indisponible.
+  // Annuler explicitement la confirmation si la cible épinglée devient invalide, indisponible ou change d'empreinte.
   useEffect(() => {
     if (!restoreConfirmTarget) {
       return;
     }
     const pinnedId = restoreConfirmTarget.backupId;
     const pinnedManifest = manifestById.get(pinnedId);
-    if (invalidBackupsById.has(pinnedId) || (pinnedManifest && isManifestInvalid(pinnedManifest))) {
+    if (
+      invalidBackupsById.has(pinnedId) ||
+      (pinnedManifest && isManifestNotRestorable(pinnedManifest))
+    ) {
       setRestoreConfirmTarget(null);
       setRestoreCancelNotice(
         t("ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_62ec3c"),
+      );
+      return;
+    }
+    if (pinnedManifest && pinnedManifest.manifestDigest !== restoreConfirmTarget.manifestDigest) {
+      setRestoreConfirmTarget(null);
+      setRestoreCancelNotice(
+        t("ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_manifeste_modifie"),
       );
       return;
     }
@@ -465,6 +543,135 @@ export function BackupsPanel({
     };
   }, [active, backupActionState, backupState, daemonReady, isTerminalBackupState, refresh]);
 
+  const applyValidationSuccess = useCallback((targetBackup: string, receipt: CommandReceipt) => {
+    setInvalidBackupsById((prev) => {
+      if (!prev.has(targetBackup)) return prev;
+      const next = new Map(prev);
+      next.delete(targetBackup);
+      return next;
+    });
+    setCheckWarningsById((prev) => {
+      if (!prev.has(targetBackup)) return prev;
+      const next = new Map(prev);
+      next.delete(targetBackup);
+      return next;
+    });
+    if (receipt.state === "completed") {
+      setPendingValidationById((prev) => {
+        if (!prev.has(targetBackup)) return prev;
+        const next = new Map(prev);
+        next.delete(targetBackup);
+        return next;
+      });
+      setValidatedBackupsById((prev) => {
+        const next = new Map(prev);
+        next.set(targetBackup, {
+          checkedAt: formatLocalizedTimeString(new Date()),
+          ref: receipt.result_ref ?? null,
+        });
+        return next;
+      });
+    } else {
+      // Une validation simplement acceptée remplace toute validation terminée antérieure tant qu'elle reste en attente.
+      setValidatedBackupsById((prev) => {
+        if (!prev.has(targetBackup)) return prev;
+        const next = new Map(prev);
+        next.delete(targetBackup);
+        return next;
+      });
+      setPendingValidationById((prev) => {
+        const next = new Map(prev);
+        next.set(targetBackup, {
+          requestedAt: formatLocalizedTimeString(new Date()),
+        });
+        return next;
+      });
+    }
+  }, []);
+
+  const applyValidationRefused = useCallback(
+    (targetBackup: string, receipt: CommandReceipt) => {
+      if (receipt.state !== "rejected" && receipt.state !== "blocked") {
+        return;
+      }
+      setRestoreConfirmTarget(null);
+      setPendingValidationById((prev) => {
+        if (!prev.has(targetBackup)) return prev;
+        const next = new Map(prev);
+        next.delete(targetBackup);
+        return next;
+      });
+      setValidatedBackupsById((prev) => {
+        if (!prev.has(targetBackup)) return prev;
+        const next = new Map(prev);
+        next.delete(targetBackup);
+        return next;
+      });
+      setCheckWarningsById((prev) => {
+        const next = new Map(prev);
+        next.set(targetBackup, {
+          kind: "refused",
+          checkedAt: formatLocalizedTimeString(new Date()),
+          reason: `${t("ui.spaces.terminals.BackupsPanel.controle_refuse_f6b4b6")} (${formatEnumLabel(receipt.state)})`,
+          code: null,
+        });
+        return next;
+      });
+    },
+    [t],
+  );
+
+  const applyValidationFailure = useCallback(
+    (targetBackup: string, details: ReturnType<typeof extractErrorDetails>) => {
+      setRestoreConfirmTarget(null);
+      setPendingValidationById((prev) => {
+        if (!prev.has(targetBackup)) return prev;
+        const next = new Map(prev);
+        next.delete(targetBackup);
+        return next;
+      });
+      const failureKind = classifyBackupFailure(details);
+      const checkedAt = formatLocalizedTimeString(new Date());
+      const safeMessage = sanitizeBackupCheckError(details.message);
+      if (failureKind === "invalid") {
+        setInvalidBackupsById((prev) => {
+          const next = new Map(prev);
+          next.set(targetBackup, {
+            checkedAt,
+            reason: safeMessage,
+            code: details.code,
+          });
+          return next;
+        });
+        setCheckWarningsById((prev) => {
+          if (!prev.has(targetBackup)) return prev;
+          const next = new Map(prev);
+          next.delete(targetBackup);
+          return next;
+        });
+        setValidatedBackupsById((prev) => {
+          if (!prev.has(targetBackup)) return prev;
+          const next = new Map(prev);
+          next.delete(targetBackup);
+          return next;
+        });
+      } else {
+        // Ne jamais qualifier les données d’invalides sur panne réseau, issue inconnue ou refus.
+        setCheckWarningsById((prev) => {
+          const next = new Map(prev);
+          next.set(targetBackup, {
+            kind: failureKind,
+            checkedAt,
+            reason: safeMessage,
+            code: details.code,
+          });
+          return next;
+        });
+      }
+    },
+    [],
+  );
+
   const cmd = useSpaceCommand(
     transport,
     (op, receipt) => {
@@ -488,71 +695,50 @@ export function BackupsPanel({
         setRestoreCancelNotice(null);
         if (receipt.state === "completed") {
           const createdId = receipt.aggregate_id;
+          const autoCommandId = newUuid();
           lastBackupTargetRef.current = createdId;
           void transport
             .submitCommand("ValidateBackup", {
-              command_id: newUuid(),
+              command_id: autoCommandId,
               project_id: null,
               aggregate_id: createdId,
               expected_revision: receipt.new_revision,
               payload: { backup_id: createdId },
             })
             .then((valReceipt) => {
-              if (valReceipt.state === "completed") {
-                setValidatedBackupsById((prev) => {
+              if (!mountedRef.current) return;
+              if (
+                valReceipt.command_id !== autoCommandId ||
+                valReceipt.aggregate_id !== createdId
+              ) {
+                setCheckWarningsById((prev) => {
                   const next = new Map(prev);
                   next.set(createdId, {
+                    kind: "outcome_unknown",
                     checkedAt: formatLocalizedTimeString(new Date()),
-                    ref: valReceipt.result_ref ?? null,
+                    reason: t("ui.spaces.shared.recu_incoherent_avec_la_cible"),
+                    code: null,
                   });
                   return next;
                 });
+                return;
+              }
+              if (isSuccessReceiptState(valReceipt.state)) {
+                applyValidationSuccess(createdId, valReceipt);
+              } else {
+                applyValidationRefused(createdId, valReceipt);
               }
             })
-            .catch(() => {
-              // Best-effort auto-validation; user can still click ValidateBackup manually.
+            .catch((error: unknown) => {
+              if (!mountedRef.current) return;
+              applyValidationFailure(createdId, extractErrorDetails(error));
             });
         }
       } else if (op === "ValidateBackup") {
-        const targetBackup = lastBackupTargetRef.current ?? effectiveBackupId;
+        const targetBackup =
+          receipt.aggregate_id || lastBackupTargetRef.current || effectiveBackupId;
         if (targetBackup) {
-          setInvalidBackupsById((prev) => {
-            if (!prev.has(targetBackup)) return prev;
-            const next = new Map(prev);
-            next.delete(targetBackup);
-            return next;
-          });
-          setCheckWarningsById((prev) => {
-            if (!prev.has(targetBackup)) return prev;
-            const next = new Map(prev);
-            next.delete(targetBackup);
-            return next;
-          });
-          if (receipt.state === "completed") {
-            setPendingValidationById((prev) => {
-              if (!prev.has(targetBackup)) return prev;
-              const next = new Map(prev);
-              next.delete(targetBackup);
-              return next;
-            });
-            setValidatedBackupsById((prev) => {
-              const next = new Map(prev);
-              next.set(targetBackup, {
-                checkedAt: formatLocalizedTimeString(new Date()),
-                ref: receipt.result_ref ?? null,
-              });
-              return next;
-            });
-          } else {
-            // AUI-4903 : une demande simplement acceptée (ex. mode démo) est en attente, jamais « Manifeste validé ».
-            setPendingValidationById((prev) => {
-              const next = new Map(prev);
-              next.set(targetBackup, {
-                requestedAt: formatLocalizedTimeString(new Date()),
-              });
-              return next;
-            });
-          }
+          applyValidationSuccess(targetBackup, receipt);
         }
       } else if (op === "RestoreBackup") {
         setRestoreConfirmTarget(null);
@@ -565,64 +751,17 @@ export function BackupsPanel({
       if (op === "ValidateBackup" || op === "RestoreBackup") {
         const targetBackup = lastBackupTargetRef.current ?? effectiveBackupId;
         if (targetBackup) {
-          setRestoreConfirmTarget(null);
-          const failureKind = classifyBackupFailure(details);
-          const checkedAt = formatLocalizedTimeString(new Date());
-          const safeMessage = sanitizeBackupCheckError(details.message);
-          if (failureKind === "invalid") {
-            setInvalidBackupsById((prev) => {
-              const next = new Map(prev);
-              next.set(targetBackup, {
-                checkedAt,
-                reason: safeMessage,
-                code: details.code,
-              });
-              return next;
-            });
-            setCheckWarningsById((prev) => {
-              if (!prev.has(targetBackup)) return prev;
-              const next = new Map(prev);
-              next.delete(targetBackup);
-              return next;
-            });
-            setValidatedBackupsById((prev) => {
-              if (!prev.has(targetBackup)) return prev;
-              const next = new Map(prev);
-              next.delete(targetBackup);
-              return next;
-            });
-          } else {
-            // Ne jamais qualifier les données d’invalides sur panne réseau, issue inconnue ou refus.
-            setCheckWarningsById((prev) => {
-              const next = new Map(prev);
-              next.set(targetBackup, {
-                kind: failureKind,
-                checkedAt,
-                reason: safeMessage,
-                code: details.code,
-              });
-              return next;
-            });
-          }
+          applyValidationFailure(targetBackup, details);
         }
       }
       refresh();
     },
     (op, receipt) => {
       if (op === "ValidateBackup" || op === "RestoreBackup") {
-        const targetBackup = lastBackupTargetRef.current ?? effectiveBackupId;
-        if (targetBackup && (receipt.state === "rejected" || receipt.state === "blocked")) {
-          setRestoreConfirmTarget(null);
-          setCheckWarningsById((prev) => {
-            const next = new Map(prev);
-            next.set(targetBackup, {
-              kind: "refused",
-              checkedAt: formatLocalizedTimeString(new Date()),
-              reason: `Contrôle refusé (${formatEnumLabel(receipt.state)})`,
-              code: null,
-            });
-            return next;
-          });
+        const targetBackup =
+          receipt.aggregate_id || lastBackupTargetRef.current || effectiveBackupId;
+        if (targetBackup) {
+          applyValidationRefused(targetBackup, receipt);
         }
       }
       refresh();
@@ -643,16 +782,10 @@ export function BackupsPanel({
         return {
           label:
             warning.kind === "outcome_unknown"
-              ? "Issue inconnue"
+              ? t("ui.components.TimelinePanel.issue_inconnue_e189f4")
               : warning.kind === "transient"
                 ? t("ui.spaces.terminals.BackupsPanel.verification_interrompue_afaddb")
                 : t("ui.spaces.terminals.BackupsPanel.controle_refuse_f6b4b6"),
-          invalid: false,
-        };
-      }
-      if (validatedBackupsById.has(id) || manifest?.state === "validated") {
-        return {
-          label: t("ui.spaces.terminals.BackupsPanel.manifeste_valide_0b36b0"),
           invalid: false,
         };
       }
@@ -662,13 +795,19 @@ export function BackupsPanel({
           invalid: false,
         };
       }
+      if (validatedBackupsById.has(id) || manifest?.state === "validated") {
+        return {
+          label: t("ui.spaces.terminals.BackupsPanel.manifeste_valide_0b36b0"),
+          invalid: false,
+        };
+      }
       if (manifest) {
         return {
           label:
             manifest.state === "executing"
               ? t("ui.spaces.terminals.BackupsPanel.en_cours_d_execution_09619a")
               : manifest.state === "authorizing"
-                ? "Autorisation en cours"
+                ? t("ui.components.workflows.workflowGraphModel.autorisation_en_cours_c00ca8")
                 : formatEnumLabel(manifest.state),
           invalid: false,
         };
@@ -733,6 +872,19 @@ export function BackupsPanel({
     : null;
   const nextBackupsCursor = knownBackupsPage?.nextCursor ?? null;
 
+  const isSelectedManifestNotRestorable = Boolean(
+    currentManifest && isManifestNotRestorable(currentManifest),
+  );
+  const isManifestLoadingWithoutData =
+    backupManifestRead.state === "loading" && currentManifest === null;
+  const restoreDisabled =
+    readOnlySession ||
+    commandLocked ||
+    !daemonReady ||
+    !effectiveBackupId ||
+    isSelectedBackupInvalid ||
+    isSelectedManifestNotRestorable ||
+    isManifestLoadingWithoutData;
   const pinnedManifest = restoreConfirmTarget
     ? (manifestById.get(restoreConfirmTarget.backupId) ?? null)
     : null;
@@ -740,8 +892,7 @@ export function BackupsPanel({
     ? formatEnumLabel(pinnedManifest.state)
     : (restoreConfirmTarget?.stateLabel ??
       t("ui.spaces.terminals.BackupsPanel.validation_recommandee_avant_ea1e4e"));
-  const pinnedDigest =
-    pinnedManifest?.manifestDigest ?? restoreConfirmTarget?.manifestDigest ?? null;
+  const pinnedDigest = restoreConfirmTarget?.manifestDigest ?? null;
 
   if (workspaceScoped) {
     return (
@@ -909,15 +1060,10 @@ export function BackupsPanel({
                   data-testid="backups-badge-verification-interrompue"
                 >
                   {selectedBackupWarning.kind === "outcome_unknown"
-                    ? "Issue inconnue"
+                    ? t("ui.components.TimelinePanel.issue_inconnue_e189f4")
                     : selectedBackupWarning.kind === "transient"
                       ? t("ui.spaces.terminals.BackupsPanel.verification_interrompue_afaddb")
                       : t("ui.spaces.terminals.BackupsPanel.controle_refuse_f6b4b6")}
-                </span>
-              ) : selectedBackupValidated && backupManifestRead.state !== "error" ? (
-                <span className="badge badge-success" data-testid="backups-badge-manifeste-valide">
-                  {t("ui.spaces.terminals.BackupsPanel.manifeste_valide_d55da9")}
-                  {selectedBackupValidated.checkedAt})
                 </span>
               ) : selectedBackupValidationPending ? (
                 <span
@@ -926,6 +1072,11 @@ export function BackupsPanel({
                 >
                   {t("ui.spaces.terminals.BackupsPanel.validation_en_attente_f238db")}
                   {selectedBackupValidationPending.requestedAt})
+                </span>
+              ) : selectedBackupValidated && backupManifestRead.state !== "error" ? (
+                <span className="badge badge-success" data-testid="backups-badge-manifeste-valide">
+                  {t("ui.spaces.terminals.BackupsPanel.manifeste_valide_d55da9")}
+                  {selectedBackupValidated.checkedAt})
                 </span>
               ) : null}
               {backupManifestRead.state === "ready" &&
@@ -945,7 +1096,9 @@ export function BackupsPanel({
                     {backupManifestRead.data.state === "executing"
                       ? t("ui.spaces.terminals.BackupsPanel.en_cours_d_execution_09619a")
                       : backupManifestRead.data.state === "authorizing"
-                        ? "Autorisation en cours"
+                        ? t(
+                            "ui.components.workflows.workflowGraphModel.autorisation_en_cours_c00ca8",
+                          )
                         : formatEnumLabel(backupManifestRead.data.state)}
                   </span>
                   {backupManifestRead.data.actionState === "approval_required" ? (
@@ -1016,7 +1169,12 @@ export function BackupsPanel({
                 </span>
               </div>
             ) : null}
-            {effectiveBackupId && validatedBackupsById.has(effectiveBackupId) ? (
+            {effectiveBackupId &&
+            validatedBackupsById.has(effectiveBackupId) &&
+            !isSelectedBackupInvalid &&
+            !selectedBackupWarning &&
+            !selectedBackupValidationPending &&
+            backupManifestRead.state !== "error" ? (
               <span
                 className="badge badge-success space-mb-1"
                 data-testid="backup-integrity-verified"
@@ -1042,7 +1200,7 @@ export function BackupsPanel({
                     <dd>{formatEnumLabel(currentManifest.actionState)}</dd>
                   </div>
                   <div>
-                    <dt>Empreinte</dt>
+                    <dt>{t("ui.spaces.terminals.BackupsPanel.empreinte_label")}</dt>
                     <dd className="mono">
                       {currentManifest.manifestDigest ??
                         t("ui.components.DiffAndReportPanel.indisponible_c04980")}
@@ -1121,32 +1279,28 @@ export function BackupsPanel({
         </Button>
         <Button
           className="control-button"
-          isDisabled={
-            readOnlySession ||
-            commandLocked ||
-            !daemonReady ||
-            !effectiveBackupId ||
-            isSelectedBackupInvalid
-          }
+          isDisabled={restoreDisabled}
           onPress={() => {
-            if (
-              readOnlySession ||
-              commandLocked ||
-              !daemonReady ||
-              !effectiveBackupId ||
-              isSelectedBackupInvalid
-            ) {
+            if (restoreDisabled || !effectiveBackupId) {
               return;
             }
-            // Figer explicitement la sélection cible pour qu’une actualisation ne puisse la déplacer.
+            if (backupManifestRead.state === "error") {
+              setRestoreConfirmTarget(null);
+              setRestoreCancelNotice(
+                t("ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_e36624"),
+              );
+              return;
+            }
+            if (!currentManifest || isManifestNotRestorable(currentManifest)) {
+              return;
+            }
+            // Figer explicitement la sélection cible et son empreinte pour qu’une actualisation ne puisse les substituer.
             setBackupId(effectiveBackupId);
             setRestoreCancelNotice(null);
             setRestoreConfirmTarget({
               backupId: effectiveBackupId,
-              stateLabel: currentManifest
-                ? formatEnumLabel(currentManifest.state)
-                : "validation recommandée avant restauration",
-              manifestDigest: currentManifest?.manifestDigest ?? null,
+              stateLabel: formatEnumLabel(currentManifest.state),
+              manifestDigest: currentManifest.manifestDigest,
             });
           }}
           data-testid="backups-btn-restaurer-la-sauvegarde"
@@ -1154,6 +1308,17 @@ export function BackupsPanel({
           {t("ui.spaces.terminals.BackupsPanel.restaurer_la_sauvegarde_2aeab3")}{" "}
         </Button>
       </div>
+      {isSelectedManifestNotRestorable && !isSelectedBackupInvalid && currentManifest ? (
+        <p
+          className="space-muted space-mt-1"
+          role="status"
+          data-testid="backups-restore-unavailable-state"
+        >
+          {t("ui.spaces.terminals.BackupsPanel.restauration_indisponible_etat", {
+            p0: formatEnumLabel(currentManifest.state),
+          })}
+        </p>
+      ) : null}
       {!daemonReady ? (
         <p className="space-muted space-mt-1" role="status" data-testid="backups-disconnected-hint">
           {t("ui.spaces.terminals.BackupsPanel.les_operations_de_sauvegarde_482a1f")}{" "}
@@ -1233,11 +1398,34 @@ export function BackupsPanel({
                 readOnlySession ||
                 commandLocked ||
                 !daemonReady ||
+                backupManifestRead.state === "error" ||
+                !pinnedManifest ||
                 invalidBackupsById.has(restoreConfirmTarget.backupId) ||
-                Boolean(pinnedManifest && isManifestInvalid(pinnedManifest))
+                isManifestNotRestorable(pinnedManifest) ||
+                pinnedManifest.manifestDigest !== restoreConfirmTarget.manifestDigest
               }
               onPress={() => {
                 if (readOnlySession || commandLocked || !daemonReady) return;
+                if (
+                  backupManifestRead.state === "error" ||
+                  !pinnedManifest ||
+                  isManifestNotRestorable(pinnedManifest)
+                ) {
+                  setRestoreConfirmTarget(null);
+                  setRestoreCancelNotice(
+                    t("ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_e36624"),
+                  );
+                  return;
+                }
+                if (pinnedManifest.manifestDigest !== restoreConfirmTarget.manifestDigest) {
+                  setRestoreConfirmTarget(null);
+                  setRestoreCancelNotice(
+                    t(
+                      "ui.spaces.terminals.BackupsPanel.confirmation_de_restauration_manifeste_modifie",
+                    ),
+                  );
+                  return;
+                }
                 const pinnedId = restoreConfirmTarget.backupId;
                 lastBackupTargetRef.current = pinnedId;
                 void cmd.submit("RestoreBackup", {

@@ -316,7 +316,7 @@ it("T-F019-CSV — une importation B invalide A avant et après sa fin asynchron
     complete({
       receipt_id: project,
       command_id: submit.mock.calls[0]?.[1].command_id ?? project,
-      aggregate_id: dataB,
+      aggregate_id: submit.mock.calls[0]?.[1].aggregate_id ?? dataB,
       accepted_at: "2026-12-05T00:00:00Z",
       new_revision: 1,
       operation_id: null,

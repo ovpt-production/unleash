@@ -97,20 +97,52 @@ function decodeMissionTaskEventsPage(value: unknown): MissionTaskEventsPage {
         state,
         revision,
       });
-    } else if (existing.revision === null && revision !== null) {
+    } else if (revision !== null && (existing.revision === null || revision > existing.revision)) {
       byId.set(taskId, { ...existing, revision });
     }
   }
   return { tasks: [...byId.values()], nextCursor: page.nextCursor };
 }
 
-function formatTaskOption(item: TaskOptionItem): {
+function distinctShortId(id: string, peers: readonly string[]): string {
+  const candidates = [
+    id.slice(0, 8),
+    id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id,
+    id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-8)}` : id,
+  ];
+  for (const candidate of candidates) {
+    const collides = peers.some((other) => {
+      if (other === id) return false;
+      const otherCandidate =
+        candidate.length === 8
+          ? other.slice(0, 8)
+          : candidate.includes("…") && candidate.length === 13
+            ? other.length > 12
+              ? `${other.slice(0, 8)}…${other.slice(-4)}`
+              : other
+            : other.length > 16
+              ? `${other.slice(0, 8)}…${other.slice(-8)}`
+              : other;
+      return otherCandidate === candidate;
+    });
+    if (!collides) {
+      return candidate;
+    }
+  }
+  return id;
+}
+
+function formatTaskOption(
+  item: TaskOptionItem,
+  disambiguatedId?: string,
+): {
   label: string;
   description: string;
   keywords: string[];
 } {
   const rawTitle = item.title.trim();
   const parenMatch = /^(.+?)\s*\(([^)]+)\)$/.exec(rawTitle);
+  const idRef = disambiguatedId ?? item.id.slice(0, 8);
   let baseLabel: string;
   let scopePart: string | null = item.scopeSummary;
 
@@ -120,13 +152,19 @@ function formatTaskOption(item: TaskOptionItem): {
     baseLabel =
       !contractRaw || isValidUuid(contractRaw)
         ? t("ui.spaces.AgentCreationForm.contrat_p0_b9925c", {
-            p0: contractRaw ? contractRaw.slice(0, 8) : item.id.slice(0, 8),
+            p0: contractRaw
+              ? disambiguatedId && contractRaw === item.id
+                ? idRef
+                : contractRaw.slice(0, 8)
+              : idRef,
           })
-        : contractRaw;
+        : disambiguatedId
+          ? `${contractRaw} (${idRef})`
+          : contractRaw;
   } else if (!rawTitle || isValidUuid(rawTitle) || rawTitle === "Tâche") {
-    baseLabel = t("ui.spaces.AgentCreationForm.tache_p0_3b368f", { p0: item.id.slice(0, 8) });
+    baseLabel = t("ui.spaces.AgentCreationForm.tache_p0_3b368f", { p0: idRef });
   } else {
-    baseLabel = rawTitle;
+    baseLabel = disambiguatedId ? `${rawTitle} (${idRef})` : rawTitle;
   }
 
   const scopeLabel = scopePart
@@ -309,7 +347,10 @@ export function AgentCreationForm({
       const existing = byId.get(item.id);
       if (!existing) {
         byId.set(item.id, item);
-      } else if (existing.revision === null && item.revision !== null) {
+      } else if (
+        item.revision !== null &&
+        (existing.revision === null || item.revision > existing.revision)
+      ) {
         byId.set(item.id, { ...existing, revision: item.revision });
       }
     }
@@ -327,6 +368,30 @@ export function AgentCreationForm({
   const overviewMayBeTruncated = overview.state === "ready" && overview.data.length >= 50;
   const isMissionTerminal = mission ? TERMINAL_MISSION_STATES.has(mission.state) : false;
 
+  const taskOptions = useMemo(() => {
+    const initial = tasks.map((item) => ({ item, formatted: formatTaskOption(item) }));
+    const groups = new Map<string, string[]>();
+    for (const { item, formatted } of initial) {
+      const signature = `${formatted.label}\0${formatted.description}`;
+      const list = groups.get(signature);
+      if (list) {
+        list.push(item.id);
+      } else {
+        groups.set(signature, [item.id]);
+      }
+    }
+    return initial.map(({ item, formatted }) => {
+      const peers = groups.get(`${formatted.label}\0${formatted.description}`) ?? [];
+      const resolved =
+        peers.length > 1 ? formatTaskOption(item, distinctShortId(item.id, peers)) : formatted;
+      return {
+        value: item.id,
+        label: resolved.label,
+        description: resolved.description,
+        keywords: resolved.keywords,
+      };
+    });
+  }, [tasks]);
   const task = tasks.find((item) => item.id === pickedTaskId) ?? null;
   const taskId = technicalTaskId.trim() || task?.id || "";
   const eventRequest = useMemo<GuiQueryInput | null>(
@@ -432,15 +497,7 @@ export function AgentCreationForm({
         placeholder={t("ui.spaces.AgentCreationForm.rechercher_par_nom_88b5f2")}
         value={pickedTaskId}
         loading={tasksLoading}
-        options={tasks.map((item) => {
-          const formatted = formatTaskOption(item);
-          return {
-            value: item.id,
-            label: formatted.label,
-            description: formatted.description,
-            keywords: formatted.keywords,
-          };
-        })}
+        options={taskOptions}
         onValueChange={(id) => {
           updateDraft({ pickedTaskId: id, technicalTaskId: "", technicalRevision: null });
         }}

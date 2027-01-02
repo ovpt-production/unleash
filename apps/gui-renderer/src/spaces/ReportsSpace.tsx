@@ -181,52 +181,225 @@ type ExportArtifactReadResult =
       readonly nextOffsetBytes: number;
       readonly bytesRead: number;
     }
+  | {
+      readonly kind: "cursor_stalled";
+      readonly offsetBytes: number;
+      readonly bytesRead: number;
+    }
   | { readonly kind: "unavailable" };
 
 type ExtractedReportContentResult =
-  { readonly kind: "ok"; readonly content: string } | { readonly kind: "missing_content" };
+  | { readonly kind: "ok"; readonly content: string }
+  | { readonly kind: "missing_content" }
+  | { readonly kind: "mismatched_envelope" }
+  | { readonly kind: "invalid_json" };
+
+function normalizeExportFormat(raw: string): "markdown" | "json" | null {
+  const lower = raw.trim().toLowerCase();
+  if (lower === "markdown" || lower === "md") return "markdown";
+  if (lower === "json") return "json";
+  return null;
+}
 
 /**
  * AUI-4518 : le service sérialise un objet JSON `report_export` dont `report_content`
- * porte le texte Markdown ou JSON demandé. Extrait et valide ce champ tout en conservant
- * le support si le contenu déjà extrait est renvoyé tel quel.
+ * porte le texte Markdown ou JSON demandé. Extrait et valide ce champ (identité du rapport,
+ * format, contenu non blanc et intégrité JSON) tout en conservant le support si le contenu
+ * déjà extrait est renvoyé tel quel.
  */
 function extractExportedReportContent(
   rawText: string,
   format: "markdown" | "json",
+  expectedReportId: string,
 ): ExtractedReportContentResult {
   const trimmed = rawText.trim();
   if (trimmed.length === 0) {
     return { kind: "missing_content" };
   }
+  let parsedRoot: unknown;
+  let parsedRootValid = false;
   if (trimmed.startsWith("{")) {
     try {
-      const parsed: unknown = JSON.parse(trimmed);
-      const envelope = asOptionalRecord(parsed);
-      if (envelope) {
-        const hasEnvelopeMarkers =
-          Object.hasOwn(envelope, "report_content") ||
-          Object.hasOwn(envelope, "export_id") ||
-          envelope.kind === "report_export" ||
-          (format === "markdown" &&
-            Object.hasOwn(envelope, "report_id") &&
-            Object.hasOwn(envelope, "format"));
-        if (hasEnvelopeMarkers) {
-          const inner = envelope.report_content;
-          if (typeof inner === "string" && inner.length > 0) {
-            return { kind: "ok", content: inner };
+      parsedRoot = JSON.parse(trimmed);
+      parsedRootValid = true;
+    } catch {
+      // Pas du JSON valide : rejeté plus bas si format === "json", sinon conservé comme Markdown brut.
+    }
+  }
+  if (parsedRootValid) {
+    const envelope = asOptionalRecord(parsedRoot);
+    if (envelope) {
+      const hasEnvelopeMarkers =
+        Object.hasOwn(envelope, "report_content") ||
+        Object.hasOwn(envelope, "export_id") ||
+        envelope.kind === "report_export" ||
+        (format === "markdown" &&
+          Object.hasOwn(envelope, "report_id") &&
+          Object.hasOwn(envelope, "format"));
+      if (hasEnvelopeMarkers) {
+        const envelopeReportId = envelope.report_id;
+        if (
+          envelopeReportId !== undefined &&
+          envelopeReportId !== null &&
+          (typeof envelopeReportId !== "string" || envelopeReportId.trim() !== expectedReportId)
+        ) {
+          return { kind: "mismatched_envelope" };
+        }
+        const envelopeFormat = envelope.format;
+        if (envelopeFormat !== undefined && envelopeFormat !== null) {
+          const normalized =
+            typeof envelopeFormat === "string" ? normalizeExportFormat(envelopeFormat) : null;
+          if (normalized !== format) {
+            return { kind: "mismatched_envelope" };
           }
-          if (format === "json" && typeof inner === "object" && inner !== null) {
-            return { kind: "ok", content: JSON.stringify(inner, null, 2) };
+        }
+        const inner = envelope.report_content;
+        if (typeof inner === "string") {
+          if (inner.trim().length === 0) {
+            return { kind: "missing_content" };
           }
-          return { kind: "missing_content" };
+          if (format === "json") {
+            try {
+              JSON.parse(inner);
+            } catch {
+              return { kind: "invalid_json" };
+            }
+          }
+          return { kind: "ok", content: inner };
+        }
+        if (format === "json" && typeof inner === "object" && inner !== null) {
+          return { kind: "ok", content: JSON.stringify(inner, null, 2) };
+        }
+        return { kind: "missing_content" };
+      }
+      if (format === "json") {
+        const docReportId = envelope.report_id;
+        if (
+          docReportId !== undefined &&
+          docReportId !== null &&
+          (typeof docReportId !== "string" || docReportId.trim() !== expectedReportId)
+        ) {
+          return { kind: "mismatched_envelope" };
         }
       }
+    }
+  }
+  if (format === "json" && !parsedRootValid) {
+    try {
+      JSON.parse(trimmed);
     } catch {
-      // Pas du JSON valide : traiter comme du Markdown brut déjà extrait.
+      return { kind: "invalid_json" };
     }
   }
   return { kind: "ok", content: rawText };
+}
+
+const SUITE_LANES = new Set<string>(["cloud", "airgap", "standalone"]);
+const SUITE_APP_PREFIXES = new Set<string>([
+  "scribe-dam-standalone",
+  "dam-standalone",
+  "scribe-standalone",
+  "ws-ai-guard-airgap",
+  "ai-guard-airgap",
+  "unleash-airgap",
+  "aifm-airgap",
+  "hector-airgap",
+  "dam-airgap",
+  "scribe-airgap",
+  "models-hector",
+  "insights-hector",
+  "app-hector",
+  "ops-console",
+  "ws-ai-guard",
+  "ai-guard",
+  "unleash",
+  "aifm",
+  "hector",
+  "scribe",
+  "dam",
+  "ops",
+]);
+
+function detectHostnameLane(hostname: string): "cloud" | "airgap" | "standalone" | null {
+  const h = hostname.trim().toLowerCase().replace(/\.$/, "");
+  if (
+    !h ||
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(h) ||
+    h.includes(":") ||
+    h.startsWith("[")
+  ) {
+    return null;
+  }
+  const rawParts = h.split(".").filter(Boolean);
+  const parts =
+    rawParts.length >= 4 &&
+    /^w-[0-9a-f]+$/i.test(rawParts[0] ?? "") &&
+    rawParts[1] !== undefined &&
+    (SUITE_APP_PREFIXES.has(rawParts[1]) || rawParts[1].startsWith("ws-ai-guard"))
+      ? rawParts.slice(1)
+      : rawParts;
+  const second = parts[1];
+  if (parts.length >= 4 && second !== undefined && SUITE_LANES.has(second)) {
+    return second as "cloud" | "airgap" | "standalone";
+  }
+  const first = parts[0];
+  if (parts.length >= 3 && first !== undefined) {
+    if (first.endsWith("-standalone")) return "standalone";
+    if (first.endsWith("-airgap") || first.endsWith("-onprem")) return "airgap";
+  }
+  return null;
+}
+
+function resolveLaneScopedUrl(
+  overrideUrl: string | null | undefined,
+  expectedLane: "cloud" | "airgap" | "standalone",
+  fallbackUrl: string | null,
+): string | null {
+  if (overrideUrl) {
+    const trimmed = overrideUrl.trim();
+    if (trimmed.length > 0 && trimmed.length <= 2048) {
+      try {
+        const parsed = new URL(trimmed);
+        if (
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          !parsed.username &&
+          !parsed.password
+        ) {
+          const detectedLane = detectHostnameLane(parsed.hostname);
+          if (detectedLane === null || detectedLane === expectedLane) {
+            return parsed.toString().replace(/\/+$/, "");
+          }
+        }
+      } catch {
+        // URL de surcharge invalide : repli sur le résolveur de suite.
+      }
+    }
+  }
+  return fallbackUrl;
+}
+
+function reportContentVersionKey(report: ReportChoice, snapshot: ReportSnapshot): string {
+  const rowSig = snapshot.rows
+    .map((r) => `${r.label}:${r.verdict}:${r.actionRef ?? ""}:${r.evidenceRef ?? ""}`)
+    .join("|");
+  const sectionSig = snapshot.sections
+    .map(
+      (s) =>
+        `${s.key}:${s.status ?? ""}:${s.measures.map((m) => `${m.key}=${String(m.value)}`).join(",")}`,
+    )
+    .join("|");
+  return [
+    String(report.revision),
+    snapshot.contentHash ?? "",
+    snapshot.sequence !== null ? String(snapshot.sequence) : "",
+    snapshot.capturedAt !== null ? String(snapshot.capturedAt) : "",
+    snapshot.title,
+    snapshot.status,
+    rowSig,
+    sectionSig,
+  ].join("::");
 }
 
 async function readExportedArtifactContent(
@@ -257,10 +430,19 @@ async function readExportedArtifactContent(
     } else {
       return { kind: "unavailable" };
     }
-    const nextOffset = readOptionalNumber(rec, "next_offset_bytes");
-    if (nextOffset === null || nextOffset <= offsetBytes) {
+    const rawNextOffset = rec.next_offset_bytes;
+    if (rawNextOffset === undefined || rawNextOffset === null) {
       reachedEnd = true;
       break;
+    }
+    const nextOffset = readOptionalNumber(rec, "next_offset_bytes");
+    if (nextOffset === null || nextOffset <= offsetBytes) {
+      const bytesRead = chunks.reduce((sum, part) => sum + part.byteLength, 0);
+      return {
+        kind: "cursor_stalled",
+        offsetBytes: nextOffset ?? offsetBytes,
+        bytesRead,
+      };
     }
     offsetBytes = nextOffset;
   }
@@ -605,6 +787,11 @@ export function ReportsSpace({
     | null
   >(null);
   const [exportLocalFallbackOffer, setExportLocalFallbackOffer] = useState(false);
+  const [exportUnavailableState, setExportUnavailableState] = useState<{
+    readonly projectId: string;
+    readonly reportId: string;
+    readonly message: string;
+  } | null>(null);
   // AUI-5211 : lier l’état de copie à la clé du reçu affiché et ignorer les résolutions obsolètes.
   const exportSeqRef = useRef(0);
   const currentExportKeyRef = useRef<string | null>(null);
@@ -703,6 +890,7 @@ export function ReportsSpace({
   const refresh = useCallback(() => {
     setContinuation(null);
     setAutomationsContinuation(null);
+    setExportUnavailableState(null);
     setAttempt((number) => number + 1);
   }, []);
   const softRefresh = useCallback(() => {
@@ -735,6 +923,7 @@ export function ReportsSpace({
   const [damPublishStatus, setDamPublishStatus] = useState<{
     readonly projectId: string | null;
     readonly reportId: string;
+    readonly versionKey: string;
     readonly text: string;
     readonly scribeUrl: string | null;
   } | null>(null);
@@ -742,17 +931,40 @@ export function ReportsSpace({
   const [hectorSendStatus, setHectorSendStatus] = useState<{
     readonly projectId: string | null;
     readonly reportId: string;
+    readonly versionKey: string;
+    readonly missionId: string;
     readonly text: string;
     readonly hectorUrl: string | null;
   } | null>(null);
   const suiteContext = useMemo(() => resolveOvptSuiteContext({ currentApp: "unleash" }), []);
+  const [locationSearch, setLocationSearch] = useState(() =>
+    typeof window !== "undefined" ? window.location.search : "",
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handlePopState = () => {
+      setLocationSearch(window.location.search);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
+  const currentLocationSearch =
+    typeof window !== "undefined" ? window.location.search : locationSearch;
   const hectorHandoff = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    const inbound = parseSuiteInboundContext(window.location.search, suiteContext);
+    if (!currentLocationSearch) return null;
+    const inbound = parseSuiteInboundContext(currentLocationSearch, suiteContext);
     return inbound.from === "hector" && inbound.inspect ? { missionId: inbound.inspect } : null;
-  }, [suiteContext]);
+  }, [currentLocationSearch, suiteContext]);
   const hectorBaseUrl = suiteContext.byId.hector ?? null;
-  const scribeBaseUrl = runtime.scribePublicUrl ?? suiteContext.byId.scribe ?? null;
+  const scribeBaseUrl = resolveLaneScopedUrl(
+    runtime.scribePublicUrl,
+    suiteContext.lane,
+    suiteContext.byId.scribe ?? null,
+  );
   const activeLocale = locale;
   const listedReport = selectedReportId
     ? (reports.find((report) => report.reportId === selectedReportId) ?? null)
@@ -801,24 +1013,50 @@ export function ReportsSpace({
     resolvedReport && snapshot?.status
       ? { ...resolvedReport, status: snapshot.status }
       : resolvedReport;
+  const selectedReportVersionKey =
+    selectedReport && snapshot && snapshot.id === selectedReport.reportId
+      ? reportContentVersionKey(selectedReport, snapshot)
+      : null;
+  const handoffMissionId = hectorHandoff?.missionId.trim() || null;
+  const catalogMissionId = selectedReport?.missionId?.trim() || null;
+  const snapshotMissionId = snapshot?.missionId?.trim() || null;
+  const hasHectorMissionConflict =
+    !handoffMissionId &&
+    Boolean(catalogMissionId && snapshotMissionId && catalogMissionId !== snapshotMissionId);
+  const effectiveHectorMissionId =
+    handoffMissionId ?? (hasHectorMissionConflict ? null : (catalogMissionId ?? snapshotMissionId));
   const selectedReportTargetRef = useRef<{
     readonly projectId: string | null;
     readonly reportId: string | null;
-  }>({ projectId: activeProject, reportId: selectedReport?.reportId ?? null });
+    readonly versionKey: string | null;
+    readonly missionId: string | null;
+  }>({
+    projectId: activeProject,
+    reportId: selectedReport?.reportId ?? null,
+    versionKey: selectedReportVersionKey,
+    missionId: effectiveHectorMissionId,
+  });
   selectedReportTargetRef.current = {
     projectId: activeProject,
     reportId: selectedReport?.reportId ?? null,
+    versionKey: selectedReportVersionKey,
+    missionId: effectiveHectorMissionId,
   };
   const visibleDamPublishStatus =
     damPublishStatus &&
     damPublishStatus.projectId === activeProject &&
-    damPublishStatus.reportId === selectedReport?.reportId
+    damPublishStatus.reportId === selectedReport?.reportId &&
+    selectedReportVersionKey !== null &&
+    damPublishStatus.versionKey === selectedReportVersionKey
       ? damPublishStatus
       : null;
   const visibleHectorSendStatus =
     hectorSendStatus &&
     hectorSendStatus.projectId === activeProject &&
-    hectorSendStatus.reportId === selectedReport?.reportId
+    hectorSendStatus.reportId === selectedReport?.reportId &&
+    selectedReportVersionKey !== null &&
+    hectorSendStatus.versionKey === selectedReportVersionKey &&
+    hectorSendStatus.missionId === effectiveHectorMissionId
       ? hectorSendStatus
       : null;
 
@@ -1013,6 +1251,16 @@ export function ReportsSpace({
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
           }
+          if (readResult.kind === "cursor_stalled") {
+            setExportDownloadFeedback({
+              kind: "error",
+              message: t("m321.reports.exportCursorStalled", {
+                offset: String(readResult.offsetBytes),
+              }),
+            });
+            setExportLocalFallbackOffer(artifact.snapshot !== null);
+            return;
+          }
           if (readResult.kind === "unavailable") {
             setExportDownloadFeedback({
               kind: "error",
@@ -1023,7 +1271,27 @@ export function ReportsSpace({
             setExportLocalFallbackOffer(artifact.snapshot !== null);
             return;
           }
-          const extracted = extractExportedReportContent(readResult.text, artifact.format);
+          const extracted = extractExportedReportContent(
+            readResult.text,
+            artifact.format,
+            artifact.reportId,
+          );
+          if (extracted.kind === "mismatched_envelope") {
+            setExportDownloadFeedback({
+              kind: "error",
+              message: t("m321.reports.exportEnvelopeMismatch"),
+            });
+            setExportLocalFallbackOffer(artifact.snapshot !== null);
+            return;
+          }
+          if (extracted.kind === "invalid_json") {
+            setExportDownloadFeedback({
+              kind: "error",
+              message: t("m321.reports.exportInvalidJson"),
+            });
+            setExportLocalFallbackOffer(artifact.snapshot !== null);
+            return;
+          }
           if (extracted.kind === "missing_content") {
             setExportDownloadFeedback({
               kind: "error",
@@ -1091,6 +1359,12 @@ export function ReportsSpace({
   const activeExportArtifact =
     exportedArtifact && exportedArtifact.reportId === selectedReport?.reportId
       ? exportedArtifact
+      : null;
+  const visibleExportUnavailableError =
+    exportUnavailableState &&
+    exportUnavailableState.projectId === activeProject &&
+    exportUnavailableState.reportId === selectedReport?.reportId
+      ? exportUnavailableState.message
       : null;
   const activeExportKey = activeExportArtifact ? exportArtifactKey(activeExportArtifact) : null;
   currentExportKeyRef.current = activeExportKey;
@@ -1401,6 +1675,7 @@ export function ReportsSpace({
                       const capturedProjectName = projectName;
                       setExportDownloadFeedback(null);
                       setExportLocalFallbackOffer(false);
+                      setExportUnavailableState(null);
                       void (async () => {
                         const receipt = await cmd.submitReceipt("ExportReport", {
                           projectId: capturedProjectId,
@@ -1412,6 +1687,30 @@ export function ReportsSpace({
                           // Ne jamais déclencher de téléchargement tant que le reçu n’est pas confirmé.
                           return;
                         }
+                        const rawResultRef =
+                          typeof receipt.result_ref === "string" &&
+                          receipt.result_ref.trim().length > 0
+                            ? receipt.result_ref.trim()
+                            : null;
+                        const hasExploitableRef = Boolean(
+                          rawResultRef && rawResultRef.startsWith("export:"),
+                        );
+                        if (!hasExploitableRef && capturedSnapshot === null) {
+                          currentExportKeyRef.current = null;
+                          copyAttemptSeqRef.current += 1;
+                          setExportRefCopyState(null);
+                          setExportDownloadFeedback(null);
+                          setExportLocalFallbackOffer(false);
+                          setExportedArtifact(null);
+                          setExportUnavailableState({
+                            projectId: capturedProjectId,
+                            reportId: capturedReport.reportId,
+                            message: t(
+                              "ui.spaces.ReportsSpace.le_document_exporte_est_enre_91bb71",
+                            ),
+                          });
+                          return;
+                        }
                         exportSeqRef.current += 1;
                         const artifact: ExportedReportArtifact = {
                           exportSeq: exportSeqRef.current,
@@ -1419,7 +1718,7 @@ export function ReportsSpace({
                           projectId: capturedProjectId,
                           title: capturedReport.title,
                           format: capturedFormat,
-                          resultRef: receipt.result_ref ?? null,
+                          resultRef: rawResultRef,
                           receiptId: receipt.receipt_id,
                           report: capturedReport,
                           snapshot: capturedSnapshot,
@@ -1430,6 +1729,7 @@ export function ReportsSpace({
                         setExportRefCopyState(null);
                         setExportDownloadFeedback(null);
                         setExportLocalFallbackOffer(false);
+                        setExportUnavailableState(null);
                         setExportedArtifact(artifact);
                         if (
                           isRemoteRuntimeSession(runtime) &&
@@ -1454,11 +1754,16 @@ export function ReportsSpace({
                       snapshot.id !== selectedReport.reportId
                     }
                     onPress={() => {
+                      const targetVersionKey =
+                        typeof selectedReportVersionKey !== "undefined"
+                          ? selectedReportVersionKey
+                          : selectedReport.reportId;
                       if (
                         !actionsEnabled ||
                         damPublishBusy ||
                         !snapshot ||
-                        snapshot.id !== selectedReport.reportId
+                        snapshot.id !== selectedReport.reportId ||
+                        !targetVersionKey
                       ) {
                         return;
                       }
@@ -1491,31 +1796,73 @@ export function ReportsSpace({
                           if (
                             typeof selectedReportTargetRef !== "undefined" &&
                             (selectedReportTargetRef.current.projectId !== targetProjectId ||
-                              selectedReportTargetRef.current.reportId !== targetReportId)
+                              selectedReportTargetRef.current.reportId !== targetReportId ||
+                              selectedReportTargetRef.current.versionKey !== targetVersionKey)
                           ) {
                             return;
                           }
+                          const verifiedAssetId =
+                            typeof res.asset_id === "string" && res.asset_id.trim().length > 0
+                              ? res.asset_id.trim()
+                              : null;
+                          if (res.status === "queued") {
+                            const trackingId =
+                              verifiedAssetId ??
+                              (typeof res.correlation_id === "string" &&
+                              res.correlation_id.trim().length > 0
+                                ? res.correlation_id.trim()
+                                : null);
+                            setDamPublishStatus({
+                              projectId: targetProjectId,
+                              reportId: targetReportId,
+                              versionKey: targetVersionKey,
+                              text: trackingId
+                                ? t("m321.dam.queuedWithRef", { id: trackingId })
+                                : t("m321.dam.queued"),
+                              scribeUrl: null,
+                            });
+                            return;
+                          }
+                          if (res.status === "published") {
+                            const scribeUrl = buildUnleashToScribeDeepLink(scribeBaseUrl, {
+                              ...(verifiedAssetId ? { docId: verifiedAssetId } : {}),
+                              action: "publish",
+                              query: res.title,
+                              workspace: res.dam_workspace_id,
+                              lang: activeLocale,
+                            });
+                            setDamPublishStatus({
+                              projectId: targetProjectId,
+                              reportId: targetReportId,
+                              versionKey: targetVersionKey,
+                              text: verifiedAssetId
+                                ? t("m321.dam.publishedOk", { id: verifiedAssetId })
+                                : t("m321.dam.publishedUnverified"),
+                              scribeUrl,
+                            });
+                            return;
+                          }
                           const scribeUrl = buildUnleashToScribeDeepLink(scribeBaseUrl, {
-                            ...(res.asset_id ? { docId: res.asset_id } : {}),
                             action: "publish",
-                            query: res.title,
-                            workspace: res.dam_workspace_id,
+                            query: res.title || title,
+                            workspace: res.dam_workspace_id || damWorkspaceId,
                             lang: activeLocale,
                           });
                           setDamPublishStatus({
                             projectId: targetProjectId,
                             reportId: targetReportId,
-                            text:
-                              res.status === "published" && res.asset_id
-                                ? t("m321.dam.publishedOk", { id: res.asset_id })
-                                : t("m321.dam.publishedFallback"),
+                            versionKey: targetVersionKey,
+                            text: scribeUrl
+                              ? t("m321.dam.publishedFallback")
+                              : t("m321.dam.unavailableNoDestination"),
                             scribeUrl,
                           });
                         } catch (err) {
                           if (
                             typeof selectedReportTargetRef !== "undefined" &&
                             (selectedReportTargetRef.current.projectId !== targetProjectId ||
-                              selectedReportTargetRef.current.reportId !== targetReportId)
+                              selectedReportTargetRef.current.reportId !== targetReportId ||
+                              selectedReportTargetRef.current.versionKey !== targetVersionKey)
                           ) {
                             return;
                           }
@@ -1528,6 +1875,7 @@ export function ReportsSpace({
                             setDamPublishStatus({
                               projectId: targetProjectId,
                               reportId: targetReportId,
+                              versionKey: targetVersionKey,
                               text: t("m321.dam.conflictError"),
                               scribeUrl: null,
                             });
@@ -1542,7 +1890,10 @@ export function ReportsSpace({
                           setDamPublishStatus({
                             projectId: targetProjectId,
                             reportId: targetReportId,
-                            text: t("m321.dam.publishedFallback"),
+                            versionKey: targetVersionKey,
+                            text: scribeUrl
+                              ? t("m321.dam.publishedFallback")
+                              : t("m321.dam.unavailableNoDestination"),
                             scribeUrl,
                           });
                         } finally {
@@ -1562,19 +1913,36 @@ export function ReportsSpace({
                       hectorSendBusy ||
                       !snapshot ||
                       snapshot.id !== selectedReport.reportId ||
-                      !(hectorHandoff?.missionId ?? selectedReport.missionId ?? snapshot.missionId)
+                      (typeof hasHectorMissionConflict !== "undefined" &&
+                        hasHectorMissionConflict) ||
+                      !(typeof effectiveHectorMissionId !== "undefined"
+                        ? effectiveHectorMissionId
+                        : hectorHandoff?.missionId.trim() ||
+                          selectedReport.missionId?.trim() ||
+                          snapshot.missionId?.trim() ||
+                          null)
                     }
                     onPress={() => {
+                      const missionConflict =
+                        typeof hasHectorMissionConflict !== "undefined" && hasHectorMissionConflict;
                       const targetMissionId =
-                        hectorHandoff?.missionId ??
-                        selectedReport.missionId ??
-                        snapshot?.missionId ??
-                        null;
+                        typeof effectiveHectorMissionId !== "undefined"
+                          ? effectiveHectorMissionId
+                          : hectorHandoff?.missionId.trim() ||
+                            selectedReport.missionId?.trim() ||
+                            snapshot?.missionId?.trim() ||
+                            null;
+                      const targetVersionKey =
+                        typeof selectedReportVersionKey !== "undefined"
+                          ? selectedReportVersionKey
+                          : selectedReport.reportId;
                       if (
                         !actionsEnabled ||
                         hectorSendBusy ||
                         !snapshot ||
                         snapshot.id !== selectedReport.reportId ||
+                        !targetVersionKey ||
+                        missionConflict ||
                         !targetMissionId
                       ) {
                         return;
@@ -1602,6 +1970,7 @@ export function ReportsSpace({
                         workspace: workspaceSlug,
                         lang: activeLocale,
                       });
+                      const fallbackHectorUrl = missionLink ?? hectorBaseUrl;
                       void (async () => {
                         try {
                           const res = await sendArtifactToHector({
@@ -1614,7 +1983,9 @@ export function ReportsSpace({
                           if (
                             typeof selectedReportTargetRef !== "undefined" &&
                             (selectedReportTargetRef.current.projectId !== targetProjectId ||
-                              selectedReportTargetRef.current.reportId !== targetReportId)
+                              selectedReportTargetRef.current.reportId !== targetReportId ||
+                              selectedReportTargetRef.current.versionKey !== targetVersionKey ||
+                              selectedReportTargetRef.current.missionId !== targetMissionId)
                           ) {
                             return;
                           }
@@ -1622,22 +1993,49 @@ export function ReportsSpace({
                             typeof res.artifact_id === "string" && res.artifact_id.trim().length > 0
                               ? res.artifact_id.trim()
                               : null;
+                          const receivedMissionId =
+                            typeof res.mission_id === "string" && res.mission_id.trim().length > 0
+                              ? res.mission_id.trim()
+                              : null;
+                          const missionMatches = receivedMissionId === targetMissionId;
+                          let statusText = "";
+                          if (res.status === "ingested") {
+                            if (!missionMatches) {
+                              statusText = verifiedArtifactId
+                                ? t("m321.hector.missionMismatchWithRef", {
+                                    received: receivedMissionId ?? "—",
+                                    expected: targetMissionId,
+                                    id: verifiedArtifactId,
+                                  })
+                                : t("m321.hector.missionMismatch", {
+                                    received: receivedMissionId ?? "—",
+                                    expected: targetMissionId,
+                                  });
+                            } else if (verifiedArtifactId) {
+                              statusText = t("m321.hector.ingestedOk", { id: verifiedArtifactId });
+                            } else {
+                              statusText = t("m321.hector.ingestedUnverified");
+                            }
+                          } else {
+                            statusText = fallbackHectorUrl
+                              ? t("m321.hector.ingestedFallback")
+                              : t("m321.hector.unavailableNoDestination");
+                          }
                           setHectorSendStatus({
                             projectId: targetProjectId,
                             reportId: targetReportId,
-                            text:
-                              res.status === "ingested"
-                                ? verifiedArtifactId
-                                  ? t("m321.hector.ingestedOk", { id: verifiedArtifactId })
-                                  : t("m321.hector.ingestedUnverified")
-                                : t("m321.hector.ingestedFallback"),
-                            hectorUrl: missionLink ?? hectorBaseUrl,
+                            versionKey: targetVersionKey,
+                            missionId: targetMissionId,
+                            text: statusText,
+                            hectorUrl: fallbackHectorUrl,
                           });
                         } catch (err) {
                           if (
                             typeof selectedReportTargetRef !== "undefined" &&
                             (selectedReportTargetRef.current.projectId !== targetProjectId ||
-                              selectedReportTargetRef.current.reportId !== targetReportId)
+                              selectedReportTargetRef.current.reportId !== targetReportId ||
+                              selectedReportTargetRef.current.versionKey !== targetVersionKey ||
+                              selectedReportTargetRef.current.missionId !== targetMissionId)
                           ) {
                             return;
                           }
@@ -1649,10 +2047,14 @@ export function ReportsSpace({
                           setHectorSendStatus({
                             projectId: targetProjectId,
                             reportId: targetReportId,
+                            versionKey: targetVersionKey,
+                            missionId: targetMissionId,
                             text: isConflict
                               ? t("m321.hector.conflictError")
-                              : t("m321.hector.ingestedFallback"),
-                            hectorUrl: isConflict ? null : (missionLink ?? hectorBaseUrl),
+                              : fallbackHectorUrl
+                                ? t("m321.hector.ingestedFallback")
+                                : t("m321.hector.unavailableNoDestination"),
+                            hectorUrl: isConflict ? null : fallbackHectorUrl,
                           });
                         } finally {
                           setHectorSendBusy(false);
@@ -1695,6 +2097,7 @@ export function ReportsSpace({
                         pushUnleashRoute({
                           destination: "activity",
                           query: {
+                            timelineFilter: selectedReport.reportId,
                             eventSearch: selectedReport.reportId,
                           },
                         });
@@ -1730,6 +2133,27 @@ export function ReportsSpace({
                     {exportDisabledMessage}
                   </p>
                 ) : null}
+                {hasHectorMissionConflict ? (
+                  <div
+                    role="alert"
+                    className="space-warning-box space-actions space-mt-2"
+                    data-testid="report-hector-mission-mismatch"
+                  >
+                    <span>
+                      {t("m321.hector.catalogSnapshotMismatch", {
+                        catalog: catalogMissionId ?? "",
+                        snapshot: snapshotMissionId ?? "",
+                      })}
+                    </span>
+                    <Button
+                      className="control-button"
+                      onPress={refresh}
+                      data-testid="report-hector-refresh-mission"
+                    >
+                      {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}
+                    </Button>
+                  </div>
+                ) : null}
                 {visibleHectorSendStatus ? (
                   <div
                     className="space-receipt-card space-actions space-mt-2"
@@ -1748,6 +2172,22 @@ export function ReportsSpace({
                         {t("m321.hector.returnMission")}
                       </a>
                     ) : null}
+                  </div>
+                ) : null}
+                {visibleExportUnavailableError ? (
+                  <div
+                    role="alert"
+                    className="space-error-box space-actions space-mt-2"
+                    data-testid="report-export-unavailable-error"
+                  >
+                    <span>{visibleExportUnavailableError}</span>
+                    <Button
+                      className="control-button"
+                      onPress={refresh}
+                      data-testid="report-export-unavailable-refresh"
+                    >
+                      {t("ui.components.HierarchyPanel.actualiser_9d3b2a")}
+                    </Button>
                   </div>
                 ) : null}
                 {activeExportArtifact ? (

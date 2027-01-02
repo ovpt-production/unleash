@@ -50,6 +50,7 @@ import {
   readOptionalString,
   readString,
   readUrlSearchParam,
+  syncUrlSearchParams,
   useProjectDirectory,
   useSpaceCommand,
   useUrlSearchParamSync,
@@ -324,6 +325,67 @@ function deriveAifmSkillsCtaUrl(
   return resolveAifmSkillsUrl(effectiveSession, syncedCatalog);
 }
 
+function isPaginationCursorRepeated(
+  nextCursor: string | null,
+  pagination: { readonly cursor: string | null; readonly history: readonly (string | null)[] },
+): boolean {
+  return (
+    nextCursor !== null &&
+    (nextCursor === pagination.cursor || pagination.history.includes(nextCursor))
+  );
+}
+
+function extractRoleEvaluationReportId(ref: string | null | undefined): string | null {
+  if (!ref) return null;
+  const trimmed = ref.trim();
+  const raw = trimmed.startsWith("evaluation-report:")
+    ? trimmed.slice("evaluation-report:".length).trim()
+    : trimmed;
+  return isValidUuid(raw) ? raw : null;
+}
+
+function decodeRoleEvaluationVerdict(
+  value: unknown,
+  expectedReportId: string,
+  expectedDraftId: string,
+  expectedRevision: number,
+): "passed" | "failed" | "unknown" {
+  const rec = asOptionalRecord(value);
+  if (!rec) return "unknown";
+  const reportId = readOptionalString(rec, "evaluation_report_id");
+  if (reportId !== null && reportId !== expectedReportId) return "unknown";
+  const subjectKind = readOptionalString(rec, "subject_kind")?.trim().toLowerCase();
+  if (subjectKind !== undefined && subjectKind !== "role_draft" && subjectKind !== "role") {
+    return "unknown";
+  }
+  const subjectId = readOptionalString(rec, "subject_id");
+  if (subjectId !== null && subjectId !== expectedDraftId) return "unknown";
+  const draftRevision = readOptionalNumber(rec, "draft_revision");
+  if (draftRevision !== null && draftRevision !== expectedRevision) return "unknown";
+  const result = readOptionalString(rec, "result")?.trim().toLowerCase();
+  if (result === "passed") return "passed";
+  if (result === "failed") return "failed";
+  const judgment = asOptionalRecord(rec.judgment);
+  const verdict = judgment ? readOptionalString(judgment, "verdict")?.trim().toLowerCase() : null;
+  if (verdict === "passed") return "passed";
+  if (verdict === "failed") return "failed";
+  const structural = asOptionalRecord(rec.structural_validation);
+  if (structural && typeof structural.passed === "boolean") {
+    return structural.passed ? "passed" : "failed";
+  }
+  return "unknown";
+}
+
+type RoleValidationVerdictState =
+  | { readonly kind: "checking"; readonly revision: number }
+  | { readonly kind: "failed"; readonly revision: number; readonly message: string }
+  | {
+      readonly kind: "error";
+      readonly revision: number;
+      readonly reportId: string | null;
+      readonly message: string;
+    };
+
 function readInitialSkillRouteId(): string | null {
   if (typeof window === "undefined") return null;
   const parsed = parseUnleashRoute();
@@ -410,7 +472,10 @@ export function StudioSpace({
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [roleName, setRoleName] = useState("role.verifier");
   const [roleLevel, setRoleLevel] = useState("N");
-  const [selectedRoleSkill, setSelectedRoleSkill] = useState<RegistryEntry | null>(null);
+  const [selectedRoleSkillState, setSelectedRoleSkillState] = useState<{
+    readonly projectId: string | null;
+    readonly entry: RegistryEntry;
+  } | null>(null);
   const [preview, setPreview] = useState<{ kind: "skill" | "role"; key: string } | null>(null);
   const [lifecycleReasons, setLifecycleReasons] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -422,13 +487,34 @@ export function StudioSpace({
   const [validatedRoleRevisionByDraft, setValidatedRoleRevisionByDraft] = useState<
     ReadonlyMap<string, number>
   >(() => new Map());
+  const [roleValidationVerdictByDraft, setRoleValidationVerdictByDraft] = useState<
+    ReadonlyMap<string, RoleValidationVerdictState>
+  >(() => new Map());
+  const [roleQuickNoticeByDraft, setRoleQuickNoticeByDraft] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const [quickRolePublishDraftId, setQuickRolePublishDraftId] = useState<string | null>(null);
   const [pendingLifecycleAction, setPendingLifecycleAction] = useState<{
     readonly op: "DeprecateSkillVersion" | "RevokeSkillVersion";
+    readonly projectId: string | null;
     readonly entry: RegistryEntry;
     readonly reason: string;
   } | null>(null);
   const syncSeqRef = useRef(0);
+  const manualSyncSeqRef = useRef(0);
   const syncAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const isMounted = useCallback((): boolean => mountedRef.current, []);
+  const quickRolePublishInFlightRef = useRef<string | null>(null);
+  const roleValidationCheckSeqRef = useRef<Map<string, number>>(new Map());
+  const roleValidationPromiseRef = useRef<Map<string, Promise<boolean>>>(new Map());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const recordCatalogOutcome = useCallback(
     (catalog: SyncedSkillsCatalog) => {
@@ -486,6 +572,8 @@ export function StudioSpace({
       return () => {};
     }
     syncAbortRef.current?.abort();
+    manualSyncSeqRef.current += 1;
+    setSyncing(false);
     const seq = syncSeqRef.current + 1;
     syncSeqRef.current = seq;
     setSyncedLoading(true);
@@ -649,6 +737,8 @@ export function StudioSpace({
     syncAbortRef.current?.abort();
     const seq = syncSeqRef.current + 1;
     syncSeqRef.current = seq;
+    const manualSeq = manualSyncSeqRef.current + 1;
+    manualSyncSeqRef.current = manualSeq;
     const controller = new AbortController();
     syncAbortRef.current = controller;
     setSyncing(true);
@@ -674,9 +764,11 @@ export function StudioSpace({
         );
       })
       .finally(() => {
+        if (manualSyncSeqRef.current === manualSeq) {
+          setSyncing(false);
+        }
         // AUI-3413 : unifier la fin des états de lecture et d'actualisation, y compris sur erreur.
         if (syncSeqRef.current === seq) {
-          setSyncing(false);
           setSyncedLoading(false);
           setModeResolved(true);
         }
@@ -719,11 +811,15 @@ export function StudioSpace({
     localRegistryEnabled && projectId === undefined,
   );
   const activeProject = projectId ?? projectsDir.selectedProjectId;
+  const activeProjectRef = useRef(activeProject);
+  activeProjectRef.current = activeProject;
   const projectName = projectsDir.selectedProject?.name ?? null;
 
   useEffect(() => {
     setSkillPagination({ cursor: null, history: [] });
     setRolePagination({ cursor: null, history: [] });
+    setSelectedRoleSkillState(null);
+    setPendingLifecycleAction(null);
   }, [activeProject]);
 
   const skillsReq = useMemo<GuiQueryInput | null>(
@@ -757,15 +853,143 @@ export function StudioSpace({
   const refresh = useCallback(() => {
     setAttempt((number) => number + 1);
   }, []);
-  const command = useSpaceCommand(transport, (operation, receipt) => {
-    if (operation === "ValidateRole" && receipt.state === "completed") {
+  const verifyRoleValidationVerdict = useCallback(
+    (
+      draftUuid: string,
+      reportId: string | null,
+      validatedRev: number,
+      targetProjectId: string | null,
+    ): Promise<boolean> => {
+      const nextSeq = (roleValidationCheckSeqRef.current.get(draftUuid) ?? 0) + 1;
+      roleValidationCheckSeqRef.current.set(draftUuid, nextSeq);
       setValidatedRoleRevisionByDraft((prev) => {
+        if (!prev.has(draftUuid)) return prev;
         const next = new Map(prev);
-        next.set(receipt.aggregate_id, receipt.new_revision);
+        next.delete(draftUuid);
         return next;
       });
+      if (!reportId) {
+        setRoleValidationVerdictByDraft((prev) => {
+          const next = new Map(prev);
+          next.set(draftUuid, {
+            kind: "error",
+            revision: validatedRev,
+            reportId: null,
+            message: t("ui.spaces.SkillDraftEditor.aucun_identifiant_de_rapport_e9afe7"),
+          });
+          return next;
+        });
+        const failed = Promise.resolve(false);
+        roleValidationPromiseRef.current.set(draftUuid, failed);
+        return failed;
+      }
+      setRoleValidationVerdictByDraft((prev) => {
+        const next = new Map(prev);
+        next.set(draftUuid, { kind: "checking", revision: validatedRev });
+        return next;
+      });
+      const checkPromise = transport
+        .executeQuery("GetEvaluationReport", {
+          project_id: targetProjectId,
+          payload: { evaluation_report_id: reportId },
+        })
+        .then(
+          (response) => {
+            if (!mountedRef.current) return false;
+            if (roleValidationCheckSeqRef.current.get(draftUuid) !== nextSeq) return false;
+            if (activeProjectRef.current !== targetProjectId) return false;
+            const verdict = decodeRoleEvaluationVerdict(
+              response.result,
+              reportId,
+              draftUuid,
+              validatedRev,
+            );
+            if (verdict === "passed") {
+              setValidatedRoleRevisionByDraft((prev) => {
+                const next = new Map(prev);
+                next.set(draftUuid, validatedRev);
+                return next;
+              });
+              setRoleValidationVerdictByDraft((prev) => {
+                if (!prev.has(draftUuid)) return prev;
+                const next = new Map(prev);
+                next.delete(draftUuid);
+                return next;
+              });
+              return true;
+            }
+            if (verdict === "failed") {
+              setRoleValidationVerdictByDraft((prev) => {
+                const next = new Map(prev);
+                next.set(draftUuid, {
+                  kind: "failed",
+                  revision: validatedRev,
+                  message: t("ui.spaces.SkillDraftEditor.la_verification_du_brouillon_41ac9e"),
+                });
+                return next;
+              });
+              return false;
+            }
+            setRoleValidationVerdictByDraft((prev) => {
+              const next = new Map(prev);
+              next.set(draftUuid, {
+                kind: "error",
+                revision: validatedRev,
+                reportId,
+                message: t("ui.spaces.SkillDraftEditor.le_verdict_du_rapport_de_val_8c932a"),
+              });
+              return next;
+            });
+            return false;
+          },
+          () => {
+            if (!mountedRef.current) return false;
+            if (roleValidationCheckSeqRef.current.get(draftUuid) !== nextSeq) return false;
+            setRoleValidationVerdictByDraft((prev) => {
+              const next = new Map(prev);
+              next.set(draftUuid, {
+                kind: "error",
+                revision: validatedRev,
+                reportId,
+                message: t("ui.spaces.SkillDraftEditor.impossible_de_lire_le_rappor_f65259"),
+              });
+              return next;
+            });
+            return false;
+          },
+        );
+      roleValidationPromiseRef.current.set(draftUuid, checkPromise);
+      return checkPromise;
+    },
+    [t, transport],
+  );
+  const command = useSpaceCommand(transport, (operation, receipt) => {
+    if (operation === "ValidateRole") {
+      if (receipt.state === "completed") {
+        const reportId = extractRoleEvaluationReportId(receipt.result_ref);
+        void verifyRoleValidationVerdict(
+          receipt.aggregate_id,
+          reportId,
+          receipt.new_revision,
+          activeProjectRef.current,
+        );
+      } else {
+        roleValidationPromiseRef.current.set(receipt.aggregate_id, Promise.resolve(false));
+        setValidatedRoleRevisionByDraft((prev) => {
+          if (!prev.has(receipt.aggregate_id)) return prev;
+          const next = new Map(prev);
+          next.delete(receipt.aggregate_id);
+          return next;
+        });
+      }
     } else if (operation === "PublishRoleVersion" && receipt.state === "completed") {
       setValidatedRoleRevisionByDraft((prev) => {
+        const next = new Map(prev);
+        next.delete(receipt.aggregate_id);
+        return next;
+      });
+      setRoleValidationVerdictByDraft((prev) => {
+        if (!prev.has(receipt.aggregate_id)) return prev;
         const next = new Map(prev);
         next.delete(receipt.aggregate_id);
         return next;
@@ -815,6 +1039,11 @@ export function StudioSpace({
     label: name,
   }));
 
+  const selectedRoleSkill =
+    selectedRoleSkillState !== null && selectedRoleSkillState.projectId === activeProject
+      ? selectedRoleSkillState.entry
+      : null;
+
   // AUI-0822 & AUI-4492 : conserver la référence complète (portée + version exacte) indépendamment du filtre,
   // en détectant tout changement de statut sur cette version exacte sans jamais substituer une autre version.
   const resolvedRoleSkill = useMemo<RegistryEntry | null>(() => {
@@ -828,6 +1057,11 @@ export function StudioSpace({
     );
     return exactMatch ?? selectedRoleSkill;
   }, [selectedRoleSkill, skills]);
+
+  const activePendingLifecycleAction =
+    pendingLifecycleAction !== null && pendingLifecycleAction.projectId === activeProject
+      ? pendingLifecycleAction
+      : null;
 
   const eligibleRoleSkill =
     resolvedRoleSkill !== null &&
@@ -1020,7 +1254,11 @@ export function StudioSpace({
                 onPress={handleManualSync}
               >
                 <RefreshCw size={14} strokeWidth={1.85} aria-hidden="true" />
-                <span>{syncing ? "Synchronisation…" : "Actualiser"}</span>
+                <span>
+                  {syncing
+                    ? t("ui.spaces.StudioSpace.synchronisation_en_cours")
+                    : t("ui.components.HierarchyPanel.actualiser_9d3b2a")}
+                </span>
               </Button>
               {aifmSkillsUrl ? (
                 <a
@@ -1451,6 +1689,7 @@ export function StudioSpace({
                                 if (readOnlySession || !entry.aggregateId) return;
                                 setPendingLifecycleAction({
                                   op: "DeprecateSkillVersion",
+                                  projectId: activeProject,
                                   entry,
                                   reason:
                                     customReason.trim() || "Dépréciation demandée depuis l’atelier",
@@ -1468,6 +1707,7 @@ export function StudioSpace({
                               if (readOnlySession || !entry.aggregateId) return;
                               setPendingLifecycleAction({
                                 op: "RevokeSkillVersion",
+                                projectId: activeProject,
                                 entry,
                                 reason:
                                   customReason.trim() || "Révocation demandée depuis l’atelier",
@@ -1526,11 +1766,12 @@ export function StudioSpace({
                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
-            {page.nextCursor ? (
+            {page.nextCursor && !isPaginationCursorRepeated(page.nextCursor, skillPagination) ? (
               <Button
                 className="control-button"
                 onPress={() => {
                   const next = page.nextCursor;
+                  if (!next || isPaginationCursorRepeated(next, skillPagination)) return;
                   setSkillPagination((prev) => ({
                     cursor: next,
                     history: [...prev.history, prev.cursor],
@@ -1540,6 +1781,15 @@ export function StudioSpace({
               >
                 {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
+            ) : null}
+            {isPaginationCursorRepeated(page.nextCursor, skillPagination) ? (
+              <span
+                className="catalog-caption"
+                role="status"
+                data-testid="studio-skills-cursor-repeated-notice"
+              >
+                {t("ui.spaces.StudioSpace.curseur_pagination_inchange")}
+              </span>
             ) : null}
           </div>
         ) : null}
@@ -1567,6 +1817,12 @@ export function StudioSpace({
             const selectedRoleReceiptId = entry.aggregateId
               ? (roleReceiptByDraft.get(entry.aggregateId) ?? "")
               : "";
+            const roleVerdictState = entry.aggregateId
+              ? (roleValidationVerdictByDraft.get(entry.aggregateId) ?? null)
+              : null;
+            const roleQuickNotice = entry.aggregateId
+              ? (roleQuickNoticeByDraft.get(entry.aggregateId) ?? null)
+              : null;
             const lifecycleOpen = openRoleLifecycleKey === key;
             return (
               <li key={key} className="exploration-card">
@@ -1608,64 +1864,169 @@ export function StudioSpace({
                         <Button
                           className="control-button control-button-primary"
                           data-testid={`role-validate-and-publish-${entry.aggregateId}`}
-                          isDisabled={busy || commandBlocked}
+                          isPending={quickRolePublishDraftId === entry.aggregateId}
+                          isDisabled={busy || commandBlocked || quickRolePublishDraftId !== null}
                           onPress={() => {
                             const draftUuid = entry.aggregateId;
-                            if (!draftUuid || busy || commandBlocked) return;
+                            if (
+                              !draftUuid ||
+                              busy ||
+                              commandBlocked ||
+                              quickRolePublishInFlightRef.current !== null
+                            ) {
+                              return;
+                            }
+                            quickRolePublishInFlightRef.current = draftUuid;
+                            setQuickRolePublishDraftId(draftUuid);
                             setOpenRoleLifecycleKey(key);
+                            setRoleQuickNoticeByDraft((prev) => {
+                              if (!prev.has(draftUuid)) return prev;
+                              const next = new Map(prev);
+                              next.delete(draftUuid);
+                              return next;
+                            });
+                            const targetProject = activeProject;
                             void (async () => {
-                              let receiptIdToUse = selectedRoleReceiptId || "";
-                              if (!receiptIdToUse && activeProject) {
-                                const newReceiptId = newUuid();
-                                try {
-                                  await transport.submitCommand("DiscoverResources", {
-                                    command_id: newUuid(),
-                                    project_id: activeProject,
-                                    aggregate_id: draftUuid,
-                                    expected_revision: 0,
-                                    payload: { query: entry.id, resource_kind: "role" },
-                                  });
-                                  const rec = await transport.submitCommand(
-                                    "RecordDiscoveryDecision",
-                                    {
-                                      command_id: newUuid(),
-                                      project_id: activeProject,
-                                      aggregate_id: newReceiptId,
-                                      expected_revision: 0,
-                                      payload: {
-                                        kind: "role",
-                                        candidate: entry.id,
-                                        decision: "create_new",
-                                        source: "studio_inline",
+                              try {
+                                let receiptIdToUse = selectedRoleReceiptId || "";
+                                if (!receiptIdToUse && targetProject) {
+                                  const discoverCmdId = newUuid();
+                                  const newReceiptId = newUuid();
+                                  const decisionCmdId = newUuid();
+                                  try {
+                                    const discoverRec = await transport.submitCommand(
+                                      "DiscoverResources",
+                                      {
+                                        command_id: discoverCmdId,
+                                        project_id: targetProject,
+                                        aggregate_id: draftUuid,
+                                        expected_revision: 0,
+                                        payload: { query: entry.id, resource_kind: "role" },
                                       },
-                                    },
-                                  );
-                                  receiptIdToUse = rec.aggregate_id || newReceiptId;
-                                  setRoleReceiptByDraft((prev) => {
-                                    const next = new Map(prev);
-                                    next.set(draftUuid, receiptIdToUse);
-                                    return next;
+                                    );
+                                    if (
+                                      !isMounted() ||
+                                      activeProjectRef.current !== targetProject ||
+                                      discoverRec.state !== "completed" ||
+                                      discoverRec.command_id !== discoverCmdId ||
+                                      discoverRec.aggregate_id !== draftUuid
+                                    ) {
+                                      if (isMounted()) {
+                                        setRoleQuickNoticeByDraft((prev) => {
+                                          const next = new Map(prev);
+                                          next.set(
+                                            draftUuid,
+                                            t("m321.studio.inlineDiscoveryError"),
+                                          );
+                                          return next;
+                                        });
+                                      }
+                                      return;
+                                    }
+                                    const rec = await transport.submitCommand(
+                                      "RecordDiscoveryDecision",
+                                      {
+                                        command_id: decisionCmdId,
+                                        project_id: targetProject,
+                                        aggregate_id: newReceiptId,
+                                        expected_revision: 0,
+                                        payload: {
+                                          kind: "role",
+                                          candidate: entry.id,
+                                          decision: "create_new",
+                                          source: "studio_inline",
+                                        },
+                                      },
+                                    );
+                                    const refPrefix = "discovery-receipt:";
+                                    const refMismatch =
+                                      rec.result_ref?.startsWith(refPrefix) === true &&
+                                      rec.result_ref.slice(refPrefix.length).trim() !==
+                                        rec.aggregate_id;
+                                    if (
+                                      !isMounted() ||
+                                      activeProjectRef.current !== targetProject ||
+                                      rec.state !== "completed" ||
+                                      rec.command_id !== decisionCmdId ||
+                                      rec.aggregate_id !== newReceiptId ||
+                                      !isValidUuid(rec.aggregate_id) ||
+                                      refMismatch
+                                    ) {
+                                      if (isMounted()) {
+                                        setRoleQuickNoticeByDraft((prev) => {
+                                          const next = new Map(prev);
+                                          next.set(
+                                            draftUuid,
+                                            t("m321.studio.inlineDiscoveryError"),
+                                          );
+                                          return next;
+                                        });
+                                      }
+                                      return;
+                                    }
+                                    receiptIdToUse = rec.aggregate_id;
+                                    setRoleReceiptByDraft((prev) => {
+                                      const next = new Map(prev);
+                                      next.set(draftUuid, receiptIdToUse);
+                                      return next;
+                                    });
+                                  } catch {
+                                    if (isMounted()) {
+                                      setRoleQuickNoticeByDraft((prev) => {
+                                        const next = new Map(prev);
+                                        next.set(draftUuid, t("m321.studio.inlineDiscoveryError"));
+                                        return next;
+                                      });
+                                    }
+                                    return;
+                                  }
+                                }
+                                let publishRevision = effectiveRoleRevision;
+                                if (!roleValidated) {
+                                  roleValidationPromiseRef.current.delete(draftUuid);
+                                  const valReceipt = await command.submitReceipt("ValidateRole", {
+                                    projectId: targetProject,
+                                    aggregateId: draftUuid,
+                                    expectedRevision: effectiveRoleRevision,
+                                    payload: {},
                                   });
-                                } catch {
-                                  // Fall through to let authoritative command report if receipt required
+                                  if (
+                                    !isMounted() ||
+                                    activeProjectRef.current !== targetProject ||
+                                    !valReceipt ||
+                                    valReceipt.state !== "completed"
+                                  ) {
+                                    return;
+                                  }
+                                  const verdictPassed = await (roleValidationPromiseRef.current.get(
+                                    draftUuid,
+                                  ) ?? Promise.resolve(false));
+                                  if (
+                                    !isMounted() ||
+                                    activeProjectRef.current !== targetProject ||
+                                    !verdictPassed
+                                  ) {
+                                    return;
+                                  }
+                                  publishRevision = valReceipt.new_revision;
+                                }
+                                if (!isMounted() || activeProjectRef.current !== targetProject) {
+                                  return;
+                                }
+                                await command.submit("PublishRoleVersion", {
+                                  projectId: targetProject,
+                                  aggregateId: draftUuid,
+                                  expectedRevision: publishRevision,
+                                  payload: receiptIdToUse
+                                    ? { discovery_receipt_id: receiptIdToUse }
+                                    : {},
+                                });
+                              } finally {
+                                quickRolePublishInFlightRef.current = null;
+                                if (isMounted()) {
+                                  setQuickRolePublishDraftId(null);
                                 }
                               }
-                              if (!roleValidated) {
-                                await command.submit("ValidateRole", {
-                                  projectId: activeProject,
-                                  aggregateId: draftUuid,
-                                  expectedRevision: effectiveRoleRevision,
-                                  payload: {},
-                                });
-                              }
-                              await command.submit("PublishRoleVersion", {
-                                projectId: activeProject,
-                                aggregateId: draftUuid,
-                                expectedRevision: effectiveRoleRevision,
-                                payload: receiptIdToUse
-                                  ? { discovery_receipt_id: receiptIdToUse }
-                                  : {},
-                              });
                             })();
                           }}
                         >
@@ -1721,7 +2082,61 @@ export function StudioSpace({
                               {t("ui.spaces.StudioSpace.verifier_le_brouillon_de_rol_8260ba")}{" "}
                             </Button>
                           </div>
-                          {!roleValidated ? (
+                          {roleQuickNotice ? (
+                            <div
+                              className="space-error-box"
+                              role="alert"
+                              data-testid={`role-quick-discovery-error-${entry.aggregateId}`}
+                            >
+                              <span>{roleQuickNotice}</span>
+                            </div>
+                          ) : null}
+                          {roleVerdictState?.kind === "checking" ? (
+                            <p
+                              className="catalog-caption"
+                              role="status"
+                              data-testid={`role-validation-checking-${entry.aggregateId}`}
+                            >
+                              {t(
+                                "ui.spaces.SkillDraftEditor.verification_du_verdict_du_r_832e37",
+                              )}{" "}
+                            </p>
+                          ) : roleVerdictState?.kind === "failed" ? (
+                            <div
+                              className="space-error-box"
+                              role="alert"
+                              data-testid={`role-validation-failed-${entry.aggregateId}`}
+                            >
+                              <span>{roleVerdictState.message}</span>
+                            </div>
+                          ) : roleVerdictState?.kind === "error" ? (
+                            <div
+                              className="space-error-box"
+                              role="alert"
+                              data-testid={`role-validation-error-${entry.aggregateId}`}
+                            >
+                              <span>{roleVerdictState.message}</span>
+                              {roleVerdictState.reportId ? (
+                                <Button
+                                  className="control-button"
+                                  onPress={() => {
+                                    if (!entry.aggregateId) return;
+                                    void verifyRoleValidationVerdict(
+                                      entry.aggregateId,
+                                      roleVerdictState.reportId,
+                                      roleVerdictState.revision,
+                                      activeProject,
+                                    );
+                                  }}
+                                  data-testid={`role-validation-retry-${entry.aggregateId}`}
+                                >
+                                  {t(
+                                    "ui.spaces.SkillDraftEditor.relire_le_rapport_de_validat_ca1f23",
+                                  )}{" "}
+                                </Button>
+                              ) : null}
+                            </div>
+                          ) : !roleValidated ? (
                             <p className="catalog-caption" role="note">
                               {t("ui.spaces.StudioSpace.verifiez_d_abord_cette_revis_be18a7")}{" "}
                             </p>
@@ -1830,11 +2245,12 @@ export function StudioSpace({
                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
-            {page.nextCursor ? (
+            {page.nextCursor && !isPaginationCursorRepeated(page.nextCursor, rolePagination) ? (
               <Button
                 className="control-button"
                 onPress={() => {
                   const next = page.nextCursor;
+                  if (!next || isPaginationCursorRepeated(next, rolePagination)) return;
                   setRolePagination((prev) => ({
                     cursor: next,
                     history: [...prev.history, prev.cursor],
@@ -1844,6 +2260,15 @@ export function StudioSpace({
               >
                 {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
               </Button>
+            ) : null}
+            {isPaginationCursorRepeated(page.nextCursor, rolePagination) ? (
+              <span
+                className="catalog-caption"
+                role="status"
+                data-testid="studio-roles-cursor-repeated-notice"
+              >
+                {t("ui.spaces.StudioSpace.curseur_pagination_inchange")}
+              </span>
             ) : null}
           </div>
         ) : null}
@@ -2148,11 +2573,13 @@ export function StudioSpace({
               value={eligibleRoleSkill ? skillRefKey(eligibleRoleSkill) : ""}
               onValueChange={(nextKey) => {
                 if (!nextKey) {
-                  setSelectedRoleSkill(null);
+                  setSelectedRoleSkillState(null);
                   return;
                 }
                 const picked = roleSkillEntries.find((entry) => skillRefKey(entry) === nextKey);
-                setSelectedRoleSkill(picked ?? null);
+                setSelectedRoleSkillState(
+                  picked ? { projectId: activeProject, entry: picked } : null,
+                );
               }}
               clearable
               emptyMessage={t("ui.spaces.StudioSpace.aucune_competence_publiee_da_a4e41f", {
@@ -2234,56 +2661,66 @@ export function StudioSpace({
           }
         }}
         onCancel={() => {
+          const action = pendingDraftSwitch;
           setPendingDraftSwitch(null);
+          if (action?.kind === "popstate") {
+            syncUrlSearchParams({
+              skillSearch: search.trim() || null,
+              draft: resumedDraft?.id ?? null,
+              receipt: initialReceiptId,
+            });
+          }
         }}
       />
       <InlineConfirmDialog
-        open={pendingLifecycleAction !== null}
+        open={activePendingLifecycleAction !== null}
         title={
-          pendingLifecycleAction?.op === "RevokeSkillVersion"
+          activePendingLifecycleAction?.op === "RevokeSkillVersion"
             ? t("ui.spaces.StudioSpace.revoquer_cette_version_de_co_5d8d78")
             : t("ui.spaces.StudioSpace.deprecier_cette_version_de_c_2fe0fc")
         }
         description={
-          pendingLifecycleAction
-            ? pendingLifecycleAction.op === "RevokeSkillVersion"
+          activePendingLifecycleAction
+            ? activePendingLifecycleAction.op === "RevokeSkillVersion"
               ? t("ui.spaces.StudioSpace.action_irreversible_la_compe_c8823e", {
-                  p0: pendingLifecycleAction.entry.id,
-                  p1: String(pendingLifecycleAction.entry.version),
+                  p0: activePendingLifecycleAction.entry.id,
+                  p1: String(activePendingLifecycleAction.entry.version),
                   p2: scopeLabel(
-                    pendingLifecycleAction.entry.namespace,
+                    activePendingLifecycleAction.entry.namespace,
                     activeProject,
                     projectName,
                   ),
-                  p3: pendingLifecycleAction.reason,
+                  p3: activePendingLifecycleAction.reason,
                 })
               : t("ui.spaces.StudioSpace.la_competence_p0_version_p1__6980da", {
-                  p0: pendingLifecycleAction.entry.id,
-                  p1: String(pendingLifecycleAction.entry.version),
+                  p0: activePendingLifecycleAction.entry.id,
+                  p1: String(activePendingLifecycleAction.entry.version),
                   p2: scopeLabel(
-                    pendingLifecycleAction.entry.namespace,
+                    activePendingLifecycleAction.entry.namespace,
                     activeProject,
                     projectName,
                   ),
-                  p3: pendingLifecycleAction.reason,
+                  p3: activePendingLifecycleAction.reason,
                 })
             : ""
         }
         confirmLabel={
-          pendingLifecycleAction?.op === "RevokeSkillVersion"
+          activePendingLifecycleAction?.op === "RevokeSkillVersion"
             ? t("ui.spaces.StudioSpace.confirmer_la_revocation_c21887")
             : t("ui.spaces.StudioSpace.confirmer_la_depreciation_d3e5b3")
         }
-        tone={pendingLifecycleAction?.op === "RevokeSkillVersion" ? "danger" : "warning"}
+        tone={activePendingLifecycleAction?.op === "RevokeSkillVersion" ? "danger" : "warning"}
         isPending={busy}
         testId="skill-lifecycle-confirm-dialog"
         onConfirm={() => {
-          const action = pendingLifecycleAction;
+          const action = activePendingLifecycleAction;
           setPendingLifecycleAction(null);
-          if (!action?.entry.aggregateId || readOnlySession) return;
+          if (!action?.entry.aggregateId || action.projectId !== activeProject || readOnlySession) {
+            return;
+          }
           setSelectedVersion(action.entry.aggregateId);
           void command.submit(action.op, {
-            projectId: activeProject,
+            projectId: action.projectId,
             aggregateId: action.entry.aggregateId,
             expectedRevision: action.entry.revision,
             payload: {

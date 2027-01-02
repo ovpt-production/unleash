@@ -89,6 +89,18 @@ function decodeRolesPage(value: unknown): RolePage {
   };
 }
 
+function mergeScopeOption(existing: ScopeOption | undefined, candidate: ScopeOption): ScopeOption {
+  if (!existing) {
+    return candidate;
+  }
+  const candidateRevision = candidate.revision;
+  const existingRevision = existing.revision;
+  const candidateWins =
+    candidateRevision !== null &&
+    (existingRevision === null || candidateRevision > existingRevision);
+  return candidateWins ? candidate : existing;
+}
+
 function decodeReferencesPage(value: unknown): ReferencesPage {
   const events = decodeRecordList(value, ["items"]);
   const scopes = new Map<string, ScopeOption>();
@@ -114,13 +126,14 @@ function decodeReferencesPage(value: unknown): ReferencesPage {
       ]
         .filter((part): part is string => part !== null)
         .join(" · ");
-      scopes.set(scope, {
+      const candidate: ScopeOption = {
         value: scope,
         label,
         description,
         keywords: [scope, ...(scopeHint ? [scopeHint] : [])],
         revision,
-      });
+      };
+      scopes.set(scope, mergeScopeOption(scopes.get(scope), candidate));
     }
   }
   return {
@@ -473,7 +486,7 @@ export function AgentDelegationForm({
     const extra = activeExtraRefs?.scopes ?? [];
     const byValue = new Map<string, ScopeOption>();
     for (const item of [...first, ...extra]) {
-      if (!byValue.has(item.value)) byValue.set(item.value, item);
+      byValue.set(item.value, mergeScopeOption(byValue.get(item.value), item));
     }
     return [...byValue.values()];
   }, [activeExtraRefs?.scopes, referencesRead]);
@@ -506,13 +519,16 @@ export function AgentDelegationForm({
   const isMissionTerminal = mission ? TERMINAL_MISSION_STATES.has(mission.state) : false;
   const delegableMission = mission && !isMissionTerminal ? mission : null;
 
+  const validPublishedRole = Boolean(
+    role && rolesRead.state === "ready" && roles.some((item) => item.value === role),
+  );
   const complete = Boolean(
-    role &&
+    validPublishedRole &&
     objective.trim() &&
     (bootstrap || (delegableMission && parent && effectiveOwner && effectiveScope)),
   );
   const missingFields = [
-    !role ? t("ui.spaces.AgentDelegationForm.un_role_publie_f15032") : null,
+    !validPublishedRole ? t("ui.spaces.AgentDelegationForm.un_role_publie_f15032") : null,
     !objective.trim() ? t("ui.spaces.AgentDelegationForm.le_resultat_attendu_334fab") : null,
     !bootstrap && !mission
       ? t("ui.spaces.AgentDelegationForm.une_mission_non_terminee_6dd3bd")
@@ -572,7 +588,7 @@ export function AgentDelegationForm({
     >
       <h3>
         {bootstrap
-          ? "Organiser ce projet"
+          ? t("ui.spaces.AgentDelegationForm.organiser_ce_projet")
           : t("ui.spaces.AgentDelegationForm.deleguer_une_mission_b26ee5")}
       </h3>
       {rolesRead.state === "error" ||

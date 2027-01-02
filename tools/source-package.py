@@ -154,6 +154,17 @@ def main():
     files = {path: entry for path, entry in original.items() if entry["type"] == "file"}
     if set(artifacts) & original.keys() or not RELEASE_FILES <= files.keys():
         raise ValueError("unexpected source release inventory")
+    empty_required = sorted(
+        path
+        for path in (
+            RELEASE_FILES | {p for p in files if PurePosixPath(p).name in LOCK_FILES}
+        )
+        if files[path]["bytes"] <= 0
+    )
+    if empty_required:
+        raise ValueError(
+            f"empty required release/lock files in source inventory: {', '.join(empty_required)}"
+        )
     source_locks = {
         path: entry["sha256"]
         for path, entry in files.items()

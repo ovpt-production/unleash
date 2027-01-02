@@ -1188,7 +1188,7 @@ fn prepare_revise_project(
         .collect();
     let project = unleash_store::projects_settings::ProjectRevisionSpec {
         project_id,
-        name: payload.name,
+        name: payload.name.trim().to_owned(),
         description: payload.description,
         weight: payload.weight,
         primary_root_path: payload.primary_root_path,
@@ -1280,8 +1280,8 @@ pub(super) fn prepare_create_project(
     }
     let name = payload
         .name
-        .unwrap_or_else(|| format!("project-{project_id}"));
-    if name.trim().is_empty() {
+        .map_or_else(|| format!("project-{project_id}"), |n| n.trim().to_owned());
+    if name.is_empty() {
         return Err(IpcError::new(
             ErrorCode::InvalidArgument,
             None,

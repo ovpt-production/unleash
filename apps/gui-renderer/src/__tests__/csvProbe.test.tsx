@@ -19,12 +19,12 @@ const PARENT_ID = "00000000-0000-4000-8000-000000000502";
 function okQuery(result: unknown): QueryResponse {
   return { request_id: PROJECT_ID, watermark: { stream_id: STREAM_ID, sequence: 10 }, result };
 }
-function receipt(commandId: string): CommandReceipt {
+function receipt(commandId: string, aggregateId: string): CommandReceipt {
   return {
     receipt_id: PROJECT_ID,
     command_id: commandId,
     accepted_at: "2026-12-03T12:00:00Z",
-    aggregate_id: DATA_ID,
+    aggregate_id: aggregateId,
     new_revision: 1,
     operation_id: null,
     state: "completed",
@@ -46,7 +46,7 @@ function transportFixture() {
         correction_provenance_ref: "fixture:correction",
       }),
     },
-    commands: { ImportAutomationData: (req) => receipt(req.command_id) },
+    commands: { ImportAutomationData: (req) => receipt(req.command_id, req.aggregate_id) },
   });
 }
 

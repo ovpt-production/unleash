@@ -41,12 +41,35 @@ fi
 
 if command -v node >/dev/null 2>&1; then
     if NODE_VER=$(node --version 2>/dev/null) && [ -n "$NODE_VER" ]; then
-        ok "Node.js : $NODE_VER"
+        node_clean=${NODE_VER#v}
+        node_clean=${node_clean%%-*}
+        case "$node_clean" in
+            *.*)
+                node_maj=${node_clean%%.*}
+                node_rest=${node_clean#*.}
+                node_min=${node_rest%%[!0-9]*}
+                case "$node_maj:$node_min" in
+                    *[!0-9:]* | :* | *:)
+                        fail "Node.js : version non reconnue ($NODE_VER ; requis : Node >= 20.19.0 ou >= 22.12.0)"
+                        ;;
+                    *)
+                        if [ "$node_maj" -gt 22 ] || { [ "$node_maj" -eq 22 ] && [ "$node_min" -ge 12 ]; } || { [ "$node_maj" -eq 20 ] && [ "$node_min" -ge 19 ]; }; then
+                            ok "Node.js : $NODE_VER"
+                        else
+                            fail "Node.js trop ancien : $NODE_VER (requis par Vite 7 : >= 20.19.0 ou >= 22.12.0)"
+                        fi
+                        ;;
+                esac
+                ;;
+            *)
+                fail "Node.js : version non reconnue ($NODE_VER ; requis : Node >= 20.19.0 ou >= 22.12.0)"
+                ;;
+        esac
     else
         fail "node présent mais non fonctionnel (\`node --version\` a échoué)"
     fi
 else
-    fail "node introuvable. Installer Node >= 20 (macOS: brew install node@22 ; Ubuntu: nodejs.org / nvm)"
+    fail "node introuvable. Installer Node >= 20.19 ou >= 22.12 (macOS: brew install node@22 ; Ubuntu: nodejs.org / nvm)"
 fi
 
 if command -v pnpm >/dev/null 2>&1; then
@@ -61,7 +84,30 @@ fi
 
 if command -v python3 >/dev/null 2>&1; then
     if PY_VER=$(python3 --version 2>&1) && [ -n "$PY_VER" ]; then
-        ok "Python 3 : $PY_VER"
+        py_clean=${PY_VER#Python }
+        py_clean=${py_clean%% *}
+        case "$py_clean" in
+            *.*)
+                py_maj=${py_clean%%.*}
+                py_rest=${py_clean#*.}
+                py_min=${py_rest%%[!0-9]*}
+                case "$py_maj:$py_min" in
+                    *[!0-9:]* | :* | *:)
+                        fail "Python 3 : version non reconnue ($PY_VER ; requis : Python >= 3.10)"
+                        ;;
+                    *)
+                        if [ "$py_maj" -gt 3 ] || { [ "$py_maj" -eq 3 ] && [ "$py_min" -ge 10 ]; }; then
+                            ok "Python 3 : $PY_VER"
+                        else
+                            fail "Python 3 trop ancien : $PY_VER (requis : Python >= 3.10)"
+                        fi
+                        ;;
+                esac
+                ;;
+            *)
+                fail "Python 3 : version non reconnue ($PY_VER ; requis : Python >= 3.10)"
+                ;;
+        esac
     else
         fail "python3 présent mais non fonctionnel (\`python3 --version\` a échoué)"
     fi

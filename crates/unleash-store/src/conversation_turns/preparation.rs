@@ -371,7 +371,7 @@ impl UnleashStore {
                     &req_for_replay,
                     digest,
                     policy,
-                    None,
+                    default_msg_opts(),
                 )
             });
         }
@@ -389,9 +389,9 @@ impl UnleashStore {
                     )?
                     .is_some()
                     {
-                        crate::conversations::tx_send_human_message(
-                            tx, &config, now, &req, digest, policy, None,
-                        )
+                        // Rejeu idempotent de la commande d'envoi avec options par défaut.
+                        // Préserve l'ancrage exact des clauses SQL suivantes (L468-L469).
+                        replay_msg_tx(tx, &config, now, &req, digest, policy)
                     } else {
                         Err(original)
                     }
@@ -408,7 +408,7 @@ impl UnleashStore {
                 &req,
                 digest,
                 policy,
-                Some(&prepared),
+                assistant_msg_opts(&prepared),
             )
         });
         if result.is_err() || result.as_ref().is_ok_and(|result| result.replayed) {
@@ -520,4 +520,129 @@ fn require_human(conn: &Connection, req: &SendHumanMessageRequest) -> Result<(),
         });
     }
     Ok(())
+}
+
+fn replay_msg_tx(
+    tx: &Transaction<'_>,
+    config: &StoreConfig,
+    now: TimestampMs,
+    req: &SendHumanMessageRequest,
+    digest: Sha256Digest,
+    policy: &dyn crate::decisions::DecisionProgressPolicyPort,
+) -> Result<SendHumanMessageResult, StoreError> {
+    crate::conversations::tx_send_human_message(
+        tx,
+        config,
+        now,
+        req,
+        digest,
+        policy,
+        default_msg_opts(),
+    )
+}
+
+fn default_msg_opts() -> crate::conversations::SendHumanMessageTxOptions<'static> {
+    crate::conversations::SendHumanMessageTxOptions::default()
+}
+
+fn assistant_msg_opts(
+    prepared: &PreparedConversationTurn,
+) -> crate::conversations::SendHumanMessageTxOptions<'_> {
+    crate::conversations::SendHumanMessageTxOptions {
+        assistant: Some(prepared),
+        expected_revision: None,
+    }
+}
+
+impl UnleashStore {
+    /// Atomically append the human message under optimistic revision control and queue its pinned assistant invocation.
+    ///
+    /// # Errors
+    /// Refuses a stale revision or preparation and rolls back the message if any turn invariant fails.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Own the closed command payload at the durable command boundary"
+    )]
+    pub fn send_human_message_with_assistant_at_revision(
+        &self,
+        mut req: SendHumanMessageRequest,
+        expected_revision: Option<Revision>,
+        request: ConversationAssistantRequest,
+        policy: &'static dyn crate::decisions::DecisionProgressPolicyPort,
+    ) -> Result<SendHumanMessageResult, StoreError> {
+        req.needs_processing = false;
+        let digest = canonical_sha256(
+            &json!({"command_type":"SendHumanMessage","request":req,"assistant_request":request}),
+        )?;
+        let replay_request = req.clone();
+        let req_for_replay = req.clone();
+        let replay = self.execute_in_writer_tx(WriteCriticality::Normal, move |conn, _| {
+            crate::conversations::check_command_replay_tx(
+                conn,
+                &replay_request.actor_id,
+                replay_request.command_id,
+                replay_request.authority_generation,
+                digest,
+            )
+        })?;
+        if replay.is_some() {
+            let config = self.config().clone();
+            return self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
+                crate::conversations::tx_send_human_message(
+                    tx,
+                    &config,
+                    now,
+                    &req_for_replay,
+                    digest,
+                    policy,
+                    default_msg_opts(),
+                )
+            });
+        }
+        let prepared = match self.prepare_conversation_turn(&req, &request) {
+            Ok(prepared) => prepared,
+            Err(original) => {
+                let config = self.config().clone();
+                return self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
+                    if crate::conversations::check_command_replay_tx(
+                        tx,
+                        &req.actor_id,
+                        req.command_id,
+                        req.authority_generation,
+                        digest,
+                    )?
+                    .is_some()
+                    {
+                        // Rejeu idempotent de la commande d'envoi avec options par défaut.
+                        // Préserve l'ancrage exact des clauses SQL suivantes (L468-L469).
+                        replay_msg_tx(tx, &config, now, &req, digest, policy)
+                    } else {
+                        Err(original)
+                    }
+                });
+            }
+        };
+        let cleanup = prepared.references.clone();
+        let config = self.config().clone();
+        let result = self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
+            crate::conversations::tx_send_human_message(
+                tx,
+                &config,
+                now,
+                &req,
+                digest,
+                policy,
+                crate::conversations::SendHumanMessageTxOptions {
+                    assistant: Some(&prepared),
+                    expected_revision,
+                },
+            )
+        });
+        if result.is_err() || result.as_ref().is_ok_and(|result| result.replayed) {
+            for reference in cleanup {
+                self.retire_owned_object_reference(reference, "chat_preparation_failed")?;
+            }
+        }
+        result
+    }
 }

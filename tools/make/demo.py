@@ -481,11 +481,19 @@ def run_demo(level: str, full_demo: bool) -> int:
             raise RuntimeError(f"Run expiré avant fin terminale: {out['run']}")
         if run_state != "succeeded":
             raise RuntimeError(f"Run attendu 'succeeded', obtenu: {out['run']}")
-        if demo_inputs and "lots" in demo_inputs and isinstance(out["run"].get("for_each_cursors"), list):
+        if demo_inputs and "lots" in demo_inputs:
             expected_lots = len(demo_inputs["lots"])
-            cursors = out["run"]["for_each_cursors"]
+            cursors = out["run"].get("for_each_cursors")
+            if not isinstance(cursors, list):
+                raise RuntimeError(
+                    f"Preuve d'itérations for_each absente ou invalide (attendu {expected_lots} lots): {cursors!r}"
+                )
             if not any(
-                isinstance(c, dict) and c.get("item_count") == expected_lots and c.get("next_index") == expected_lots
+                isinstance(c, dict)
+                and not isinstance(c.get("item_count"), bool)
+                and not isinstance(c.get("next_index"), bool)
+                and c.get("item_count") == expected_lots
+                and c.get("next_index") == expected_lots
                 for c in cursors
             ):
                 raise RuntimeError(
