@@ -515,38 +515,39 @@ describe("M309 Shard-02 — AiLogicAssistModal (AUI-0739, AUI-0741, AUI-0742, AU
             profiles: [qualifiedProfile],
             next_after_profile_id: null,
           }),
-          GetConversation: okQuery({
-            conversation: {
-              conversation_id: "c2",
-              state: "active",
-              revision: 1,
-              created_at_ms: 1,
-              updated_at_ms: 2,
-            },
-            messages: [
-              {
-                message_id: "m-reply-2",
-                author: "assistant",
-                body: `Voici une proposition vérifiée :\n\`\`\`json\n${JSON.stringify(modelDoc, null, 2)}\n\`\`\``,
-                created_at_ms: 2,
-                attachments: [],
+          GetConversation: (req) =>
+            okQuery({
+              conversation: {
+                conversation_id: String(req.payload.conversation_id),
+                state: "active",
+                revision: 1,
+                created_at_ms: 1,
+                updated_at_ms: 2,
               },
-            ],
-            assistant_turns: [
-              {
-                turn_id: "t2",
-                message_id: "m2",
-                response_message_id: "m-reply-2",
-                invocation_id: "inv2",
-                state: "completed",
-                profile_id: PROFILE_1,
-                profile_version: 1,
-                model_id: "gpt-6-luna",
-                data_locality: "approved_remote",
-              },
-            ],
-            next_cursor: null,
-          }),
+              messages: [
+                {
+                  message_id: "m-reply-2",
+                  author: "assistant",
+                  body: `Voici une proposition vérifiée :\n\`\`\`json\n${JSON.stringify(modelDoc, null, 2)}\n\`\`\``,
+                  created_at_ms: 2,
+                  attachments: [],
+                },
+              ],
+              assistant_turns: [
+                {
+                  turn_id: "t2",
+                  message_id: "m2",
+                  response_message_id: "m-reply-2",
+                  invocation_id: "inv2",
+                  state: "completed",
+                  profile_id: PROFILE_1,
+                  profile_version: 1,
+                  model_id: "gpt-6-luna",
+                  data_locality: "approved_remote",
+                },
+              ],
+              next_cursor: null,
+            }),
         },
         commands: {
           SendHumanMessage: (req) => okReceipt(req, 1, "completed"),

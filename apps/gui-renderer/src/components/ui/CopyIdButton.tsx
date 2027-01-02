@@ -19,15 +19,20 @@ export function CopyIdButton({
   readonly testId?: string;
 }) {
   useI18n();
-  const [copied, setCopied] = useState(false);
+  const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const copyReqIdRef = useRef(0);
+  const latestValueRef = useRef(value);
+  latestValueRef.current = value;
   const { notify } = useToast();
+  const copied = copiedValue !== null && copiedValue === value;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      copyReqIdRef.current += 1;
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
@@ -35,7 +40,18 @@ export function CopyIdButton({
     };
   }, []);
 
+  useEffect(() => {
+    copyReqIdRef.current += 1;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopiedValue(null);
+  }, [value]);
+
   const handleCopy = async (): Promise<void> => {
+    const reqId = ++copyReqIdRef.current;
+    const targetValue = value;
     const clipboard =
       typeof navigator !== "undefined"
         ? (navigator as { clipboard?: { writeText?: (text: string) => Promise<void> } }).clipboard
@@ -52,27 +68,34 @@ export function CopyIdButton({
       return;
     }
     try {
-      await clipboard.writeText(value);
+      await clipboard.writeText(targetValue);
+      // AUI-4243 : ne créer aucune minuterie ni mise à jour locale après démontage ou changement de cible.
+      if (
+        !mountedRef.current ||
+        copyReqIdRef.current !== reqId ||
+        latestValueRef.current !== targetValue
+      ) {
+        return;
+      }
       notify({
         title: t("ui.components.ui.CopyIdButton.identifiant_copie_7084c3"),
         tone: "success",
         durationMs: 2200,
       });
-      // AUI-4243 : ne créer aucune minuterie ni mise à jour locale après démontage du bouton.
-      if (!mountedRef.current) {
-        return;
-      }
-      setCopied(true);
+      setCopiedValue(targetValue);
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
-        if (mountedRef.current) {
-          setCopied(false);
+        if (mountedRef.current && copyReqIdRef.current === reqId) {
+          setCopiedValue(null);
         }
       }, 1800);
     } catch {
+      if (!mountedRef.current || copyReqIdRef.current !== reqId) {
+        return;
+      }
       notify({
         title: t("ui.components.ui.CopyIdButton.copie_refusee_c000d4"),
         description: isInsecureContext

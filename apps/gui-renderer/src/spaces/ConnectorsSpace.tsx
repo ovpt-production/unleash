@@ -295,10 +295,12 @@ export function ConnectorsSpace({
   transport,
   projectId,
   projectName: explicitProjectName = null,
+  draftClearNonce = 0,
 }: {
   transport: TransportAdapter;
   projectId?: string | null;
   projectName?: string | null;
+  draftClearNonce?: number;
 }) {
   const { t } = useI18n();
   const runtime = useRuntimeContext();
@@ -322,30 +324,64 @@ export function ConnectorsSpace({
   const [rememberedAccounts, setRememberedAccounts] = useState<
     ReadonlyMap<string, ConnectorAccount>
   >(() => new Map());
+  const accountsScanRef = useRef<{
+    startedFromFirstPage: boolean;
+    attempt: number;
+    seenIds: Set<string>;
+  }>({ startedFromFirstPage: false, attempt: -1, seenIds: new Set() });
   const [accountsPagination, setAccountsPagination] = useState<{
     readonly cursor: string | null;
     readonly history: readonly (string | null)[];
   }>({ cursor: null, history: [] });
   const [assignmentsPagination, setAssignmentsPagination] = useState<{
+    readonly projectId: string | null;
     readonly cursor: string | null;
     readonly history: readonly (string | null)[];
-  }>({ cursor: null, history: [] });
-  const [resourcesCursor, setResourcesCursor] = useState<string | null>(null);
+  }>({ projectId: null, cursor: null, history: [] });
+  const [resourcesPagination, setResourcesPagination] = useState<{
+    readonly scopeKey: string;
+    readonly cursor: string | null;
+    readonly consumedCursors: readonly string[];
+  }>({ scopeKey: "", cursor: null, consumedCursors: [] });
   const [accumulatedResources, setAccumulatedResources] = useState<{
     readonly scopeKey: string;
     readonly items: readonly AccountResourceItem[];
   }>({ scopeKey: "", items: [] });
   const [selectedResourceId, setSelectedResourceId] = useState<string>("");
   const [allowedRoot, setAllowedRoot] = useState("");
+  const prevDraftClearNonceRef = useRef(draftClearNonce);
   const [connectionId, setConnectionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (draftClearNonce !== prevDraftClearNonceRef.current) {
+      prevDraftClearNonceRef.current = draftClearNonce;
+      setAllowedRoot("");
+    }
+  }, [draftClearNonce]);
   const projectsDir = useProjectDirectory(transport, projectId, 0, projectId === undefined);
   const activeProject = projectId ?? projectsDir.selectedProjectId;
   const projectName = explicitProjectName ?? projectsDir.selectedProject?.name ?? null;
 
+  const assignmentsPaginationMatches = assignmentsPagination.projectId === activeProject;
+  const effectiveAssignmentsCursor = assignmentsPaginationMatches
+    ? assignmentsPagination.cursor
+    : null;
+  const effectiveAssignmentsHistory = assignmentsPaginationMatches
+    ? assignmentsPagination.history
+    : [];
+
   useEffect(() => {
-    setAssignmentsPagination({ cursor: null, history: [] });
+    setAssignmentsPagination((prev) =>
+      prev.projectId === activeProject && prev.cursor === null && prev.history.length === 0
+        ? prev
+        : { projectId: activeProject, cursor: null, history: [] },
+    );
     setSelectedResourceId("");
-    setResourcesCursor(null);
+    setResourcesPagination((prev) =>
+      prev.cursor === null && prev.consumedCursors.length === 0
+        ? prev
+        : { scopeKey: "", cursor: null, consumedCursors: [] },
+    );
     setAllowedRoot("");
   }, [activeProject]);
 
@@ -365,12 +401,12 @@ export function ConnectorsSpace({
       activeProject
         ? {
             project_id: activeProject,
-            payload: assignmentsPagination.cursor
-              ? { opaque_cursor: assignmentsPagination.cursor }
+            payload: effectiveAssignmentsCursor
+              ? { opaque_cursor: effectiveAssignmentsCursor }
               : {},
           }
         : null,
-    [activeProject, assignmentsPagination.cursor],
+    [activeProject, effectiveAssignmentsCursor],
   );
   const connectionReq = useMemo<GuiQueryInput | null>(
     () =>
@@ -414,19 +450,53 @@ export function ConnectorsSpace({
   const accounts = useMemo(() => accountsPage?.items ?? [], [accountsPage]);
 
   useEffect(() => {
-    if (accountsRead.state !== "ready" || accountsRead.data.items.length === 0) return;
+    if (accountsRead.state !== "ready") return;
+    const pageItems = accountsRead.data.items;
+    const isCompleteSinglePage =
+      accountsPagination.cursor === null && accountsRead.data.nextCursor === null;
+    if (accountsPagination.cursor === null) {
+      accountsScanRef.current = {
+        startedFromFirstPage: true,
+        attempt: accountsAttempt,
+        seenIds: new Set(pageItems.map((account) => account.id)),
+      };
+    } else {
+      if (accountsScanRef.current.attempt !== accountsAttempt) {
+        accountsScanRef.current = {
+          startedFromFirstPage: false,
+          attempt: accountsAttempt,
+          seenIds: new Set(),
+        };
+      }
+      for (const account of pageItems) {
+        accountsScanRef.current.seenIds.add(account.id);
+      }
+    }
+    const isCompleteFullScan =
+      isCompleteSinglePage ||
+      (accountsRead.data.nextCursor === null && accountsScanRef.current.startedFromFirstPage);
+
     setRememberedAccounts((prev) => {
       let changed = false;
       const next = new Map(prev);
-      for (const account of accountsRead.data.items) {
+      for (const account of pageItems) {
         if (next.get(account.id) !== account) {
           next.set(account.id, account);
           changed = true;
         }
       }
+      if (isCompleteFullScan) {
+        const seenIds = accountsScanRef.current.seenIds;
+        for (const knownId of [...next.keys()]) {
+          if (!seenIds.has(knownId)) {
+            next.delete(knownId);
+            changed = true;
+          }
+        }
+      }
       return changed ? next : prev;
     });
-  }, [accountsRead]);
+  }, [accountsAttempt, accountsPagination.cursor, accountsRead]);
 
   const allKnownAccounts = useMemo(() => {
     const merged = new Map<string, ConnectorAccount>();
@@ -458,12 +528,24 @@ export function ConnectorsSpace({
 
   const resourceScopeKey = `${activeProject ?? ""}|${selectedActiveAccount?.id ?? ""}`;
   const prevActiveAccountIdRef = useRef<string | null>(null);
+  const resourcesPaginationMatches = resourcesPagination.scopeKey === resourceScopeKey;
+  const effectiveResourcesCursor = resourcesPaginationMatches ? resourcesPagination.cursor : null;
+  const effectiveResourcesConsumed = useMemo(
+    () => (resourcesPaginationMatches ? resourcesPagination.consumedCursors : []),
+    [resourcesPagination.consumedCursors, resourcesPaginationMatches],
+  );
 
   // AUI-4511, AUI-4514 & CLDB-453 : réinitialiser la pagination de ressources au changement de source ;
   // ne vider le dossier préparé que si l'on quitte un compte actif déjà sélectionné (AUI-4514),
   // afin de préserver un chemin saisi avant la sélection d'un compte actif (CLDB-453).
   useEffect(() => {
-    setResourcesCursor(null);
+    setResourcesPagination((prev) =>
+      prev.scopeKey === resourceScopeKey &&
+      prev.cursor === null &&
+      prev.consumedCursors.length === 0
+        ? prev
+        : { scopeKey: resourceScopeKey, cursor: null, consumedCursors: [] },
+    );
     setSelectedResourceId("");
     const nextActiveId = selectedActiveAccount?.id ?? null;
     if (
@@ -483,11 +565,11 @@ export function ConnectorsSpace({
             project_id: activeProject,
             payload: {
               connector_account_id: selectedActiveAccount.id,
-              ...(resourcesCursor ? { opaque_cursor: resourcesCursor } : {}),
+              ...(effectiveResourcesCursor ? { opaque_cursor: effectiveResourcesCursor } : {}),
             },
           }
         : null,
-    [activeProject, resourcesCursor, selectedActiveAccount],
+    [activeProject, effectiveResourcesCursor, selectedActiveAccount],
   );
   const accountResourcesRead = useIpcRead(
     transport,
@@ -518,8 +600,15 @@ export function ConnectorsSpace({
     return accountResourcesRead.state === "ready" ? accountResourcesRead.data.items : [];
   }, [accountResourcesRead, accumulatedResources, resourceScopeKey]);
 
-  const nextAccountResourcesCursor =
+  const rawNextAccountResourcesCursor =
     accountResourcesRead.state === "ready" ? accountResourcesRead.data.nextCursor : null;
+  const stagnantAccountResourcesCursor =
+    rawNextAccountResourcesCursor !== null &&
+    (rawNextAccountResourcesCursor === effectiveResourcesCursor ||
+      effectiveResourcesConsumed.includes(rawNextAccountResourcesCursor));
+  const nextAccountResourcesCursor = stagnantAccountResourcesCursor
+    ? null
+    : rawNextAccountResourcesCursor;
   const selectedResource =
     accountResources.find((item) => item.id === selectedResourceId) ?? accountResources[0] ?? null;
 
@@ -772,7 +861,11 @@ export function ConnectorsSpace({
                                 ) {
                                   setAllowedRoot("");
                                 }
-                                setResourcesCursor(null);
+                                setResourcesPagination({
+                                  scopeKey: `${activeProject ?? ""}|${account.id}`,
+                                  cursor: null,
+                                  consumedCursors: [],
+                                });
                               }}
                               data-testid="connectors-btn-item-l744"
                             >
@@ -1106,10 +1199,42 @@ export function ConnectorsSpace({
                         data-testid="connector-resources-load-more"
                         isDisabled={accountResourcesRead.state === "loading"}
                         onPress={() => {
-                          setResourcesCursor(nextAccountResourcesCursor);
+                          if (
+                            nextAccountResourcesCursor === effectiveResourcesCursor ||
+                            effectiveResourcesConsumed.includes(nextAccountResourcesCursor)
+                          ) {
+                            return;
+                          }
+                          setResourcesPagination((prev) => {
+                            const baseConsumed =
+                              prev.scopeKey === resourceScopeKey ? prev.consumedCursors : [];
+                            return {
+                              scopeKey: resourceScopeKey,
+                              cursor: nextAccountResourcesCursor,
+                              consumedCursors: baseConsumed.includes(nextAccountResourcesCursor)
+                                ? baseConsumed
+                                : [...baseConsumed, nextAccountResourcesCursor],
+                            };
+                          });
                         }}
                       >
                         {t("ui.spaces.ConnectorsSpace.charger_plus_de_documents_555f9a")}{" "}
+                      </Button>
+                    </div>
+                  ) : stagnantAccountResourcesCursor && effectiveResourcesCursor ? (
+                    <div className="space-actions">
+                      <Button
+                        className="control-button"
+                        onPress={() => {
+                          setResourcesPagination({
+                            scopeKey: resourceScopeKey,
+                            cursor: null,
+                            consumedCursors: [],
+                          });
+                        }}
+                        data-testid="connectors-btn-revenir-a-la-premiere-page-stagnant"
+                      >
+                        {t("ui.spaces.ConnectorsSpace.revenir_a_la_premiere_page_d_7cf170")}{" "}
                       </Button>
                     </div>
                   ) : null}
@@ -1130,11 +1255,15 @@ export function ConnectorsSpace({
                     >
                       {t("ui.spaces.ConnectorsSpace.reessayer_la_lecture_des_doc_34c378")}{" "}
                     </Button>
-                    {resourcesCursor ? (
+                    {effectiveResourcesCursor ? (
                       <Button
                         className="control-button"
                         onPress={() => {
-                          setResourcesCursor(null);
+                          setResourcesPagination({
+                            scopeKey: resourceScopeKey,
+                            cursor: null,
+                            consumedCursors: [],
+                          });
                         }}
                         data-testid="connectors-btn-revenir-a-la-premiere-page-d-2"
                       >
@@ -1349,18 +1478,19 @@ export function ConnectorsSpace({
                         </ul>
                       </CatalogDetails>
                     ) : null}
-                    {page.nextCursor || assignmentsPagination.cursor ? (
+                    {page.nextCursor || effectiveAssignmentsCursor ? (
                       <div
                         className="space-actions"
                         aria-label={t(
                           "ui.spaces.ConnectorsSpace.pagination_des_affectations_30fedc",
                         )}
                       >
-                        {assignmentsPagination.history.length > 0 ? (
+                        {effectiveAssignmentsHistory.length > 0 ? (
                           <Button
                             className="control-button"
                             onPress={() => {
                               setAssignmentsPagination((prev) => ({
+                                projectId: activeProject,
                                 cursor: prev.history.at(-1) ?? null,
                                 history: prev.history.slice(0, -1),
                               }));
@@ -1370,26 +1500,42 @@ export function ConnectorsSpace({
                             {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
                           </Button>
                         ) : null}
-                        {assignmentsPagination.cursor ? (
+                        {effectiveAssignmentsCursor ? (
                           <Button
                             className="control-button"
                             onPress={() => {
-                              setAssignmentsPagination({ cursor: null, history: [] });
+                              setAssignmentsPagination({
+                                projectId: activeProject,
+                                cursor: null,
+                                history: [],
+                              });
                             }}
                             data-testid="connectors-btn-premiere-page-2"
                           >
                             {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                           </Button>
                         ) : null}
-                        {page.nextCursor ? (
+                        {page.nextCursor &&
+                        page.nextCursor !== effectiveAssignmentsCursor &&
+                        !effectiveAssignmentsHistory.includes(page.nextCursor) ? (
                           <Button
                             className="control-button"
                             onPress={() => {
                               const next = page.nextCursor;
-                              setAssignmentsPagination((prev) => ({
-                                cursor: next,
-                                history: [...prev.history, prev.cursor],
-                              }));
+                              setAssignmentsPagination((prev) => {
+                                const baseHistory =
+                                  prev.projectId === activeProject ? prev.history : [];
+                                const baseCursor =
+                                  prev.projectId === activeProject ? prev.cursor : null;
+                                if (!next || next === baseCursor || baseHistory.includes(next)) {
+                                  return prev;
+                                }
+                                return {
+                                  projectId: activeProject,
+                                  cursor: next,
+                                  history: [...baseHistory, baseCursor],
+                                };
+                              });
                             }}
                             data-testid="connectors-btn-page-suivante-2"
                           >
@@ -1401,12 +1547,16 @@ export function ConnectorsSpace({
                   </>
                 )}
               </QueryStateView>
-              {assignmentsRead.state === "error" && assignmentsPagination.cursor ? (
+              {assignmentsRead.state === "error" && effectiveAssignmentsCursor ? (
                 <div className="space-actions">
                   <Button
                     className="control-button"
                     onPress={() => {
-                      setAssignmentsPagination({ cursor: null, history: [] });
+                      setAssignmentsPagination({
+                        projectId: activeProject,
+                        cursor: null,
+                        history: [],
+                      });
                     }}
                     data-testid="connectors-btn-revenir-a-la-premiere-page-d-3"
                   >

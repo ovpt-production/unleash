@@ -55,15 +55,6 @@ const kindLabels: ReadonlyMap<string, string> = createLocalizedMap([
   ["snapshot", "ui.spaces.KnowledgeSpace.version_capturee_8d1fb7"],
   ["artifact", "ui.spaces.KnowledgeSpace.espace_de_travail_24aa02"],
 ]);
-const kindOptions = [
-  {
-    value: "all",
-    get label() {
-      return t("ui.spaces.KnowledgeSpace.tous_les_types_5a6be2");
-    },
-  },
-  ...[...kindLabels.entries()].map(([value, label]) => ({ value, label })),
-];
 
 // AUI-0791 : traduction française des valeurs internes de provenance et de confiance.
 const confidenceLabels: ReadonlyMap<string, string> = createLocalizedMap([
@@ -399,6 +390,10 @@ export function KnowledgeSpace({
   daemonReady?: boolean;
 }) {
   const { locale } = useI18n();
+  const kindOptions = [
+    { value: "all", label: t("ui.spaces.KnowledgeSpace.tous_les_types_5a6be2") },
+    ...[...kindLabels.entries()].map(([value, label]) => ({ value, label })),
+  ];
   const [renewingAccountId, setRenewingAccountId] = useState<string | null>(null);
   const [reauthNotice, setReauthNotice] = useState<string | null>(null);
   const headingId = useId();
@@ -469,9 +464,11 @@ export function KnowledgeSpace({
 
   const [selectedConnectorAccountId, setSelectedConnectorAccountId] = useState<string | null>(null);
   const [resourcesPagination, setResourcesPagination] = useState<{
+    readonly projectId: string | null;
+    readonly accountId: string | null;
     readonly cursor: string | null;
     readonly history: readonly (string | null)[];
-  }>({ cursor: null, history: [] });
+  }>({ projectId: null, accountId: null, cursor: null, history: [] });
 
   // AUI-0789 : temporiser la requête normalisée pour éviter une requête et un flash par frappe.
   useEffect(() => {
@@ -601,8 +598,30 @@ export function KnowledgeSpace({
     return activeAccounts[0]?.id ?? null;
   }, [activeAccounts, selectedConnectorAccountId]);
 
+  const resourcesPaginationMatchesScope =
+    resourcesPagination.projectId === activeProject &&
+    resourcesPagination.accountId === effectiveConnectorAccountId;
+  const effectiveResourcesCursor = resourcesPaginationMatchesScope
+    ? resourcesPagination.cursor
+    : null;
+  const effectiveResourcesHistory = resourcesPaginationMatchesScope
+    ? resourcesPagination.history
+    : [];
+
   useEffect(() => {
-    setResourcesPagination({ cursor: null, history: [] });
+    setResourcesPagination((prev) =>
+      prev.projectId === activeProject &&
+      prev.accountId === effectiveConnectorAccountId &&
+      prev.cursor === null &&
+      prev.history.length === 0
+        ? prev
+        : {
+            projectId: activeProject,
+            accountId: effectiveConnectorAccountId,
+            cursor: null,
+            history: [],
+          },
+    );
   }, [activeProject, effectiveConnectorAccountId]);
 
   const noActiveConnectorAccounts =
@@ -618,7 +637,7 @@ export function KnowledgeSpace({
         ...(effectiveConnectorAccountId
           ? { connector_account_id: effectiveConnectorAccountId }
           : {}),
-        ...(resourcesPagination.cursor ? { opaque_cursor: resourcesPagination.cursor } : {}),
+        ...(effectiveResourcesCursor ? { opaque_cursor: effectiveResourcesCursor } : {}),
       },
     };
   }, [
@@ -626,9 +645,9 @@ export function KnowledgeSpace({
     connectorAccountsRead.state,
     daemonReady,
     effectiveConnectorAccountId,
+    effectiveResourcesCursor,
     noActiveConnectorAccounts,
     resourcesOpen,
-    resourcesPagination.cursor,
     workspaceScoped,
   ]);
 
@@ -780,6 +799,7 @@ export function KnowledgeSpace({
                           query: {
                             doc: entry.id,
                             q: entry.title,
+                            compose: entry.title,
                           },
                         });
                         window.dispatchEvent(new PopStateEvent("popstate"));
@@ -850,71 +870,83 @@ export function KnowledgeSpace({
             </ul>
           </CatalogDetails>
         ) : null}
-        {data.nextCursor || effectiveCursor ? (
-          <div
-            className="space-actions"
-            aria-label={t("ui.spaces.KnowledgeSpace.pagination_de_la_recherche_8dab48")}
-          >
-            {effectiveCursorHistory.length > 0 ? (
-              <Button
-                className="control-button"
-                isDisabled={paginationSuspended}
-                onPress={() => {
-                  if (paginationSuspended) return;
-                  setSearch((p) => {
-                    const prevCursor = p.cursorHistory.at(-1) ?? null;
-                    return {
+        {(() => {
+          const safeNextCursor =
+            data.nextCursor !== null &&
+            data.nextCursor !== effectiveCursor &&
+            !effectiveCursorHistory.includes(data.nextCursor)
+              ? data.nextCursor
+              : null;
+          return safeNextCursor || effectiveCursor ? (
+            <div
+              className="space-actions"
+              aria-label={t("ui.spaces.KnowledgeSpace.pagination_de_la_recherche_8dab48")}
+            >
+              {effectiveCursorHistory.length > 0 ? (
+                <Button
+                  className="control-button"
+                  isDisabled={paginationSuspended}
+                  onPress={() => {
+                    if (paginationSuspended) return;
+                    setSearch((p) => {
+                      const prevCursor = p.cursorHistory.at(-1) ?? null;
+                      return {
+                        ...p,
+                        cursor: prevCursor,
+                        cursorHistory: p.cursorHistory.slice(0, -1),
+                        cursorProjectId: activeProject,
+                      };
+                    });
+                  }}
+                  data-testid="knowledge-btn-page-precedente"
+                >
+                  {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
+                </Button>
+              ) : null}
+              {effectiveCursor ? (
+                <Button
+                  className="control-button"
+                  isDisabled={paginationSuspended}
+                  onPress={() => {
+                    if (paginationSuspended) return;
+                    setSearch((p) => ({
                       ...p,
-                      cursor: prevCursor,
-                      cursorHistory: p.cursorHistory.slice(0, -1),
+                      cursor: null,
+                      cursorHistory: [],
                       cursorProjectId: activeProject,
-                    };
-                  });
-                }}
-                data-testid="knowledge-btn-page-precedente"
-              >
-                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
-              </Button>
-            ) : null}
-            {effectiveCursor ? (
-              <Button
-                className="control-button"
-                isDisabled={paginationSuspended}
-                onPress={() => {
-                  if (paginationSuspended) return;
-                  setSearch((p) => ({
-                    ...p,
-                    cursor: null,
-                    cursorHistory: [],
-                    cursorProjectId: activeProject,
-                  }));
-                }}
-                data-testid="knowledge-btn-premiere-page"
-              >
-                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
-              </Button>
-            ) : null}
-            {data.nextCursor ? (
-              <Button
-                className="control-button"
-                isDisabled={paginationSuspended}
-                onPress={() => {
-                  if (paginationSuspended) return;
-                  const nextCursor = data.nextCursor;
-                  setSearch((p) => ({
-                    ...p,
-                    cursor: nextCursor,
-                    cursorHistory: [...p.cursorHistory, p.cursor],
-                    cursorProjectId: activeProject,
-                  }));
-                }}
-                data-testid="knowledge-btn-page-suivante"
-              >
-                {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+                    }));
+                  }}
+                  data-testid="knowledge-btn-premiere-page"
+                >
+                  {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
+                </Button>
+              ) : null}
+              {safeNextCursor ? (
+                <Button
+                  className="control-button"
+                  isDisabled={paginationSuspended}
+                  onPress={() => {
+                    if (paginationSuspended) return;
+                    setSearch((p) => {
+                      if (safeNextCursor === p.cursor || p.cursorHistory.includes(safeNextCursor)) {
+                        return p;
+                      }
+                      return {
+                        ...p,
+                        cursor: safeNextCursor,
+                        cursorHistory: [...p.cursorHistory, p.cursor],
+                        cursorProjectId: activeProject,
+                      };
+                    });
+                  }}
+                  data-testid="knowledge-btn-page-suivante"
+                >
+                  {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
+                </Button>
+              ) : null}
+            </div>
+          ) : null;
+        })()}
       </>
     );
   }
@@ -1222,64 +1254,105 @@ export function KnowledgeSpace({
                             </li>
                           ))}
                         </ul>
-                        {page.nextCursor || resourcesPagination.cursor ? (
-                          <div
-                            className="space-actions"
-                            aria-label={t(
-                              "ui.spaces.KnowledgeSpace.pagination_des_documents_con_27bac5",
-                            )}
-                          >
-                            {resourcesPagination.history.length > 0 ? (
-                              <Button
-                                className="control-button"
-                                onPress={() => {
-                                  setResourcesPagination((prev) => ({
-                                    cursor: prev.history.at(-1) ?? null,
-                                    history: prev.history.slice(0, -1),
-                                  }));
-                                }}
-                                data-testid="knowledge-btn-page-precedente-3"
-                              >
-                                {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
-                              </Button>
-                            ) : null}
-                            {resourcesPagination.cursor ? (
-                              <Button
-                                className="control-button"
-                                onPress={() => {
-                                  setResourcesPagination({ cursor: null, history: [] });
-                                }}
-                                data-testid="knowledge-btn-premiere-page-2"
-                              >
-                                {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
-                              </Button>
-                            ) : null}
-                            {page.nextCursor ? (
-                              <Button
-                                className="control-button"
-                                onPress={() => {
-                                  const next = page.nextCursor;
-                                  setResourcesPagination((prev) => ({
-                                    cursor: next,
-                                    history: [...prev.history, prev.cursor],
-                                  }));
-                                }}
-                                data-testid="knowledge-btn-page-suivante-2"
-                              >
-                                {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
-                              </Button>
-                            ) : null}
-                          </div>
-                        ) : null}
+                        {(() => {
+                          const safeResNextCursor =
+                            page.nextCursor !== null &&
+                            page.nextCursor !== effectiveResourcesCursor &&
+                            !effectiveResourcesHistory.includes(page.nextCursor)
+                              ? page.nextCursor
+                              : null;
+                          return safeResNextCursor || effectiveResourcesCursor ? (
+                            <div
+                              className="space-actions"
+                              aria-label={t(
+                                "ui.spaces.KnowledgeSpace.pagination_des_documents_con_27bac5",
+                              )}
+                            >
+                              {effectiveResourcesHistory.length > 0 ? (
+                                <Button
+                                  className="control-button"
+                                  onPress={() => {
+                                    setResourcesPagination((prev) => ({
+                                      projectId: activeProject,
+                                      accountId: effectiveConnectorAccountId,
+                                      cursor: prev.history.at(-1) ?? null,
+                                      history: prev.history.slice(0, -1),
+                                    }));
+                                  }}
+                                  data-testid="knowledge-btn-page-precedente-3"
+                                >
+                                  {t("ui.components.TimelinePanel.page_precedente_9e15de")}{" "}
+                                </Button>
+                              ) : null}
+                              {effectiveResourcesCursor ? (
+                                <Button
+                                  className="control-button"
+                                  onPress={() => {
+                                    setResourcesPagination({
+                                      projectId: activeProject,
+                                      accountId: effectiveConnectorAccountId,
+                                      cursor: null,
+                                      history: [],
+                                    });
+                                  }}
+                                  data-testid="knowledge-btn-premiere-page-2"
+                                >
+                                  {t(
+                                    "ui.components.ProviderProfilesPanel.premiere_page_809f48",
+                                  )}{" "}
+                                </Button>
+                              ) : null}
+                              {safeResNextCursor ? (
+                                <Button
+                                  className="control-button"
+                                  onPress={() => {
+                                    setResourcesPagination((prev) => {
+                                      const baseHistory =
+                                        prev.projectId === activeProject &&
+                                        prev.accountId === effectiveConnectorAccountId
+                                          ? prev.history
+                                          : [];
+                                      const baseCursor =
+                                        prev.projectId === activeProject &&
+                                        prev.accountId === effectiveConnectorAccountId
+                                          ? prev.cursor
+                                          : null;
+                                      if (
+                                        safeResNextCursor === baseCursor ||
+                                        baseHistory.includes(safeResNextCursor)
+                                      ) {
+                                        return prev;
+                                      }
+                                      return {
+                                        projectId: activeProject,
+                                        accountId: effectiveConnectorAccountId,
+                                        cursor: safeResNextCursor,
+                                        history: [...baseHistory, baseCursor],
+                                      };
+                                    });
+                                  }}
+                                  data-testid="knowledge-btn-page-suivante-2"
+                                >
+                                  {t("ui.components.TimelinePanel.page_suivante_86b1be")}{" "}
+                                </Button>
+                              ) : null}
+                            </div>
+                          ) : null;
+                        })()}
                       </>
                     )}
                   </QueryStateView>
-                  {resources.state === "error" && resourcesPagination.cursor ? (
+                  {resources.state === "error" && effectiveResourcesCursor ? (
                     <div className="space-actions">
                       <Button
                         className="control-button"
                         onPress={() => {
-                          setResourcesPagination({ cursor: null, history: [] });
+                          setResourcesPagination({
+                            projectId: activeProject,
+                            accountId: effectiveConnectorAccountId,
+                            cursor: null,
+                            history: [],
+                          });
                         }}
                         data-testid="knowledge-btn-revenir-a-la-premiere-page-d"
                       >

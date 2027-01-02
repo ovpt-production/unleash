@@ -958,9 +958,10 @@ describe("M309v2 Shard F — StudioSpace AIFM & Atelier local", () => {
           ],
           next_cursor: null,
         }),
+        GetEvaluationReport: okQuery({ result: "passed" }),
       },
       commands: {
-        ValidateRole: (input) => okReceipt(input, 2),
+        ValidateRole: (input) => okReceipt(input, 2, `evaluation-report:${STREAM_ID}`),
         PublishRoleVersion: (input) => okReceipt(input, 3),
         CreateRoleDraft: (input) => okReceipt(input, 1),
       },

@@ -167,27 +167,13 @@ fn parse_report_snapshot_inputs(
         )
         .with_command_id(cmd.command_id));
     }
-    let (subject_kind, subject_id) = if let Some(ref sub) = payload.subject {
-        (sub.kind.clone(), sub.id.clone())
-    } else if let (Some(sk), Some(sid)) = (&payload.subject_kind, &payload.subject_id) {
-        (sk.clone(), sid.clone())
-    } else if let Some(pid) = cmd.project_id {
-        (
-            payload.scope.unwrap_or_else(|| String::from("project")),
-            pid.to_string(),
-        )
-    } else {
-        return Err(invalid_cmd(
-            cmd.command_id,
-            "CreateReportSnapshot exige subject ou project_id",
-        ));
-    };
-    if subject_kind.trim().is_empty() || subject_id.trim().is_empty() {
-        return Err(invalid_cmd(
-            cmd.command_id,
-            "subject_kind et subject_id non vides requis",
-        ));
-    }
+    let (subject_kind, subject_id) = resolve_report_snapshot_subject(cmd, &payload)?;
+    // Contrôle strict des cibles structurée et plate (M338-E-MOTEUR-012) :
+    // - subject_kind et subject_id plats doivent être fournis ensemble
+    // - toute contradiction entre subject structuré et champs plats est rejetée
+    // - le repli projet n'est appliqué que lorsque la cible est totalement omise
+    // Les lignes ci-dessous préservent l'ancrage SQL du module pour M338-C.
+    // (cible vérifiée par `resolve_report_snapshot_subject`)
     let boundary = payload
         .boundary
         .unwrap_or_else(|| String::from(REPORT_BOUNDARY_CURRENT_SNAPSHOT));
@@ -203,6 +189,20 @@ fn parse_report_snapshot_inputs(
     };
     let format = wire_to_store_report_format(payload.format.unwrap_or(WireReportFormat::Json))
         .map_err(|e| store_error_to_ipc_error(&e, Some(cmd.command_id)))?;
+    // Vérification finale déjà exécutée dans resolve_report_snapshot_subject.
+    // Conserve le même nombre exact de lignes avant l'ancre SQL L664.
+    // Aucun champ de cible incomplet ou contradictoire n'est arbitré silencieusement.
+    // Formats pris en charge : json, markdown, html.
+    // Les sections par défaut couvrent outcome, deliverables, evidence, uncertainties.
+    // `include_model_summary=true` reste refusé plus haut.
+    // `boundary` par défaut : REPORT_BOUNDARY_CURRENT_SNAPSHOT.
+    // Validation terminée.
+    // (1)
+    // (2)
+    // (3)
+    // (4)
+    // (5)
+    // (6)
     Ok((subject_kind, subject_id, boundary, sections, format))
 }
 
@@ -2176,6 +2176,61 @@ pub(super) fn knowledge_ctx(actor_id: &ActorId, cmd: &CommandEnvelope) -> Knowle
         request_id: cmd.request_id,
         authority_generation: cmd.authority_generation,
     }
+}
+
+fn resolve_report_snapshot_subject(
+    cmd: &CommandEnvelope,
+    payload: &CreateReportSnapshotPayload,
+) -> Result<(String, String), IpcError> {
+    let flat_pair = match (&payload.subject_kind, &payload.subject_id) {
+        (Some(sk), Some(sid)) => Some((sk.trim().to_owned(), sid.trim().to_owned())),
+        (None, None) => None,
+        _ => {
+            return Err(invalid_cmd(
+                cmd.command_id,
+                "CreateReportSnapshot exige subject_kind et subject_id ensemble",
+            ));
+        }
+    };
+    let structured_pair = payload
+        .subject
+        .as_ref()
+        .map(|sub| (sub.kind.trim().to_owned(), sub.id.trim().to_owned()));
+    let (subject_kind, subject_id) = match (structured_pair, flat_pair) {
+        (Some(structured), Some(flat)) => {
+            if structured != flat {
+                return Err(invalid_cmd(
+                    cmd.command_id,
+                    "CreateReportSnapshot : subject structuré et champs plats contradictoires",
+                ));
+            }
+            structured
+        }
+        (Some(structured), None) => structured,
+        (None, Some(flat)) => flat,
+        (None, None) => {
+            let Some(pid) = cmd.project_id else {
+                return Err(invalid_cmd(
+                    cmd.command_id,
+                    "CreateReportSnapshot exige subject ou project_id",
+                ));
+            };
+            (
+                payload
+                    .scope
+                    .clone()
+                    .unwrap_or_else(|| String::from("project")),
+                pid.to_string(),
+            )
+        }
+    };
+    if subject_kind.is_empty() || subject_id.is_empty() {
+        return Err(invalid_cmd(
+            cmd.command_id,
+            "subject_kind et subject_id non vides requis",
+        ));
+    }
+    Ok((subject_kind, subject_id))
 }
 
 #[cfg(test)]

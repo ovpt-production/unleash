@@ -3472,7 +3472,8 @@ async fn t_3b_b_review_security_and_wire_idempotency_guarantees() {
         );
     }
 
-    // Unsupported mutation fields must be rejected explicitly (never silently dropped)
+    // Unsupported or blank mutation fields must be rejected explicitly (never silently dropped).
+    // Documented `ReviseGoal.title` and `ReviseMission.mandate` are supported (M338-E-MOTEUR-002/003).
     assert_err_code(
         scoped
             .send_command(&env.cmd(
@@ -3480,7 +3481,20 @@ async fn t_3b_b_review_security_and_wire_idempotency_guarantees() {
                 Some(PROJECT_A),
                 Uuid::from_u128(0x3bb7_0201),
                 1,
-                json!({ "title": "Unsupported goal title edit", "reason": "test" }),
+                json!({ "unsupported_goal_field": "x", "reason": "test" }),
+            ))
+            .await,
+        ErrorCode::InvalidArgument,
+        None,
+    );
+    assert_err_code(
+        scoped
+            .send_command(&env.cmd(
+                "ReviseGoal",
+                Some(PROJECT_A),
+                Uuid::from_u128(0x3bb7_0201),
+                1,
+                json!({ "title": "   ", "reason": "test" }),
             ))
             .await,
         ErrorCode::InvalidArgument,
@@ -3493,7 +3507,20 @@ async fn t_3b_b_review_security_and_wire_idempotency_guarantees() {
                 Some(PROJECT_A),
                 Uuid::from_u128(0x3bb7_0202),
                 1,
-                json!({ "mandate": "Unsupported mandate edit", "reason": "test" }),
+                json!({ "unsupported_mission_field": "x", "reason": "test" }),
+            ))
+            .await,
+        ErrorCode::InvalidArgument,
+        None,
+    );
+    assert_err_code(
+        scoped
+            .send_command(&env.cmd(
+                "ReviseMission",
+                Some(PROJECT_A),
+                Uuid::from_u128(0x3bb7_0202),
+                1,
+                json!({ "mandate": "   ", "reason": "test" }),
             ))
             .await,
         ErrorCode::InvalidArgument,

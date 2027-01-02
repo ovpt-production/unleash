@@ -2435,7 +2435,7 @@ fn apply_command_mutation(
                  VALUES (?1, ?2, ?3, 'active', ?4, 1, ?5, ?5)",
                 rusqlite::params![
                     project_id.to_string(),
-                    name,
+                    name.trim(),
                     weight,
                     settings_str,
                     now_ms.as_i64()
@@ -2938,7 +2938,7 @@ fn apply_command_mutation(
                 None
             };
             let mut payload = Map::new();
-            payload.insert("name".to_owned(), Value::String(name.clone()));
+            payload.insert("name".to_owned(), Value::String(name.trim().to_owned()));
             payload.insert("weight".to_owned(), Value::Number((*weight).into()));
             if let Some(workspace_id) = workspace_id {
                 payload.insert(

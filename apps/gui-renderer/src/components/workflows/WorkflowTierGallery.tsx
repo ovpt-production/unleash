@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Button } from "react-aria-components";
 import { Flame, GitBranch, Layers, Sparkles } from "lucide-react";
 import { InlineConfirmDialog } from "../../spaces/shared";
@@ -37,6 +37,12 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
 }) {
   useI18n();
   const [pendingPreset, setPendingPreset] = useState<WorkflowTierPresetSpec | null>(null);
+
+  useEffect(() => {
+    if (disabled) {
+      setPendingPreset(null);
+    }
+  }, [disabled]);
 
   return (
     <section
@@ -99,6 +105,7 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
                 )}
                 isDisabled={disabled}
                 onPress={() => {
+                  if (disabled) return;
                   if (hasUnsavedChanges && !confirmExternally) {
                     setPendingPreset(preset);
                     return;
@@ -113,7 +120,7 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
         })}
       </div>
       <InlineConfirmDialog
-        open={pendingPreset !== null}
+        open={!disabled && pendingPreset !== null}
         title={t("ui.components.workflows.WorkflowTierGallery.remplacer_les_modifications__51d9f5")}
         description={
           pendingPreset
@@ -134,7 +141,7 @@ export const WorkflowTierGallery = memo(function WorkflowTierGallery({
         onConfirm={() => {
           const target = pendingPreset;
           setPendingPreset(null);
-          if (target) onLoadPreset(target);
+          if (!disabled && target) onLoadPreset(target);
         }}
         onCancel={() => {
           setPendingPreset(null);

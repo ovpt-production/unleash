@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 import { AiGuardBlockCta } from "../../components/suite/AiGuardBlockCta";
@@ -23,6 +23,7 @@ import {
   CommandFeedbackBox,
   QueryStateView,
   asOptionalRecord,
+  isOutcomeUnknownError,
   isValidUuid,
   readOptionalNumber,
   useSpaceCommand,
@@ -37,29 +38,6 @@ function decodeProfiles(value: unknown) {
   return profilePage(value).profiles;
 }
 
-function extractPersistedGlobalBudgetMicros(value: unknown): number | null {
-  const rec = asOptionalRecord(value);
-  if (!rec) return null;
-  const direct = readOptionalNumber(rec, "global_budget_limit_micros");
-  if (direct !== null && Number.isSafeInteger(direct) && direct >= 0) {
-    return direct;
-  }
-  const extraTyped = asOptionalRecord(rec.extra_typed);
-  const candidates = [
-    asOptionalRecord(rec.global_budget_account),
-    asOptionalRecord(rec.budget_account),
-    extraTyped ? asOptionalRecord(extraTyped.budget_account) : null,
-  ];
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const limit = readOptionalNumber(candidate, "limit_micros");
-    if (limit !== null && Number.isSafeInteger(limit) && limit >= 0) {
-      return limit;
-    }
-  }
-  return null;
-}
-
 type PersistedBudgetAccountSummary = {
   readonly limitMicros: number;
   readonly spentMicros: number | null;
@@ -68,38 +46,83 @@ type PersistedBudgetAccountSummary = {
   readonly revision: number | null;
 };
 
-function extractPersistedBudgetAccount(value: unknown): PersistedBudgetAccountSummary | null {
+type ExecutionPoolPatchSource = {
+  readonly controlReserveMode: string;
+  readonly controlReservedUnits: number;
+  readonly controlBurstLimit: number;
+  readonly checkpointEscalationS: number;
+  readonly projectWeight: number;
+};
+
+function buildExecutionPoolPatch(loaded: ExecutionPoolPatchSource, maxActiveExecutions: number) {
+  return {
+    max_active_executions: maxActiveExecutions,
+    control_reserve_mode: loaded.controlReserveMode,
+    control_reserved_units: loaded.controlReservedUnits,
+    control_burst_limit: loaded.controlBurstLimit,
+    checkpoint_escalation_s: loaded.checkpointEscalationS,
+    project_weight: loaded.projectWeight,
+  };
+}
+
+function readValidBudgetMicros(record: Record<string, unknown>, key: string): number | null {
+  const n = readOptionalNumber(record, key);
+  return n !== null && Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+function decodeBudgetAccountCandidate(
+  candidate: Record<string, unknown> | null,
+): PersistedBudgetAccountSummary | null {
+  if (!candidate) return null;
+  const limit = readValidBudgetMicros(candidate, "limit_micros");
+  if (limit === null) return null;
+  return {
+    limitMicros: limit,
+    spentMicros: readValidBudgetMicros(candidate, "spent_micros"),
+    reservedMicros: readValidBudgetMicros(candidate, "reserved_micros"),
+    currency:
+      typeof candidate.currency === "string" && candidate.currency.trim()
+        ? candidate.currency
+        : "USD",
+    revision: readOptionalNumber(candidate, "revision"),
+  };
+}
+
+function extractPersistedBudgetProjection(value: unknown): {
+  readonly persistedBudgetMicros: number | null;
+  readonly budgetAccount: PersistedBudgetAccountSummary | null;
+} {
   const rec = asOptionalRecord(value);
-  if (!rec) return null;
-  const extraTyped = asOptionalRecord(rec.extra_typed);
-  const candidates = [
-    asOptionalRecord(rec.budget_account),
-    asOptionalRecord(rec.global_budget_account),
-    extraTyped ? asOptionalRecord(extraTyped.budget_account) : null,
-  ];
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const limit = readOptionalNumber(candidate, "limit_micros");
-    if (limit !== null && Number.isSafeInteger(limit) && limit >= 0) {
-      return {
-        limitMicros: limit,
-        spentMicros: readOptionalNumber(candidate, "spent_micros"),
-        reservedMicros: readOptionalNumber(candidate, "reserved_micros"),
-        currency:
-          typeof candidate.currency === "string" && candidate.currency.trim()
-            ? candidate.currency
-            : "USD",
-        revision: readOptionalNumber(candidate, "revision"),
-      };
-    }
+  if (!rec) {
+    return { persistedBudgetMicros: null, budgetAccount: null };
   }
-  return null;
+  const extraTyped = asOptionalRecord(rec.extra_typed);
+  // Priorité unique partagée entre plafond, dépenses et réserve :
+  // global_budget_account > budget_account > extra_typed.budget_account.
+  const orderedAccounts = [
+    decodeBudgetAccountCandidate(asOptionalRecord(rec.global_budget_account)),
+    decodeBudgetAccountCandidate(asOptionalRecord(rec.budget_account)),
+    decodeBudgetAccountCandidate(extraTyped ? asOptionalRecord(extraTyped.budget_account) : null),
+  ].filter((item): item is PersistedBudgetAccountSummary => item !== null);
+
+  const direct = readValidBudgetMicros(rec, "global_budget_limit_micros");
+  if (direct !== null) {
+    const matchingAccount =
+      orderedAccounts.find((account) => account.limitMicros === direct) ?? null;
+    return {
+      persistedBudgetMicros: direct,
+      budgetAccount: matchingAccount,
+    };
+  }
+  const primaryAccount = orderedAccounts[0] ?? null;
+  return {
+    persistedBudgetMicros: primaryAccount?.limitMicros ?? null,
+    budgetAccount: primaryAccount,
+  };
 }
 
 function decodeSettingsWithBudget(value: unknown) {
-  const budgetAccount = extractPersistedBudgetAccount(value);
-  const persistedBudgetMicros =
-    extractPersistedGlobalBudgetMicros(value) ?? budgetAccount?.limitMicros ?? null;
+  const { persistedBudgetMicros, budgetAccount } = extractPersistedBudgetProjection(value);
   return {
     ...decodeSettings(value),
     persistedBudgetMicros,
@@ -132,6 +155,7 @@ export function BudgetSettings({
   const [pendingTarget, setPendingTarget] = useState<"capacity" | "budget" | null>(null);
   const [sessionSavedBudgetMicros, setSessionSavedBudgetMicros] = useState<number | null>(null);
   const submittedBudgetMicrosRef = useRef<number | null>(null);
+  const pendingBudgetByCommandIdRef = useRef<Map<string, number>>(new Map());
   const refresh = useCallback(() => {
     setAttempt((n) => n + 1);
   }, []);
@@ -195,19 +219,36 @@ export function BudgetSettings({
   const authorityReady = generation !== null && isValidUuid(generation);
   const limitText = poolText ?? String(settings?.maxActiveExecutions ?? "");
   const limit = Number(limitText);
-  const canSaveLimit =
+  const isBasicLimitValid =
     limitText.trim() !== "" && Number.isInteger(limit) && limit >= 1 && limit <= 50;
+  const minCapacityForReserve = settings
+    ? Math.max(
+        1,
+        settings.controlReserveMode === "hard" ? 2 : 1,
+        settings.controlReservedUnits > 1 ? settings.controlReservedUnits * 2 : 1,
+      )
+    : 1;
+  const reserveIncompatible =
+    settings !== null &&
+    isBasicLimitValid &&
+    (settings.controlReservedUnits < 1 ||
+      settings.controlReservedUnits > Math.max(1, Math.floor(limit / 2)) ||
+      (settings.controlReserveMode === "hard" && limit < 2));
+  const canSaveLimit = isBasicLimitValid && !reserveIncompatible;
   const budgetMicros = usdToMicros(budgetText);
   const persistedBudgetMicros = settings?.persistedBudgetMicros ?? null;
   const persistedBudgetAccount = settings?.budgetAccount ?? null;
   const effectiveCurrentBudgetMicros = persistedBudgetMicros ?? sessionSavedBudgetMicros;
   const budgetChartSourceCaption =
     budgetMicros !== null
-      ? `Source du graphique : aperçu de modification (${formatUsdMicros(budgetMicros)})${
-          effectiveCurrentBudgetMicros !== null
-            ? ` · plafond actuel : ${formatUsdMicros(effectiveCurrentBudgetMicros)}`
-            : ""
-        }.`
+      ? effectiveCurrentBudgetMicros !== null
+        ? t("budget.chartSourcePreviewWithCurrent", {
+            preview: formatUsdMicros(budgetMicros),
+            current: formatUsdMicros(effectiveCurrentBudgetMicros),
+          })
+        : t("budget.chartSourcePreview", {
+            preview: formatUsdMicros(budgetMicros),
+          })
       : persistedBudgetMicros !== null
         ? t("ui.spaces.settings.BudgetSettings.source_du_graphique_plafond__e496c0", {
             p0: formatUsdMicros(persistedBudgetMicros),
@@ -219,26 +260,49 @@ export function BudgetSettings({
           : t("ui.spaces.settings.BudgetSettings.source_du_graphique_modele_d_389645");
   const command = useSpaceCommand(
     transport,
-    () => {
-      if (submittedBudgetMicrosRef.current !== null) {
-        setSessionSavedBudgetMicros(submittedBudgetMicrosRef.current);
+    (_op, receipt) => {
+      const confirmedMicros =
+        pendingBudgetByCommandIdRef.current.get(receipt.command_id) ??
+        submittedBudgetMicrosRef.current;
+      pendingBudgetByCommandIdRef.current.delete(receipt.command_id);
+      if (confirmedMicros !== null) {
+        setSessionSavedBudgetMicros(confirmedMicros);
         submittedBudgetMicrosRef.current = null;
       }
       setPendingTarget(null);
       refresh();
     },
     (_op, details) => {
-      // AUI-4542 : conserver le montant soumis tant que la commande est réessayable.
-      if (details.retryClass !== "after_backoff") {
+      // Conserver le montant soumis tant que la commande est réessayable ou en réconciliation (OutcomeUnknown).
+      const keepPending =
+        details.retryClass === "after_backoff" ||
+        isOutcomeUnknownError(details) ||
+        details.code === null;
+      if (!keepPending) {
         submittedBudgetMicrosRef.current = null;
       }
       setPendingTarget(null);
     },
-    () => {
-      // Conserver la référence tant que l'issue inconnue peut encore être confirmée.
+    (_op, receipt) => {
+      // Retirer le montant sur refus ou blocage confirmé pour cette commande.
+      pendingBudgetByCommandIdRef.current.delete(receipt.command_id);
+      submittedBudgetMicrosRef.current = null;
       setPendingTarget(null);
     },
   );
+  useEffect(() => {
+    const pendingMicros = submittedBudgetMicrosRef.current;
+    if (pendingMicros === null) {
+      return;
+    }
+    if (command.state.kind === "submitting") {
+      pendingBudgetByCommandIdRef.current.set(command.state.commandId, pendingMicros);
+    } else if (command.state.kind === "retryable" || command.state.kind === "outcome_unknown") {
+      pendingBudgetByCommandIdRef.current.set(command.state.command.command_id, pendingMicros);
+    } else if (command.state.kind === "refused") {
+      pendingBudgetByCommandIdRef.current.delete(command.state.command.command_id);
+    }
+  }, [command.state]);
   const submitting = command.state.kind === "submitting";
   const authorityUnavailableMessage =
     daemon.state === "loading"
@@ -403,14 +467,7 @@ export function BudgetSettings({
                           scope_id: "default",
                           patch: {
                             confirm_retention_shortening: false,
-                            execution_pool: {
-                              max_active_executions: limit,
-                              control_reserve_mode: loaded.controlReserveMode,
-                              control_reserved_units: loaded.controlReservedUnits,
-                              control_burst_limit: loaded.controlBurstLimit,
-                              checkpoint_escalation_s: loaded.checkpointEscalationS,
-                              project_weight: loaded.projectWeight,
-                            },
+                            execution_pool: buildExecutionPoolPatch(loaded, limit),
                           },
                         },
                       });
@@ -428,8 +485,14 @@ export function BudgetSettings({
                     data-testid="capacity-limit-error"
                   >
                     {limitText.trim() === ""
-                      ? "Champ requis : saisissez un entier compris entre 1 et 50."
-                      : "Saisissez un entier compris entre 1 et 50."}
+                      ? t("ui.spaces.settings.BudgetSettings.champ_requis_entier_compris__b24f9d")
+                      : reserveIncompatible
+                        ? t("budget.capacityReserveIncompatible", {
+                            mode: loaded.controlReserveMode,
+                            units: String(loaded.controlReservedUnits),
+                            min: String(minCapacityForReserve),
+                          })
+                        : t("budget.capacityRangeError")}
                   </p>
                 ) : (
                   <span id={capacityHelpId} className="sr-only">
@@ -581,14 +644,17 @@ export function BudgetSettings({
                 <span>
                   {t("ui.spaces.settings.BudgetSettings.decompte_des_versions_de_pol_003e2a")}{" "}
                   {userPolicyVersionsCount !== null
-                    ? `${String(userPolicyVersionsCount)} version(s)`
-                    : "indisponible"}
+                    ? t("budget.policyVersionsCount", { count: String(userPolicyVersionsCount) })
+                    : t("budget.policyReadUnavailable")}
                   {projectSettingsReq !== null
-                    ? ` · projet ${
-                        projectPolicyVersionsCount !== null
-                          ? `${String(projectPolicyVersionsCount)} version(s)`
-                          : "lecture en échec"
-                      }`
+                    ? ` · ${t("budget.policyProjectScope", {
+                        detail:
+                          projectPolicyVersionsCount !== null
+                            ? t("budget.policyVersionsCount", {
+                                count: String(projectPolicyVersionsCount),
+                              })
+                            : t("budget.policyReadFailed"),
+                      })}`
                     : ""}
                   .
                 </span>
@@ -740,13 +806,7 @@ export function BudgetSettings({
                         scope_id: "default",
                         patch: {
                           confirm_retention_shortening: false,
-                          execution_pool: {
-                            max_active_executions: limit,
-                            control_reserve_mode: settings.controlReserveMode,
-                            control_reserved_units: settings.controlReservedUnits,
-                            control_burst_limit: settings.controlBurstLimit,
-                            checkpoint_escalation_s: settings.checkpointEscalationS,
-                          },
+                          execution_pool: buildExecutionPoolPatch(settings, limit),
                           budget_account: {
                             scope_type: "global",
                             scope_id: "global",

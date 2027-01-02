@@ -31,7 +31,11 @@ class Commands(unleash_ipc.UnleashCli):
         if op == 'GetWorkflowValidation':
             return {"status": "valid", "normalized_digest": "synthetic"}
         if op == 'GetRun':
-            return {"state": "succeeded", "run_id": payload["run_id"]}
+            return {
+                "state": "succeeded",
+                "run_id": payload["run_id"],
+                "for_each_cursors": [{"item_count": 3, "next_index": 3}],
+            }
         raise AssertionError(f'unexpected query {op}')
 
 

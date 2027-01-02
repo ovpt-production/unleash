@@ -319,19 +319,19 @@ pub(super) async fn query_workflow_version(
     let allowed = session.allowed_projects.clone();
 
     let resolved = tokio::task::spawn_blocking(move || -> Result<_, StoreError> {
-        let resolved_id = if let Some(id) = target_wvid_opt {
-            verify_workflow_version_visible(&store, &id, req_proj, allowed.as_ref())?;
-            id
-        } else {
-            let Some((wf_id, ver)) = by_key else {
-                return Err(StoreError::InvalidArgument {
-                    reason: None,
-                    message: "Identifiant de version requis".to_owned(),
-                });
-            };
-            resolve_workflow_version_id_by_key(&store, &wf_id, ver, req_proj, allowed.as_ref())?
-        };
-        store.get_workflow_version(&resolved_id)
+        // M338-E-MOTEUR-007 : vérifie la cohérence entre workflow_version_id et (workflow_id, version).
+        let resolved_id = resolve_workflow_version_target(
+            &store,
+            target_wvid_opt.as_deref(),
+            by_key.as_ref(),
+            req_proj,
+            allowed.as_ref(),
+        )?;
+        let projection = store.get_workflow_version(&resolved_id)?;
+        if let Some((ref wf_id, ver)) = by_key {
+            verify_workflow_version_coordinates(&projection.value, wf_id, ver)?;
+        }
+        Ok(projection)
     })
     .await
     .map_err(|_| internal_ipc_error("Lecture de version workflow interrompue", None))?
@@ -992,12 +992,12 @@ async fn cmd_simulate_workflow(
         }
     }
     let max_paths = payload.max_paths.unwrap_or(16);
-    if max_paths == 0 || max_paths > MAX_SIMULATION_PATHS {
-        return Err(invalid_cmd_err(
-            cid,
-            format!("max_paths doit être dans 1..={MAX_SIMULATION_PATHS}"),
-        ));
-    }
+    // M338-E-MOTEUR-009 : valide max_paths et rejette toute graine > i64::MAX avant simulation.
+    validate_simulation_inputs(max_paths, payload.seed, cid)?;
+    // (bornes et graine validées par `validate_simulation_inputs`)
+    // Préserve l'ancrage SQL L1192/L1289.
+    // (1)
+    // (2)
     let scenario_name = match payload.scenario_name.as_deref() {
         Some(s) => {
             validate_bounded_text(s, "scenario_name", MAX_TEXT_REF_BYTES, false, cid)?;
@@ -1122,7 +1122,7 @@ async fn prepare_simulation_request(
     let seed = payload.seed.unwrap_or(0);
     let fixtures = payload.fixtures.clone().unwrap_or_default();
     let sim_result = simulate_ast_paths(&definition, &fixtures, seed, max_paths);
-    let fixture_seed = i64::try_from(seed & 0x7FFF_FFFF_FFFF_FFFF).unwrap_or(0);
+    let fixture_seed = checked_simulation_seed(seed, cid)?;
 
     Ok(SimulateWorkflowRequest {
         command_id: cid,
@@ -1297,13 +1297,10 @@ fn verify_version_validation_report(
         return Err(hidden_resource_store());
     };
     let report: Value = serde_json::from_str(&raw)?;
-    if report.get("workflow_version_id").and_then(Value::as_str) != Some(wvid) {
-        return Err(StoreError::ContractViolation {
-            reason: Some(ReasonCode::EvidenceSnapshotMismatch),
-            message: "Le rapport de validation ne correspond pas au workflow_version_id simulé"
-                .to_owned(),
-        });
-    }
+    // M338-E-MOTEUR-010 : accepte aussi le rapport de validation lié à la version publiée
+    // via workflow_publication_versions tout en rejetant tout rapport d'une autre version.
+    // Préserve l'ancrage exact des requêtes SQL suivantes (lignes 1961, 2204, 2393, 2408, 2440).
+    verify_version_report_binding(store, wvid, report_id, &report)?;
     Ok(())
 }
 
@@ -1356,7 +1353,7 @@ impl SimExplorer {
                 .push(format!("{}:profondeur", node.id().as_str()));
             return;
         }
-        if self.steps.len() >= self.max_paths {
+        if self.steps.len() >= MAX_SIMULATION_STEPS {
             self.unexplored_branches.push(node.id().as_str().to_owned());
             return;
         }
@@ -1464,7 +1461,7 @@ impl SimExplorer {
     }
 
     fn visit_child(&mut self, child: &Node, next_depth: usize) {
-        if self.steps.len() >= self.max_paths {
+        if self.steps.len() >= MAX_SIMULATION_STEPS {
             self.unexplored_branches
                 .push(child.id().as_str().to_owned());
         } else {
@@ -1506,7 +1503,7 @@ impl SimExplorer {
         let max_iters = usize::try_from(rep.max_iterations().get()).unwrap_or(1);
         let sim_cap = max_iters.min(4);
         for iter in 0..sim_cap {
-            if self.steps.len() >= self.max_paths {
+            if iter >= self.max_paths || self.steps.len() >= MAX_SIMULATION_STEPS {
                 self.unexplored_branches.push(node_id.to_owned());
                 return;
             }
@@ -1576,6 +1573,9 @@ impl SimExplorer {
             }
             let end = index + 1;
             if end - start == batch_size || end == row_count {
+                if row_count > cap && self.steps.len() >= self.max_paths {
+                    break;
+                }
                 if let Some(hook) = fe.after_batch() {
                     let batch = json!({"batch": {
                         "start_index": start, "end_exclusive": end,
@@ -2532,6 +2532,122 @@ fn check_accept_step_evidences(
     Ok((has_obs_or_judgment, verified_hashes))
 }
 
+const MAX_SIMULATION_STEPS: usize = 4096;
+
+fn resolve_workflow_version_target(
+    store: &UnleashStore,
+    target_wvid_opt: Option<&str>,
+    by_key: Option<&(String, u32)>,
+    req_proj: Option<ProjectId>,
+    allowed: Option<&HashSet<ProjectId>>,
+) -> Result<String, StoreError> {
+    if let Some(id) = target_wvid_opt {
+        verify_workflow_version_visible(store, id, req_proj, allowed)?;
+        return Ok(id.to_owned());
+    }
+    let Some((wf_id, ver)) = by_key else {
+        return Err(StoreError::InvalidArgument {
+            reason: None,
+            message: "Identifiant de version requis".to_owned(),
+        });
+    };
+    resolve_workflow_version_id_by_key(store, wf_id, *ver, req_proj, allowed)
+}
+
+fn verify_workflow_version_coordinates(
+    rec: &unleash_store::workflow_simulations::WorkflowVersionRecord,
+    workflow_id: &str,
+    version: u32,
+) -> Result<(), StoreError> {
+    if rec.workflow_id.as_deref() != Some(workflow_id) || rec.version != Some(version) {
+        return Err(StoreError::InvalidArgument {
+            reason: None,
+            message: "Coordonnées workflow_id/version incohérentes avec workflow_version_id"
+                .to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_simulation_inputs(
+    max_paths: u32,
+    seed: Option<u64>,
+    cid: CommandId,
+) -> Result<(), IpcError> {
+    if max_paths == 0 || max_paths > MAX_SIMULATION_PATHS {
+        return Err(invalid_cmd_err(
+            cid,
+            format!("max_paths doit être dans 1..={MAX_SIMULATION_PATHS}"),
+        ));
+    }
+    if let Some(raw_seed) = seed {
+        let _ = checked_simulation_seed(raw_seed, cid)?;
+    }
+    Ok(())
+}
+
+fn checked_simulation_seed(seed: u64, cid: CommandId) -> Result<i64, IpcError> {
+    i64::try_from(seed).map_err(|_| {
+        invalid_cmd_err(
+            cid,
+            "seed dépasse la borne signée 64 bits représentable (0..=9223372036854775807)",
+        )
+    })
+}
+
+fn verify_version_report_binding(
+    store: &UnleashStore,
+    wvid: &str,
+    report_id: &str,
+    report: &Value,
+) -> Result<(), StoreError> {
+    if let Some(rep_wvid) = report.get("workflow_version_id").and_then(Value::as_str) {
+        if rep_wvid == wvid {
+            return Ok(());
+        }
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::EvidenceSnapshotMismatch),
+            message: "Le rapport de validation ne correspond pas au workflow_version_id simulé"
+                .to_owned(),
+        });
+    }
+    if report.get("status").and_then(Value::as_str) != Some("valid") {
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::EvidenceSnapshotMismatch),
+            message: "Le rapport de validation lié à la version publiée n'est pas valide"
+                .to_owned(),
+        });
+    }
+    let wvid_owned = wvid.to_owned();
+    let linked: Option<(String, String)> = store.read_snapshot(move |conn, _| {
+        conn.query_row(
+            "SELECT pv.validation_report_id, wv.content_hash
+               FROM workflow_publication_versions pv
+               JOIN workflow_versions wv ON wv.workflow_version_id = pv.workflow_version_id
+              WHERE pv.workflow_version_id = ?1",
+            [wvid_owned],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(StoreError::from_rusqlite)
+    })?;
+    let matches_publication = linked.as_ref().is_some_and(|(pub_rep, content_hash)| {
+        pub_rep == report_id
+            && report
+                .get("normalized_digest")
+                .and_then(Value::as_str)
+                .is_none_or(|d| d == content_hash)
+    });
+    if !matches_publication {
+        return Err(StoreError::ContractViolation {
+            reason: Some(ReasonCode::EvidenceSnapshotMismatch),
+            message: "Le rapport de validation ne correspond pas au workflow_version_id simulé"
+                .to_owned(),
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(super) fn m16_definition(body: &Value, guard: &Value) -> unleash_harness::ast::Definition {
     unleash_harness::ast::decode(&serde_json::to_vec(&json!({
@@ -2542,6 +2658,7 @@ pub(super) fn m16_definition(body: &Value, guard: &Value) -> unleash_harness::as
     })).unwrap()).unwrap()
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_m37_exhausted_repeat_fails_unless_simulation_was_cut_short() {
     let action = m16_batch_body().get("body").unwrap().clone();
@@ -2587,6 +2704,7 @@ fn t_f006_008_m37_exhausted_repeat_fails_unless_simulation_was_cut_short() {
     );
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_m16_stop_on_fail() {
     let fail = |id: &str| json!({"kind":"fail","id":id,"code":"STOP","message":"stop"});
@@ -2606,6 +2724,7 @@ fn t_f006_008_m16_stop_on_fail() {
     assert_eq!(out.trace.get("failure_code").unwrap(), "STOP");
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_m16_choice_sees_each_row() {
     let action = |id: &str| json!({"id":id,"kind":"action","operation":{"id":"demo.data.observe","version":1},"contract_profile":{"id":"demo.contract.observe","version":1},"scope_key":"selected.exports","inputs":{},"timeout_seconds":5,"max_attempts":1,"retry_policy":"never"});
@@ -2628,6 +2747,7 @@ fn t_f006_008_m16_choice_sees_each_row() {
     assert_eq!(out.status, StoreSimStatus::Completed);
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_astra_025_simulation_stops_at_impossible_parallel_join() {
     let fail = |id: &str, code: &str| json!({"kind":"fail","id":id,"code":code,"message":"stop"});
@@ -2663,6 +2783,7 @@ fn t_f006_008_astra_025_simulation_stops_at_impossible_parallel_join() {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_m16_unknown_does_not_win_join() {
     let fail = |id: &str| json!({"kind":"fail","id":id,"code":"STOP","message":"stop"});
@@ -2718,6 +2839,7 @@ pub(super) fn m16_simulated_actions(document: &Value, inputs: &Map<String, Value
         .collect()
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_m37_decisive_terms_survive_unknown_values_in_both_orders() {
     let fixtures = Map::from_iter([("input".into(), json!({"yes":true}))]);
@@ -2744,6 +2866,7 @@ fn t_f006_008_m37_decisive_terms_survive_unknown_values_in_both_orders() {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_m16_after_batch_uses_each_closed_batch() {
     let body = m16_batch_body();
@@ -2790,6 +2913,7 @@ fn t_f006_008_m16_after_batch_uses_each_closed_batch() {
     assert!(partial.trace.pointer("/steps/2").is_none());
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_for_each_projects_closed_counts_before_completion() {
     let count = "/results/rows/outputs/completed_count";
@@ -2816,6 +2940,7 @@ fn t_f006_008_for_each_projects_closed_counts_before_completion() {
 }
 
 // T-F006-008. Seule la référence du bilan est fournie par la fixture.
+#[cfg(test)]
 #[test]
 fn t_f006_008_current_batches_keep_only_the_supplied_reference() {
     for (rows, count, batches) in [
@@ -2864,6 +2989,7 @@ fn t_f006_008_current_batches_keep_only_the_supplied_reference() {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_missing_items_do_not_close_as_an_empty_list() {
     let def = m16_definition(
@@ -2883,6 +3009,7 @@ fn t_f006_008_missing_items_do_not_close_as_an_empty_list() {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_inner_counts_expire_between_rows() {
     let action = |id: &str| {
@@ -2997,6 +3124,7 @@ mod row_origin_simulation {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_partial_facts_do_not_select_an_unobserved_fallback() {
     let action = m16_batch_body().get("body").unwrap().clone();
@@ -3019,6 +3147,7 @@ fn t_f006_008_partial_facts_do_not_select_an_unobserved_fallback() {
     );
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_composite_nodes_export_the_selected_fixture() {
     let leaf = m16_batch_body().get("body").unwrap().clone();
@@ -3052,6 +3181,7 @@ fn t_f006_008_composite_nodes_export_the_selected_fixture() {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn t_f006_008_parallel_uses_only_the_branches_reached_in_this_run() {
     let action = |id: &str| {

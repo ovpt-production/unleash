@@ -18,11 +18,13 @@ export type ChatHistoryPageState = {
   readonly term: string;
   readonly cursor: string;
   readonly stack: readonly (string | null)[];
+  readonly allProjects?: boolean;
 };
 
 export type ChatHistorySearchState = {
   readonly input: string;
   readonly page: ChatHistoryPageState | null;
+  readonly allProjects?: boolean;
 };
 
 export const EMPTY_HISTORY_SEARCH_STATE: ChatHistorySearchState = {
@@ -45,6 +47,7 @@ export function ChatHistory({
   onSearchStateChange,
   onSelect,
   onSelectProject,
+  onSelectConversation,
   onNew,
   onClose,
   closeButtonRef,
@@ -63,6 +66,7 @@ export function ChatHistory({
   onSearchStateChange?: (next: ChatHistorySearchState) => void;
   onSelect: (id: string) => void;
   onSelectProject?: (nextProjectId: string) => void;
+  onSelectConversation?: (conversationId: string, targetProjectId: string | null) => void;
   onNew: () => void;
   onClose?: () => void;
   closeButtonRef?: Ref<HTMLButtonElement>;
@@ -89,15 +93,19 @@ export function ChatHistory({
   }
 
   const [attempt, setAttempt] = useState(0);
-  const [allProjectsMode, setAllProjectsMode] = useState(false);
+  const [localAllProjects, setLocalAllProjects] = useState(false);
+  const allProjectsMode =
+    searchState !== undefined ? (searchState.allProjects ?? false) : localAllProjects;
   const [cachedPage, setCachedPage] = useState<{
     projectId: string | null;
     allProjects: boolean;
     data: ConversationPageData;
   } | null>(null);
   const term = useSearchTerm(input);
-  const cursor = page?.term === term ? page.cursor : null;
-  const cursorStack = page?.term === term ? page.stack : [];
+  const pageMatchesScope =
+    page !== null && page.term === term && (page.allProjects ?? false) === allProjectsMode;
+  const cursor = pageMatchesScope ? page.cursor : null;
+  const cursorStack = pageMatchesScope ? page.stack : [];
   const debouncing = input.trim() !== term;
   const effectiveProjectScope = allProjectsMode ? null : projectId;
 
@@ -133,7 +141,10 @@ export function ChatHistory({
   const displayReading: Reading<ConversationPageData> = isUpdating
     ? { state: "ready", data: staleData }
     : reading;
-  const nextCursor = reading.state === "ready" ? reading.data.next : null;
+  const rawNextCursor = reading.state === "ready" ? reading.data.next : null;
+  const repeatedNextCursor =
+    rawNextCursor !== null && (rawNextCursor === cursor || cursorStack.includes(rawNextCursor));
+  const nextCursor = repeatedNextCursor ? null : rawNextCursor;
 
   return (
     <aside
@@ -184,7 +195,11 @@ export function ChatHistory({
         value={input}
         disabled={!enabled}
         onChange={(event) => {
-          updateSearch({ input: event.currentTarget.value, page: null });
+          updateSearch({
+            input: event.currentTarget.value,
+            page: null,
+            ...(allProjectsMode ? { allProjects: true } : {}),
+          });
         }}
         data-testid="chat-history-input-creation-desactivee-en-sessi"
       />
@@ -195,8 +210,13 @@ export function ChatHistory({
             aria-label={t("m321.chat.historyAllProjectsAria")}
             checked={allProjectsMode}
             onChange={(event) => {
-              setAllProjectsMode(event.currentTarget.checked);
-              updateSearch({ input, page: null });
+              const checked = event.currentTarget.checked;
+              setLocalAllProjects(checked);
+              updateSearch({
+                input,
+                page: null,
+                ...(checked ? { allProjects: true } : {}),
+              });
             }}
           />
           <span>{t("m321.chat.historyAllProjects")}</span>
@@ -255,6 +275,10 @@ export function ChatHistory({
                         aria-pressed={row.id === activeId}
                         isDisabled={selectionLocked}
                         onPress={() => {
+                          if (onSelectConversation) {
+                            onSelectConversation(row.id, row.projectId);
+                            return;
+                          }
                           if (
                             allProjectsMode &&
                             row.projectId &&
@@ -303,11 +327,21 @@ export function ChatHistory({
                     const previousCursor = cursorStack.at(-1) ?? null;
                     const remaining = cursorStack.slice(0, -1);
                     if (previousCursor === null) {
-                      updateSearch({ input, page: null });
+                      updateSearch({
+                        input,
+                        page: null,
+                        ...(allProjectsMode ? { allProjects: true } : {}),
+                      });
                     } else {
                       updateSearch({
                         input,
-                        page: { term, cursor: previousCursor, stack: remaining },
+                        ...(allProjectsMode ? { allProjects: true } : {}),
+                        page: {
+                          term,
+                          cursor: previousCursor,
+                          stack: remaining,
+                          ...(allProjectsMode ? { allProjects: true } : {}),
+                        },
                       });
                     }
                   }}
@@ -320,7 +354,11 @@ export function ChatHistory({
                 <Button
                   className="control-button"
                   onPress={() => {
-                    updateSearch({ input, page: null });
+                    updateSearch({
+                      input,
+                      page: null,
+                      ...(allProjectsMode ? { allProjects: true } : {}),
+                    });
                   }}
                   data-testid="chat-history-btn-debut"
                 >
@@ -331,9 +369,16 @@ export function ChatHistory({
                 <Button
                   className="control-button"
                   onPress={() => {
+                    if (nextCursor === cursor || cursorStack.includes(nextCursor)) return;
                     updateSearch({
                       input,
-                      page: { term, cursor: nextCursor, stack: [...cursorStack, cursor] },
+                      ...(allProjectsMode ? { allProjects: true } : {}),
+                      page: {
+                        term,
+                        cursor: nextCursor,
+                        stack: [...cursorStack, cursor],
+                        ...(allProjectsMode ? { allProjects: true } : {}),
+                      },
                     });
                   }}
                   data-testid="chat-history-btn-conversations-suivantes"

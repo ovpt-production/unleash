@@ -7,6 +7,32 @@ interface UseOvptOverlayDialogOptions {
   readonly onClose: () => void;
 }
 
+const activeOverlayStack: symbol[] = [];
+
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
+function getDialogFocusableElements(dialog: HTMLElement): HTMLElement[] {
+  const candidates = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  return candidates.filter((el) => {
+    if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") {
+      return false;
+    }
+    if (el.tabIndex < 0) {
+      return false;
+    }
+    const style = window.getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden";
+  });
+}
+
 export function useOvptOverlayDialog({
   open,
   closeOnEscape,
@@ -14,28 +40,78 @@ export function useOvptOverlayDialog({
 }: UseOvptOverlayDialogOptions): RefObject<HTMLButtonElement | null> {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const closeOnEscapeRef = useRef(closeOnEscape);
+  const tokenRef = useRef<symbol | null>(null);
+  if (tokenRef.current === null) {
+    tokenRef.current = Symbol("ovpt-overlay");
+  }
+  onCloseRef.current = onClose;
+  closeOnEscapeRef.current = closeOnEscape;
 
   useEffect(() => {
     if (!open) {
       return;
+    }
+    const token = tokenRef.current;
+    if (token !== null) {
+      activeOverlayStack.push(token);
     }
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeBtnRef.current?.focus();
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && closeOnEscape) {
+      if (token === null || activeOverlayStack[activeOverlayStack.length - 1] !== token) {
+        return;
+      }
+      if (event.key === "Escape" && closeOnEscapeRef.current) {
         event.preventDefault();
-        onClose();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key === "Tab") {
+        const dialog = closeBtnRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+        if (!dialog) {
+          return;
+        }
+        const focusables = getDialogFocusableElements(dialog);
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (!current || !dialog.contains(current)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        } else if (event.shiftKey && current === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && current === last) {
+          event.preventDefault();
+          first?.focus();
+        }
       }
     }
 
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      previousFocusRef.current?.focus();
+      if (token !== null) {
+        const idx = activeOverlayStack.lastIndexOf(token);
+        if (idx >= 0) {
+          activeOverlayStack.splice(idx, 1);
+        }
+      }
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
     };
-  }, [open, closeOnEscape, onClose]);
+  }, [open]);
 
   return closeBtnRef;
 }

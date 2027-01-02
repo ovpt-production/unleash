@@ -146,7 +146,8 @@ function summarizeScalar(value: unknown, includeIdentifiers = false): string {
     if (!includeIdentifiers && looksLikeMachineId(trimmed)) {
       return t("ui.components.ui.StructuredDetailModal.reference_interne_voir_sourc_477aeb");
     }
-    return trimmed.length > 140 ? `${trimmed.slice(0, 137)}…` : trimmed;
+    const codePoints = Array.from(trimmed);
+    return codePoints.length > 140 ? `${codePoints.slice(0, 137).join("")}…` : trimmed;
   }
   if (Array.isArray(value)) {
     return `${String(value.length)} ${value.length > 1 ? "éléments" : "élément"}`;
@@ -366,33 +367,87 @@ export function StructuredDataView({
   readonly includeIdentifiers?: boolean;
 }) {
   const { t } = useI18n();
-  const [copiedSummary, setCopiedSummary] = useState(false);
-  const [copiedRaw, setCopiedRaw] = useState(false);
+  const [copiedSummaryText, setCopiedSummaryText] = useState<string | null>(null);
+  const [copiedRawSource, setCopiedRawSource] = useState<string | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   const summaryTimerRef = useRef<number | null>(null);
   const rawTimerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (summaryTimerRef.current !== null) window.clearTimeout(summaryTimerRef.current);
-      if (rawTimerRef.current !== null) window.clearTimeout(rawTimerRef.current);
-    },
-    [],
-  );
+  const summaryCopyReqRef = useRef(0);
+  const rawCopyReqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const resolvedFields = useMemo(
     () =>
       fields && fields.length > 0 ? fields : extractStructuredFields(data, 14, includeIdentifiers),
     [data, fields, includeIdentifiers],
   );
+  const summaryText = useMemo(
+    () =>
+      resolvedFields
+        .filter(
+          (f) =>
+            (f.value !== null && f.value !== undefined && String(f.value) !== "") ||
+            Boolean(f.timestamp),
+        )
+        .map((f) => {
+          const displayValue = f.timestamp
+            ? formatExactTimeFr(f.timestamp)
+            : typeof f.value === "boolean"
+              ? f.value
+                ? t("ui.components.ui.StructuredDetailModal.oui_eaa02f")
+                : t("ui.components.ui.StructuredDetailModal.non_a72199")
+              : String(f.value);
+          return `${f.label}: ${displayValue}`;
+        })
+        .join("\n"),
+    [resolvedFields, t],
+  );
   const hasRawData = data !== undefined && data !== null;
   const rawText = useMemo(
     () => (rawOpen && hasRawData ? serializeRawData(data) : null),
     [data, hasRawData, rawOpen],
   );
+  const summaryTextRef = useRef(summaryText);
+  summaryTextRef.current = summaryText;
+  const latestDataRef = useRef(data);
+  latestDataRef.current = data;
+
+  const copiedSummary = copiedSummaryText !== null && copiedSummaryText === summaryText;
+  const copiedRaw =
+    copiedRawSource !== null && hasRawData && serializeRawData(data) === copiedRawSource;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      summaryCopyReqRef.current += 1;
+      rawCopyReqRef.current += 1;
+      if (summaryTimerRef.current !== null) window.clearTimeout(summaryTimerRef.current);
+      if (rawTimerRef.current !== null) window.clearTimeout(rawTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    summaryCopyReqRef.current += 1;
+    if (summaryTimerRef.current !== null) {
+      window.clearTimeout(summaryTimerRef.current);
+      summaryTimerRef.current = null;
+    }
+    setCopiedSummaryText(null);
+  }, [summaryText]);
+
+  useEffect(() => {
+    rawCopyReqRef.current += 1;
+    if (rawTimerRef.current !== null) {
+      window.clearTimeout(rawTimerRef.current);
+      rawTimerRef.current = null;
+    }
+    setCopiedRawSource(null);
+  }, [data]);
 
   const { notify } = useToast();
   const writeClipboardText = useCallback(
-    (textToCopy: string, successTitle: string, onCopied: () => void): void => {
+    (textToCopy: string, successTitle: string, onCopied: () => boolean): void => {
       const isInsecureContext = typeof window !== "undefined" && !window.isSecureContext;
       const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
       if (!clipboard?.writeText) {
@@ -416,8 +471,9 @@ export function StructuredDataView({
       };
       try {
         void clipboard.writeText(textToCopy).then(() => {
-          onCopied();
-          notify({ title: successTitle, tone: "success", durationMs: 2200 });
+          if (onCopied()) {
+            notify({ title: successTitle, tone: "success", durationMs: 2200 });
+          }
         }, notifyDenied);
       } catch {
         notifyDenied();
@@ -427,53 +483,62 @@ export function StructuredDataView({
   );
 
   const copySummary = useCallback(() => {
-    const fieldLines = resolvedFields
-      .filter(
-        (f) =>
-          (f.value !== null && f.value !== undefined && String(f.value) !== "") ||
-          Boolean(f.timestamp),
-      )
-      .map((f) => {
-        const displayValue = f.timestamp
-          ? formatExactTimeFr(f.timestamp)
-          : typeof f.value === "boolean"
-            ? f.value
-              ? t("ui.components.ui.StructuredDetailModal.oui_eaa02f")
-              : t("ui.components.ui.StructuredDetailModal.non_a72199")
-            : String(f.value);
-        return `${f.label}: ${displayValue}`;
-      });
-    const textToCopy = fieldLines.join("\n");
-    if (!textToCopy) {
+    if (!summaryText) {
       return;
     }
+    const reqId = ++summaryCopyReqRef.current;
+    const targetSummary = summaryText;
     writeClipboardText(
-      textToCopy,
+      targetSummary,
       t("ui.components.ui.StructuredDetailModal.resume_copie_e5363e"),
       () => {
-        setCopiedSummary(true);
+        if (
+          !mountedRef.current ||
+          summaryCopyReqRef.current !== reqId ||
+          summaryTextRef.current !== targetSummary
+        ) {
+          return false;
+        }
+        setCopiedSummaryText(targetSummary);
         if (summaryTimerRef.current !== null) window.clearTimeout(summaryTimerRef.current);
         summaryTimerRef.current = window.setTimeout(() => {
-          setCopiedSummary(false);
+          summaryTimerRef.current = null;
+          if (mountedRef.current && summaryCopyReqRef.current === reqId) {
+            setCopiedSummaryText(null);
+          }
         }, 1600);
+        return true;
       },
     );
-  }, [resolvedFields, writeClipboardText, t]);
+  }, [summaryText, writeClipboardText, t]);
 
   const copyRawSource = useCallback(() => {
     const textToCopy = serializeRawData(data);
     if (!textToCopy) {
       return;
     }
+    const reqId = ++rawCopyReqRef.current;
+    const targetData = data;
     writeClipboardText(
       textToCopy,
       t("ui.components.ui.StructuredDetailModal.source_technique_copiee_bb62b3"),
       () => {
-        setCopiedRaw(true);
+        if (
+          !mountedRef.current ||
+          rawCopyReqRef.current !== reqId ||
+          !Object.is(latestDataRef.current, targetData)
+        ) {
+          return false;
+        }
+        setCopiedRawSource(textToCopy);
         if (rawTimerRef.current !== null) window.clearTimeout(rawTimerRef.current);
         rawTimerRef.current = window.setTimeout(() => {
-          setCopiedRaw(false);
+          rawTimerRef.current = null;
+          if (mountedRef.current && rawCopyReqRef.current === reqId) {
+            setCopiedRawSource(null);
+          }
         }, 1600);
+        return true;
       },
     );
   }, [data, writeClipboardText, t]);

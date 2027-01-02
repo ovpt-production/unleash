@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_THEME_PREFERENCE,
+  DIAGNOSTIC_IPC_MODE_KEY,
   OVPT_THEME_STORAGE_KEY,
   THEME_PREFERENCE_KEY,
   readDiagnosticIpcModePreference,
@@ -30,6 +31,7 @@ type PreferencesDetail = {
   readonly theme?: ThemePreference;
   readonly uiScale?: UiScalePercent;
   readonly shortcutMode?: SpaceShortcutMode;
+  readonly diagnosticIpcMode?: boolean;
 };
 
 function applyDocumentPreferences(next: PreferencesDetail): void {
@@ -68,23 +70,32 @@ type UnpersistedPreferences = {
   readonly theme: boolean;
   readonly uiScale: boolean;
   readonly shortcutMode: boolean;
+  readonly diagnosticIpcMode: boolean;
 };
 
 const EMPTY_UNPERSISTED: UnpersistedPreferences = {
   theme: false,
   uiScale: false,
   shortcutMode: false,
+  diagnosticIpcMode: false,
 };
 
 function hasAnyUnpersisted(state: UnpersistedPreferences): boolean {
-  return state.theme || state.uiScale || state.shortcutMode;
+  return state.theme || state.uiScale || state.shortcutMode || state.diagnosticIpcMode;
 }
 
 function describeUnpersisted(state: UnpersistedPreferences): string {
   const labels: string[] = [];
   if (state.theme) labels.push(t("ui.spaces.settings.DisplaySettings.theme_11b3eb"));
-  if (state.uiScale) labels.push("taille du texte");
-  if (state.shortcutMode) labels.push("raccourcis clavier");
+  if (state.uiScale) {
+    labels.push(t("ui.spaces.settings.DisplaySettings.taille_du_texte_de_l_interfa_4dd073"));
+  }
+  if (state.shortcutMode) {
+    labels.push(t("ui.spaces.settings.DisplaySettings.raccourcis_clavier_des_espac_819aab"));
+  }
+  if (state.diagnosticIpcMode) {
+    labels.push(t("m321.display.diagnosticModeTitle"));
+  }
   return labels.join(", ");
 }
 
@@ -109,10 +120,12 @@ export function DisplaySettings() {
     theme: ThemePreference;
     shortcutMode: SpaceShortcutMode;
     uiScale: UiScalePercent;
+    diagnosticIpcMode: boolean;
   }>({
     theme: themePref,
     shortcutMode,
     uiScale,
+    diagnosticIpcMode,
   });
 
   useEffect(() => {
@@ -129,7 +142,9 @@ export function DisplaySettings() {
           ? { ...prev, theme: !persisted }
           : key === "uiScale"
             ? { ...prev, uiScale: !persisted }
-            : { ...prev, shortcutMode: !persisted };
+            : key === "shortcutMode"
+              ? { ...prev, shortcutMode: !persisted }
+              : { ...prev, diagnosticIpcMode: !persisted };
       unpersistedRef.current = next;
       return next;
     });
@@ -142,6 +157,7 @@ export function DisplaySettings() {
         const detailTheme = detail.theme;
         const detailScale = detail.uiScale ?? detail.scale;
         const detailShortcut = detail.shortcutMode ?? detail.mode;
+        const detailDiagnostic = detail.diagnosticIpcMode;
         let applied = false;
         if (detailTheme === "light" || detailTheme === "dark" || detailTheme === "system") {
           inMemoryRef.current.theme = detailTheme;
@@ -167,6 +183,12 @@ export function DisplaySettings() {
           setShortcutMode(detailShortcut);
           applied = true;
         }
+        if (typeof detailDiagnostic === "boolean") {
+          const actualDiagnostic = readDiagnosticIpcModePreference();
+          inMemoryRef.current.diagnosticIpcMode = actualDiagnostic;
+          setDiagnosticIpcMode(actualDiagnostic);
+          applied = true;
+        }
         if (applied) {
           return;
         }
@@ -184,6 +206,9 @@ export function DisplaySettings() {
         !locked.uiScale && (storageKey === null || storageKey === UI_SCALE_STORAGE_KEY);
       const shouldSyncShortcut =
         !locked.shortcutMode && (storageKey === null || storageKey === SHORTCUT_MODE_STORAGE_KEY);
+      const shouldSyncDiagnostic =
+        !locked.diagnosticIpcMode &&
+        (storageKey === null || storageKey === DIAGNOSTIC_IPC_MODE_KEY);
 
       const fromStorageEvent = event?.type === "storage";
       if (shouldSyncTheme) {
@@ -209,6 +234,11 @@ export function DisplaySettings() {
         if (fromStorageEvent) {
           applyDocumentPreferences({ shortcutMode: nextShortcut });
         }
+      }
+      if (shouldSyncDiagnostic) {
+        const nextDiagnostic = readDiagnosticIpcModePreference();
+        inMemoryRef.current.diagnosticIpcMode = nextDiagnostic;
+        setDiagnosticIpcMode(nextDiagnostic);
       }
     };
     const unsubscribeBridge = subscribeOvptThemeBridge((snapshot) => {
@@ -372,8 +402,12 @@ export function DisplaySettings() {
             value={diagnosticIpcMode ? "1" : "0"}
             onChange={(e) => {
               const next = e.currentTarget.value === "1";
-              setDiagnosticIpcMode(next);
               writeDiagnosticIpcModePreference(next);
+              const actual = readDiagnosticIpcModePreference();
+              const persisted = actual === next;
+              inMemoryRef.current.diagnosticIpcMode = actual;
+              setDiagnosticIpcMode(actual);
+              markPreferencePersistence("diagnosticIpcMode", persisted);
             }}
           >
             <option value="0">{t("m321.display.diagnosticModeDisabled")}</option>

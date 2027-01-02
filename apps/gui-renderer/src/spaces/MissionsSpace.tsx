@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NavigationTargetContext } from "../ipc/navigationTarget";
 import { Button } from "react-aria-components";
 import { HierarchyPanel } from "../components/HierarchyPanel";
@@ -40,7 +40,12 @@ const VERDICTS = [
       return t("ui.spaces.MissionsSpace.accepter_la_cloture_11a3b6");
     },
   },
-  { value: "rework", label: "Demander une reprise" },
+  {
+    value: "rework",
+    get label() {
+      return t("ui.spaces.MissionsSpace.demander_une_reprise");
+    },
+  },
   {
     value: "escalate",
     get label() {
@@ -344,6 +349,8 @@ export function MissionsSpace({
   }, [activeOnly, allProjectsMode, daemonReady, projectId]);
 
   const missionsScopeKey = `${allProjectsMode ? "all" : (projectId ?? "")}|${String(activeOnly)}|${String(attempt)}`;
+  const currentMissionsScopeKeyRef = useRef(missionsScopeKey);
+  currentMissionsScopeKeyRef.current = missionsScopeKey;
   const missionsRead = useIpcRead(
     transport,
     "ListMissions",
@@ -465,6 +472,16 @@ export function MissionsSpace({
     ? (missions.find((item) => item.id === selectedMissionId) ?? null)
     : (missions[0] ?? null);
   const missionId = mission?.id ?? null;
+  const previousMissionIdRef = useRef<string | null>(missionId);
+  useEffect(() => {
+    const prev = previousMissionIdRef.current;
+    previousMissionIdRef.current = missionId;
+    if (prev !== null && prev !== missionId) {
+      setConfirmed(null);
+      setReasonDraft(null);
+      setVerdict("accept");
+    }
+  }, [missionId]);
   const explicitMissionMissing =
     needsDirectMissionLookup &&
     directMissionRead.state !== "loading" &&
@@ -565,11 +582,13 @@ export function MissionsSpace({
     if (!missionsNextCursor || !daemonReady || (!projectId && !allProjectsMode)) {
       return;
     }
-    const existing = extraMissions?.scopeKey === missionsScopeKey ? extraMissions.items : [];
+    const requestScopeKey = missionsScopeKey;
+    const cursorToFetch = missionsNextCursor;
+    const existing = extraMissions?.scopeKey === requestScopeKey ? extraMissions.items : [];
     setExtraMissions({
-      scopeKey: missionsScopeKey,
+      scopeKey: requestScopeKey,
       items: existing,
-      nextCursor: missionsNextCursor,
+      nextCursor: cursorToFetch,
       loading: true,
       error: false,
     });
@@ -578,16 +597,22 @@ export function MissionsSpace({
         project_id: allProjectsMode ? null : projectId,
         payload: {
           ...(activeOnly ? { state: "active" } : {}),
-          opaque_cursor: missionsNextCursor,
+          opaque_cursor: cursorToFetch,
         },
       });
+      if (currentMissionsScopeKeyRef.current !== requestScopeKey) {
+        return;
+      }
       const page = decodeMissionsPage(response.result);
       setExtraMissions((prev) => {
-        if (prev && prev.scopeKey !== missionsScopeKey) {
+        if (currentMissionsScopeKeyRef.current !== requestScopeKey) {
+          return prev;
+        }
+        if (prev && prev.scopeKey !== requestScopeKey) {
           return prev;
         }
         return {
-          scopeKey: missionsScopeKey,
+          scopeKey: requestScopeKey,
           items: [...existing, ...page.items],
           nextCursor: page.nextCursor,
           loading: false,
@@ -595,12 +620,23 @@ export function MissionsSpace({
         };
       });
     } catch {
-      setExtraMissions({
-        scopeKey: missionsScopeKey,
-        items: existing,
-        nextCursor: missionsNextCursor,
-        loading: false,
-        error: true,
+      if (currentMissionsScopeKeyRef.current !== requestScopeKey) {
+        return;
+      }
+      setExtraMissions((prev) => {
+        if (currentMissionsScopeKeyRef.current !== requestScopeKey) {
+          return prev;
+        }
+        if (prev && prev.scopeKey !== requestScopeKey) {
+          return prev;
+        }
+        return {
+          scopeKey: requestScopeKey,
+          items: existing,
+          nextCursor: cursorToFetch,
+          loading: false,
+          error: true,
+        };
       });
     }
   }, [

@@ -295,6 +295,20 @@ impl HttpApiError {
         })
     }
 
+    pub(crate) fn insufficient_storage(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            ErrorCode::BudgetExceeded,
+            None,
+            RetryClass::Never,
+            message,
+        )
+        .with_meta(ProblemErrorMeta {
+            safe_5xx_message: true,
+            ..ProblemErrorMeta::default()
+        })
+    }
+
     pub(crate) fn from_presentation(err: &PresentationError) -> Self {
         let mut payload = GuiErrorPayload::from(err);
         let status = match err {

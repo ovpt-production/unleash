@@ -14,7 +14,7 @@ import {
 } from "../ipc/enterpriseCatalog";
 import { pushUnleashRoute } from "../ipc/router";
 import { useRuntimeContext } from "../ipc/runtimeContext";
-import { promoteSkillToAifm } from "../ipc/suiteApi";
+import { promoteSkillToAifm, SuiteBridgeConflictError } from "../ipc/suiteApi";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
@@ -119,7 +119,12 @@ export type ResumedSkillDraftInput = {
 };
 
 const templates = [
-  { value: "skill.relecture", label: "Relecture" },
+  {
+    value: "skill.relecture",
+    get label() {
+      return t("ui.spaces.SkillDraftEditor.relecture");
+    },
+  },
   {
     value: "skill.synthese",
     get label() {
@@ -489,7 +494,11 @@ export function SkillDraftEditor({
   const [selectedReceiptProjectId, setSelectedReceiptProjectId] = useState<string>("");
   const [receiptSearch, setReceiptSearch] = useState("");
   const [debouncedReceiptSearch, setDebouncedReceiptSearch] = useState("");
-  const [receiptCursor, setReceiptCursor] = useState<string | null>(null);
+  const [receiptPagination, setReceiptPagination] = useState<{
+    readonly scopeKey: string;
+    readonly cursor: string | null;
+    readonly seenCursors: readonly string[];
+  }>({ scopeKey: "", cursor: null, seenCursors: [] });
   const [receiptAttempt, setReceiptAttempt] = useState(0);
   const [accumulatedChoices, setAccumulatedChoices] = useState<{
     readonly scopeKey: string;
@@ -518,6 +527,36 @@ export function SkillDraftEditor({
   latestNameRef.current = name;
   const latestContentRef = useRef(content);
   latestContentRef.current = content;
+  const latestRevisionRef = useRef(revision);
+  latestRevisionRef.current = revision;
+  const latestDraftIdRef = useRef(draftId);
+  latestDraftIdRef.current = draftId;
+  const mountedRef = useRef(true);
+  const inlineDiscoveryInFlightRef = useRef(false);
+  const verifyAndPublishInFlightRef = useRef(false);
+  const promoteSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    promoteSeqRef.current += 1;
+    setPromoteAifmStatus(null);
+  }, [draftSessionKey]);
+
+  const localizedTemplates = useMemo<readonly SmartFieldOption[]>(
+    () =>
+      templates.map((item) => ({
+        value: item.value,
+        label: item.label,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recalculer les libellés quand la langue change
+    [locale],
+  );
 
   useEffect(() => {
     const trimmed = receiptSearch.trim();
@@ -553,6 +592,15 @@ export function SkillDraftEditor({
     resumedDraft !== null &&
     draftRead.state === "ready" &&
     draftRead.data.draftId !== resumedDraft.id;
+  const expectedResumedRevision = Math.max(
+    resumedDraft?.revision ?? 0,
+    initialHandoff?.revision ?? 0,
+  );
+  const draftReadStale =
+    draftReadMatched &&
+    expectedResumedRevision > 0 &&
+    draftRead.data.revision < expectedResumedRevision &&
+    revision < expectedResumedRevision;
   // AUI-4487 : bloquer l'enregistrement d'un brouillon repris sans handoff tant que GetSkillDraft
   // n'a pas renvoyé la cible exacte.
   const draftBlockedByRead =
@@ -579,24 +627,27 @@ export function SkillDraftEditor({
         latestNameRef.current;
       const serverContent =
         draftRead.data.content ?? handoff?.savedContent ?? handoff?.content ?? "";
-      const nextRev = Math.max(
-        draftRead.data.revision,
-        resumedDraft.revision ?? 0,
-        handoff?.revision ?? 0,
-      );
+      const serverRev = draftRead.data.revision;
+      const expectedRev = Math.max(resumedDraft.revision ?? 0, handoff?.revision ?? 0);
+      const isStaleRevision = expectedRev > 0 && serverRev < expectedRev;
       setRegistryEntryId(
         draftRead.data.entryId ?? handoff?.registryEntryId ?? resumedDraft.skillId ?? null,
       );
       setStructuredBase(draftRead.data.structuredBase);
       setDraftEmbeddedReceiptId(draftRead.data.embeddedReceiptId);
-      setRevision(nextRev);
+      setRevision(serverRev);
       setSaved({ name: serverName, content: serverContent });
 
       const editedSinceHydration = editedSessionRef.current === draftSessionKey;
-      const serverValidatedRev =
-        draftRead.data.validationReportId !== null || resumedDraft.status === "validated"
-          ? nextRev
-          : (handoff?.validatedRevision ?? null);
+      const serverValidatedRev = isStaleRevision
+        ? null
+        : draftRead.data.validationReportId !== null
+          ? serverRev
+          : resumedDraft.status === "validated" && resumedDraft.revision === serverRev
+            ? serverRev
+            : handoff?.validatedRevision === serverRev
+              ? serverRev
+              : null;
 
       // AUI-5212 : si l'utilisateur a déjà saisi pendant l'attente de GetSkillDraft,
       // mettre à jour uniquement la référence enregistrée sans écraser les champs courants.
@@ -690,8 +741,18 @@ export function SkillDraftEditor({
       }
   >({ kind: "idle" });
   const validationCheckSeqRef = useRef(0);
+  const validationCheckPromiseRef = useRef<Promise<boolean> | null>(null);
+  const isMounted = (): boolean => mountedRef.current;
+  const clearValidationCheckPromise = (): void => {
+    validationCheckPromiseRef.current = null;
+  };
+  const readValidationCheckPromise = (): Promise<boolean> | null =>
+    validationCheckPromiseRef.current;
 
-  const verifyValidationReportVerdict = (reportId: string | null, validatedRev: number) => {
+  const verifyValidationReportVerdict = (
+    reportId: string | null,
+    validatedRev: number,
+  ): Promise<boolean> => {
     validationCheckSeqRef.current += 1;
     const seq = validationCheckSeqRef.current;
     if (!reportId) {
@@ -702,41 +763,46 @@ export function SkillDraftEditor({
         reportId: null,
         message: t("ui.spaces.SkillDraftEditor.aucun_identifiant_de_rapport_e9afe7"),
       });
-      return;
+      const failedPromise = Promise.resolve(false);
+      validationCheckPromiseRef.current = failedPromise;
+      return failedPromise;
     }
     setValidatedRevision(null);
     setValidationVerdictState({ kind: "checking", revision: validatedRev });
-    void transport
+    const checkPromise = transport
       .executeQuery("GetEvaluationReport", {
         project_id: projectId,
         payload: { evaluation_report_id: reportId },
       })
       .then(
         (response) => {
-          if (validationCheckSeqRef.current !== seq) return;
+          if (!mountedRef.current || validationCheckSeqRef.current !== seq) return false;
           const verdict = decodeEvaluationVerdict(response.result);
           if (verdict === "passed") {
             setValidatedRevision(validatedRev);
             setValidationVerdictState({ kind: "idle" });
-          } else if (verdict === "failed") {
+            return true;
+          }
+          if (verdict === "failed") {
             setValidatedRevision(null);
             setValidationVerdictState({
               kind: "failed",
               revision: validatedRev,
               message: t("ui.spaces.SkillDraftEditor.la_verification_du_brouillon_41ac9e"),
             });
-          } else {
-            setValidatedRevision(null);
-            setValidationVerdictState({
-              kind: "error",
-              revision: validatedRev,
-              reportId,
-              message: t("ui.spaces.SkillDraftEditor.le_verdict_du_rapport_de_val_8c932a"),
-            });
+            return false;
           }
+          setValidatedRevision(null);
+          setValidationVerdictState({
+            kind: "error",
+            revision: validatedRev,
+            reportId,
+            message: t("ui.spaces.SkillDraftEditor.le_verdict_du_rapport_de_val_8c932a"),
+          });
+          return false;
         },
         () => {
-          if (validationCheckSeqRef.current !== seq) return;
+          if (!mountedRef.current || validationCheckSeqRef.current !== seq) return false;
           setValidatedRevision(null);
           setValidationVerdictState({
             kind: "error",
@@ -744,13 +810,73 @@ export function SkillDraftEditor({
             reportId,
             message: t("ui.spaces.SkillDraftEditor.impossible_de_lire_le_rappor_f65259"),
           });
+          return false;
         },
       );
+    validationCheckPromiseRef.current = checkPromise;
+    return checkPromise;
+  };
+
+  const runInlineDiscovery = async (targetProjectId: string): Promise<string | null> => {
+    const queryText = latestNameRef.current.trim() || draftId;
+    const discoverCmdId = newUuid();
+    const receiptId = newUuid();
+    const decisionCmdId = newUuid();
+    try {
+      const discoverRec = await transport.submitCommand("DiscoverResources", {
+        command_id: discoverCmdId,
+        project_id: targetProjectId,
+        aggregate_id: draftId,
+        expected_revision: 0,
+        payload: {
+          query: queryText,
+          resource_kind: "skill",
+        },
+      });
+      if (
+        discoverRec.state !== "completed" ||
+        discoverRec.command_id !== discoverCmdId ||
+        discoverRec.aggregate_id !== draftId
+      ) {
+        return null;
+      }
+      const rec = await transport.submitCommand("RecordDiscoveryDecision", {
+        command_id: decisionCmdId,
+        project_id: targetProjectId,
+        aggregate_id: receiptId,
+        expected_revision: 0,
+        payload: {
+          kind: "skill",
+          candidate: queryText,
+          decision: "create_new",
+          source: "studio_inline",
+        },
+      });
+      if (
+        rec.state !== "completed" ||
+        rec.command_id !== decisionCmdId ||
+        rec.aggregate_id !== receiptId ||
+        !isValidUuid(rec.aggregate_id)
+      ) {
+        return null;
+      }
+      const refPrefix = "discovery-receipt:";
+      if (rec.result_ref?.startsWith(refPrefix)) {
+        const refId = rec.result_ref.slice(refPrefix.length).trim();
+        if (refId !== rec.aggregate_id) {
+          return null;
+        }
+      }
+      return rec.aggregate_id;
+    } catch {
+      return null;
+    }
   };
 
   const command = useSpaceCommand(transport, (operation, receipt) => {
     if (operation === "CreateSkillDraft" || operation === "SaveSkillDraft") {
       validationCheckSeqRef.current += 1;
+      validationCheckPromiseRef.current = null;
       setValidationVerdictState({ kind: "idle" });
       setRevision(receipt.new_revision);
       if (saving.current) {
@@ -767,10 +893,11 @@ export function SkillDraftEditor({
       if (receipt.state !== "completed") {
         setValidatedRevision(null);
         setValidationVerdictState({ kind: "idle" });
+        validationCheckPromiseRef.current = Promise.resolve(false);
       } else {
         // AUI-0816 : inspecter le verdict métier du rapport (passed vs failed) avant d'autoriser la publication.
         const reportId = extractEvaluationReportIdFromRef(receipt.result_ref);
-        verifyValidationReportVerdict(reportId, receipt.new_revision);
+        void verifyValidationReportVerdict(reportId, receipt.new_revision);
       }
     }
     onChange();
@@ -816,9 +943,19 @@ export function SkillDraftEditor({
     [debouncedReceiptSearch],
   );
   const receiptScopeKey = `${effectiveReceiptProjectId ?? "none"}|${translatedReceiptSearch}`;
+  const activeReceiptCursor =
+    receiptPagination.scopeKey === receiptScopeKey ? receiptPagination.cursor : null;
+  const seenReceiptCursors = useMemo(
+    () => (receiptPagination.scopeKey === receiptScopeKey ? receiptPagination.seenCursors : []),
+    [receiptPagination, receiptScopeKey],
+  );
 
   useEffect(() => {
-    setReceiptCursor(null);
+    setReceiptPagination((prev) =>
+      prev.scopeKey === receiptScopeKey && prev.cursor === null && prev.seenCursors.length === 0
+        ? prev
+        : { scopeKey: receiptScopeKey, cursor: null, seenCursors: [] },
+    );
     setAccumulatedChoices({ scopeKey: receiptScopeKey, items: [] });
   }, [receiptScopeKey]);
 
@@ -830,11 +967,11 @@ export function SkillDraftEditor({
             payload: {
               kinds: ["discovery_receipt"],
               ...(translatedReceiptSearch ? { query: translatedReceiptSearch } : {}),
-              ...(receiptCursor ? { opaque_cursor: receiptCursor } : {}),
+              ...(activeReceiptCursor ? { opaque_cursor: activeReceiptCursor } : {}),
             },
           }
         : null,
-    [effectiveReceiptProjectId, receiptCursor, revision, translatedReceiptSearch],
+    [activeReceiptCursor, effectiveReceiptProjectId, revision, translatedReceiptSearch],
   );
   const discoveries = useIpcRead(
     transport,
@@ -879,7 +1016,12 @@ export function SkillDraftEditor({
     return base;
   }, [accumulatedChoices, discoveries, initialReceiptId, receiptScopeKey, t]);
 
-  const nextReceiptCursor = discoveries.state === "ready" ? discoveries.data.nextCursor : null;
+  const rawNextReceiptCursor = discoveries.state === "ready" ? discoveries.data.nextCursor : null;
+  const receiptCursorRepeated =
+    rawNextReceiptCursor !== null &&
+    (rawNextReceiptCursor === activeReceiptCursor ||
+      seenReceiptCursors.includes(rawNextReceiptCursor));
+  const nextReceiptCursor = receiptCursorRepeated ? null : rawNextReceiptCursor;
   const selectedDiscovery = choices.find((choice) => choice.value === discoveryId);
   const liveEmbeddedReceiptId = useMemo(
     () => extractEmbeddedReceiptIdFromContent(content),
@@ -887,7 +1029,7 @@ export function SkillDraftEditor({
   );
   const effectiveEmbeddedReceiptId = liveEmbeddedReceiptId ?? draftEmbeddedReceiptId;
   const hasReusableReceipt = Boolean(selectedDiscovery || effectiveEmbeddedReceiptId);
-  const isValidated = revision > 0 && !dirty && validatedRevision === revision;
+  const isValidated = revision > 0 && !dirty && !draftReadStale && validatedRevision === revision;
   const published =
     command.state.kind === "receipt" &&
     command.state.operation === "PublishSkillVersion" &&
@@ -1019,6 +1161,25 @@ export function SkillDraftEditor({
             </Button>
           </div>
         ) : null}
+        {resumedDraft && draftReadStale ? (
+          <div className="space-error-box" role="alert" data-testid="skill-draft-read-stale">
+            <span>
+              {t("ui.spaces.SkillDraftEditor.revision_anterieure_bloquee", {
+                actual: String(draftRead.data.revision),
+                expected: String(expectedResumedRevision),
+              })}
+            </span>
+            <Button
+              className="control-button"
+              data-testid="skill-draft-retry-stale-read"
+              onPress={() => {
+                setDraftReadAttempt((value) => value + 1);
+              }}
+            >
+              {t("ui.spaces.SkillDraftEditor.relire_le_brouillon_5724eb")}{" "}
+            </Button>
+          </div>
+        ) : null}
         {restoredHandoffBaseline ? (
           <div
             className="space-warning-box"
@@ -1033,6 +1194,7 @@ export function SkillDraftEditor({
                 editedSessionRef.current = null;
                 setName(restoredHandoffBaseline.name);
                 setContent(restoredHandoffBaseline.content);
+                setPromoteAifmStatus(null);
                 setRestoredHandoffBaseline(null);
                 clearStudioDraftHandoff(draftId);
               }}
@@ -1064,20 +1226,21 @@ export function SkillDraftEditor({
         ) : null}
         <SmartField
           label={t("ui.spaces.SkillDraftEditor.nom_de_la_competence_5fcf7d")}
-          options={templates}
+          options={localizedTemplates}
           allowCustomValue
           value={name}
           onValueChange={(nextName) => {
             if (nextName !== name) {
               editedSessionRef.current = draftSessionKey;
               setName(nextName);
+              setPromoteAifmStatus(null);
             }
           }}
           disabled={isReadOnly || busy || commandBlocked || draftBlockedByRead}
           testId="skill-draft-editor-field-nom-de-la-competence"
         />
         <label className="space-field">
-          <span>Consignes</span>
+          <span>{t("ui.spaces.RegistryPreview.consignes")}</span>
           <textarea
             className="control-input"
             rows={6}
@@ -1088,6 +1251,7 @@ export function SkillDraftEditor({
               if (nextContent !== content) {
                 editedSessionRef.current = draftSessionKey;
                 setContent(nextContent);
+                setPromoteAifmStatus(null);
               }
             }}
             data-testid="skill-draft-editor-input-item-l1071"
@@ -1187,7 +1351,7 @@ export function SkillDraftEditor({
                   <Button
                     className="control-button"
                     onPress={() => {
-                      verifyValidationReportVerdict(
+                      void verifyValidationReportVerdict(
                         validationVerdictState.reportId,
                         validationVerdictState.revision,
                       );
@@ -1271,12 +1435,42 @@ export function SkillDraftEditor({
                 <Button
                   className="control-button"
                   onPress={() => {
-                    setReceiptCursor(null);
+                    setReceiptPagination({
+                      scopeKey: receiptScopeKey,
+                      cursor: null,
+                      seenCursors: [],
+                    });
                     setReceiptAttempt((value) => value + 1);
                   }}
                   data-testid="skill-draft-editor-btn-reessayer-la-lecture-des-rec"
                 >
                   {t("ui.spaces.SkillDraftEditor.reessayer_la_lecture_des_rec_8c6ddd")}{" "}
+                </Button>
+              </div>
+            ) : null}
+            {receiptCursorRepeated ? (
+              <div
+                className="space-actions"
+                role="status"
+                data-testid="skill-receipt-cursor-repeated-notice"
+              >
+                <span className="catalog-caption">
+                  {t("ui.spaces.StudioSpace.curseur_pagination_inchange")}
+                </span>
+                <Button
+                  className="control-button"
+                  onPress={() => {
+                    setReceiptPagination({
+                      scopeKey: receiptScopeKey,
+                      cursor: null,
+                      seenCursors: [],
+                    });
+                    setAccumulatedChoices({ scopeKey: receiptScopeKey, items: [] });
+                    setReceiptAttempt((value) => value + 1);
+                  }}
+                  data-testid="skill-receipt-reload-first-page"
+                >
+                  {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
                 </Button>
               </div>
             ) : null}
@@ -1286,7 +1480,16 @@ export function SkillDraftEditor({
                   className="control-button"
                   isDisabled={discoveries.state === "loading"}
                   onPress={() => {
-                    setReceiptCursor(nextReceiptCursor);
+                    setReceiptPagination((prev) => {
+                      const priorSeen = prev.scopeKey === receiptScopeKey ? prev.seenCursors : [];
+                      return {
+                        scopeKey: receiptScopeKey,
+                        cursor: nextReceiptCursor,
+                        seenCursors: priorSeen.includes(nextReceiptCursor)
+                          ? priorSeen
+                          : [...priorSeen, nextReceiptCursor],
+                      };
+                    });
                   }}
                   data-testid="skill-draft-editor-btn-charger-plus-de-recus"
                 >
@@ -1303,37 +1506,34 @@ export function SkillDraftEditor({
                     }
                     data-testid="skill-inline-discovery-btn"
                     isPending={inlineDiscoveryBusy}
-                    isDisabled={draftBlockedByRead || inlineDiscoveryBusy || busy || commandBlocked}
+                    isDisabled={
+                      draftBlockedByRead ||
+                      inlineDiscoveryBusy ||
+                      verifyAndPublishBusy ||
+                      busy ||
+                      commandBlocked
+                    }
                     onPress={() => {
-                      if (!effectiveReceiptProjectId || draftBlockedByRead) return;
+                      if (
+                        !effectiveReceiptProjectId ||
+                        draftBlockedByRead ||
+                        inlineDiscoveryInFlightRef.current ||
+                        verifyAndPublishInFlightRef.current
+                      ) {
+                        return;
+                      }
+                      inlineDiscoveryInFlightRef.current = true;
                       setInlineDiscoveryBusy(true);
                       setInlineDiscoveryNotice(null);
-                      const receiptId = newUuid();
+                      const targetProject = effectiveReceiptProjectId;
                       void (async () => {
                         try {
-                          await transport.submitCommand("DiscoverResources", {
-                            command_id: newUuid(),
-                            project_id: effectiveReceiptProjectId,
-                            aggregate_id: draftId,
-                            expected_revision: 0,
-                            payload: {
-                              query: name.trim() || draftId,
-                              resource_kind: "skill",
-                            },
-                          });
-                          const rec = await transport.submitCommand("RecordDiscoveryDecision", {
-                            command_id: newUuid(),
-                            project_id: effectiveReceiptProjectId,
-                            aggregate_id: receiptId,
-                            expected_revision: 0,
-                            payload: {
-                              kind: "skill",
-                              candidate: name.trim() || draftId,
-                              decision: "create_new",
-                              source: "studio_inline",
-                            },
-                          });
-                          const createdId = rec.aggregate_id || receiptId;
+                          const createdId = await runInlineDiscovery(targetProject);
+                          if (!mountedRef.current) return;
+                          if (!createdId) {
+                            setInlineDiscoveryNotice(t("m321.studio.inlineDiscoveryError"));
+                            return;
+                          }
                           setDiscoveryId(createdId);
                           setReceiptAttempt((value) => value + 1);
                           setInlineDiscoveryNotice(
@@ -1341,10 +1541,11 @@ export function SkillDraftEditor({
                               id: createdId.slice(0, 8),
                             }),
                           );
-                        } catch {
-                          setInlineDiscoveryNotice(t("m321.studio.inlineDiscoveryError"));
                         } finally {
-                          setInlineDiscoveryBusy(false);
+                          inlineDiscoveryInFlightRef.current = false;
+                          if (mountedRef.current) {
+                            setInlineDiscoveryBusy(false);
+                          }
                         }
                       })();
                     }}
@@ -1432,63 +1633,82 @@ export function SkillDraftEditor({
                   data-testid="skill-verify-and-publish"
                   isPending={verifyAndPublishBusy}
                   isDisabled={
-                    verifyAndPublishBusy || busy || commandBlocked || draftBlockedByRead || dirty
+                    verifyAndPublishBusy ||
+                    inlineDiscoveryBusy ||
+                    busy ||
+                    commandBlocked ||
+                    draftBlockedByRead ||
+                    draftReadStale ||
+                    dirty
                   }
                   onPress={() => {
-                    if (draftBlockedByRead || dirty || commandBlocked) return;
+                    if (
+                      draftBlockedByRead ||
+                      draftReadStale ||
+                      dirty ||
+                      commandBlocked ||
+                      verifyAndPublishInFlightRef.current ||
+                      inlineDiscoveryInFlightRef.current
+                    ) {
+                      return;
+                    }
+                    verifyAndPublishInFlightRef.current = true;
                     setVerifyAndPublishBusy(true);
+                    setInlineDiscoveryNotice(null);
+                    const submittedName = name;
+                    const submittedContent = content;
+                    const submittedRevision = revision;
                     void (async () => {
                       try {
                         let receiptToUse =
                           selectedDiscovery?.value ?? effectiveEmbeddedReceiptId ?? null;
                         if (!receiptToUse && effectiveReceiptProjectId) {
-                          const newReceiptId = newUuid();
-                          try {
-                            await transport.submitCommand("DiscoverResources", {
-                              command_id: newUuid(),
-                              project_id: effectiveReceiptProjectId,
-                              aggregate_id: draftId,
-                              expected_revision: 0,
-                              payload: { query: name.trim() || draftId, resource_kind: "skill" },
-                            });
-                            const discReceipt = await transport.submitCommand(
-                              "RecordDiscoveryDecision",
-                              {
-                                command_id: newUuid(),
-                                project_id: effectiveReceiptProjectId,
-                                aggregate_id: newReceiptId,
-                                expected_revision: 0,
-                                payload: {
-                                  kind: "skill",
-                                  candidate: name.trim() || draftId,
-                                  decision: "create_new",
-                                  source: "studio_inline",
-                                },
-                              },
-                            );
-                            receiptToUse = discReceipt.aggregate_id || newReceiptId;
-                            if (receiptToUse) setDiscoveryId(receiptToUse);
-                            setReceiptAttempt((v) => v + 1);
-                          } catch {
-                            // Continue to validation/publish so server returns authoritative diagnostic
+                          const createdId = await runInlineDiscovery(effectiveReceiptProjectId);
+                          if (!isMounted()) return;
+                          if (!createdId) {
+                            setInlineDiscoveryNotice(t("m321.studio.inlineDiscoveryError"));
+                            return;
                           }
+                          receiptToUse = createdId;
+                          setDiscoveryId(createdId);
+                          setReceiptAttempt((v) => v + 1);
                         }
+                        let publishRevision = submittedRevision;
                         if (!isValidated) {
-                          await command.submit("ValidateSkill", {
+                          clearValidationCheckPromise();
+                          const valReceipt = await command.submitReceipt("ValidateSkill", {
                             projectId,
                             aggregateId: draftId,
-                            expectedRevision: revision,
+                            expectedRevision: submittedRevision,
                             payload: {},
                           });
+                          if (!isMounted() || !valReceipt || valReceipt.state !== "completed") {
+                            return;
+                          }
+                          const pendingVerdict = readValidationCheckPromise();
+                          const verdictPassed = pendingVerdict ? await pendingVerdict : false;
+                          if (!isMounted() || !verdictPassed) {
+                            return;
+                          }
+                          publishRevision = valReceipt.new_revision;
+                        }
+                        if (
+                          latestNameRef.current !== submittedName ||
+                          latestContentRef.current !== submittedContent
+                        ) {
+                          return;
                         }
                         await command.submit("PublishSkillVersion", {
                           projectId,
                           aggregateId: draftId,
-                          expectedRevision: revision,
+                          expectedRevision: publishRevision,
                           payload: receiptToUse ? { discovery_receipt_id: receiptToUse } : {},
                         });
                       } finally {
-                        setVerifyAndPublishBusy(false);
+                        verifyAndPublishInFlightRef.current = false;
+                        if (isMounted()) {
+                          setVerifyAndPublishBusy(false);
+                        }
                       }
                     })();
                   }}
@@ -1511,46 +1731,112 @@ export function SkillDraftEditor({
                       .replace(/[^a-z0-9._-]+/g, "-")
                       .replace(/^-+|-+$/g, "") || "skill-draft";
                   const version = `0.${String(Math.max(1, revision))}.0`;
+                  const submittedDraftId = draftId;
+                  const submittedRevision = revision;
+                  const submittedName = name.trim();
+                  const submittedContent = content;
+                  const reqSeq = promoteSeqRef.current + 1;
+                  promoteSeqRef.current = reqSeq;
                   setPromoteAifmBusy(true);
                   setPromoteAifmStatus(null);
                   const suite = resolveOvptSuiteContext({ currentApp: "unleash" });
-                  const fallbackLink = buildUnleashToAifmPromoteSkillLink(suite, {
-                    aifmBaseOverride: aifmSkillsUrl,
-                    skillSlug: slug,
-                    version,
-                    lang: locale,
-                  });
+                  const buildCatalogLink = (targetSlug: string, targetVersion: string) =>
+                    buildUnleashToAifmPromoteSkillLink(suite, {
+                      aifmBaseOverride: aifmSkillsUrl,
+                      skillSlug: targetSlug,
+                      version: targetVersion,
+                      lang: locale,
+                    });
                   void promoteSkillToAifm({
                     skill_slug: slug,
                     version,
                     source_app: "unleash",
                     manifest: {
-                      draft_id: draftId,
-                      name: name.trim(),
-                      revision,
-                      content,
+                      draft_id: submittedDraftId,
+                      name: submittedName,
+                      revision: submittedRevision,
+                      content: submittedContent,
                     },
                   })
                     .then((res) => {
-                      setPromoteAifmStatus({
-                        text:
-                          res.status === "promoted"
-                            ? t("m321.aifm.promotedOk", {
-                                slug: res.contract.skill_slug,
-                                version: res.contract.version,
-                              })
-                            : t("m321.aifm.promotedFallback"),
-                        link: fallbackLink,
-                      });
-                    })
-                    .catch(() => {
+                      if (!mountedRef.current || promoteSeqRef.current !== reqSeq) return;
+                      if (latestDraftIdRef.current !== submittedDraftId) return;
+                      if (res.status === "promoted") {
+                        const resContract = asOptionalRecord(res.contract);
+                        const resManifest = resContract
+                          ? asOptionalRecord(resContract.manifest)
+                          : null;
+                        const returnedSlug = resContract
+                          ? readOptionalString(resContract, "skill_slug")
+                          : null;
+                        const returnedVersion = resContract
+                          ? readOptionalString(resContract, "version")
+                          : null;
+                        const returnedDraftId = resManifest
+                          ? readOptionalString(resManifest, "draft_id")
+                          : null;
+                        const contractMatches =
+                          returnedSlug === slug &&
+                          returnedVersion === version &&
+                          (returnedDraftId === null || returnedDraftId === submittedDraftId);
+                        if (!contractMatches) {
+                          setPromoteAifmStatus({
+                            text: t("m321.aifm.promotedMismatch", {
+                              expectedSlug: slug,
+                              expectedVersion: version,
+                              receivedSlug: returnedSlug ?? "?",
+                              receivedVersion: returnedVersion ?? "?",
+                            }),
+                            link: null,
+                          });
+                          return;
+                        }
+                        const modifiedAfterSubmit =
+                          latestContentRef.current !== submittedContent ||
+                          latestNameRef.current.trim() !== submittedName ||
+                          latestRevisionRef.current !== submittedRevision;
+                        if (modifiedAfterSubmit) {
+                          setPromoteAifmStatus({
+                            text: t("m321.aifm.promotedOutdated", {
+                              revision: String(submittedRevision),
+                              version,
+                            }),
+                            link: null,
+                          });
+                          return;
+                        }
+                        setPromoteAifmStatus({
+                          text: t("m321.aifm.promotedOk", {
+                            slug,
+                            version,
+                          }),
+                          link: buildCatalogLink(slug, version),
+                        });
+                        return;
+                      }
                       setPromoteAifmStatus({
                         text: t("m321.aifm.promotedFallback"),
-                        link: fallbackLink,
+                        link: buildCatalogLink(slug, version),
+                      });
+                    })
+                    .catch((err: unknown) => {
+                      if (!mountedRef.current || promoteSeqRef.current !== reqSeq) return;
+                      if (err instanceof SuiteBridgeConflictError) {
+                        setPromoteAifmStatus({
+                          text: t("m321.aifm.conflictError", { detail: err.detail }),
+                          link: null,
+                        });
+                        return;
+                      }
+                      setPromoteAifmStatus({
+                        text: t("m321.aifm.promotedFallback"),
+                        link: buildCatalogLink(slug, version),
                       });
                     })
                     .finally(() => {
-                      setPromoteAifmBusy(false);
+                      if (mountedRef.current && promoteSeqRef.current === reqSeq) {
+                        setPromoteAifmBusy(false);
+                      }
                     });
                 }}
               >

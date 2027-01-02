@@ -8,11 +8,11 @@ SHELL := /bin/sh
 # Charge optionnellement `.env` (profils `examples/env/*.env.example`) sans écraser
 # les variables déjà transmises via l'environnement ou en argument de ligne de commande `make`.
 DOTENV_FILE ?= $(CURDIR)/.env
-ifneq ($(wildcard $(DOTENV_FILE)),)
-_DOTENV_KEYS := $(shell python3 -B -c 'import re, sys; from pathlib import Path; pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*="); print(" ".join(dict.fromkeys(m.group(1) for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if (m := pat.match(line)))))' "$(DOTENV_FILE)")
+_DOTENV_KEYS := $(shell [ -f "$(DOTENV_FILE)" ] && python3 -B -c 'import re, sys; from pathlib import Path; pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*="); print(" ".join(dict.fromkeys(m.group(1) for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if (m := pat.match(line)))))' "$(DOTENV_FILE)")
+ifneq ($(_DOTENV_KEYS),)
 define _LOAD_DOTENV_VAR
 ifeq ($$(origin $(1)),undefined)
-_DOTENV_VAL := $$(shell python3 -B -c 'import os, re, sys; from pathlib import Path; p, k = sys.argv[1], sys.argv[2]; pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)"); raw = next((m.group(2).strip() for line in reversed(Path(p).read_text(encoding="utf-8").splitlines()) if (m := pat.match(line)) and m.group(1) == k), ""); sq, dq, hsh, dlr = chr(39), chr(34), chr(35), chr(36); is_sq = len(raw) >= 2 and raw[0] == sq and raw[-1] == sq; v = raw[1:-1] if (is_sq or (len(raw) >= 2 and raw[0] == dq and raw[-1] == dq)) else raw.split(" " + hsh, 1)[0].strip(); v = v.replace(dlr + "{HOME}", os.environ.get("HOME", "")) if not is_sq else v; sys.stdout.write(v)' "$(DOTENV_FILE)" "$(1)")
+_DOTENV_VAL := $$(shell python3 -B -c 'import os, re, sys; from pathlib import Path; p, k = sys.argv[1], sys.argv[2]; pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)"); raw = next((m.group(2).strip() for line in reversed(Path(p).read_text(encoding="utf-8").splitlines()) if (m := pat.match(line)) and m.group(1) == k), ""); sq, dq, hsh, dlr, bs = chr(39), chr(34), chr(35), chr(36), chr(92); bs2 = bs + bs; ms = re.fullmatch(sq + r"([^" + sq + r"]*)" + sq + r"(?:\s+" + hsh + r".*)?", raw); md = re.fullmatch(dq + r"((?:" + bs2 + r".|[^" + dq + bs2 + r"])*)" + dq + r"(?:\s+" + hsh + r".*)?", raw); v = ms.group(1) if ms else (re.sub(bs2 + r"(.)", r"\1", md.group(1)) if md else re.split(r"\s+" + hsh, raw, maxsplit=1)[0].strip()); v = v.replace(dlr + "{HOME}", os.environ.get("HOME", "")) if not ms else v; sys.stdout.write(v)' "$(DOTENV_FILE)" "$(1)")
 ifneq ($$(value _DOTENV_VAL),)
 $(1) := $$(value _DOTENV_VAL)
 export $(1)

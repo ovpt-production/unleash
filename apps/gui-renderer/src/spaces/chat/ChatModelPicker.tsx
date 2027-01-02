@@ -188,6 +188,8 @@ export type ChatModelPickerStatus =
 const MAX_PROBE_POLLS = 20;
 const PROBE_POLL_INTERVAL_MS = 1000;
 const MAX_ENTERPRISE_PROFILE_PAGES = 50;
+const SIMPLE_ENTERPRISE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HASHED_ENTERPRISE_SLUG_RE = /-h[0-9a-f]{8}$/;
 
 function isProfileUsable(profile: { readonly subjectStatus: "revoked" | "suspended" | null }) {
   return profile.subjectStatus !== "revoked" && profile.subjectStatus !== "suspended";
@@ -202,6 +204,13 @@ function findExactProfileForModel(
     profiles.find((profile) => profile.id === modelId) ??
     null
   );
+}
+
+function findMatchingProfilesForModel(
+  profiles: readonly ProviderProfileRow[],
+  modelId: string,
+): ProviderProfileRow[] {
+  return profiles.filter((profile) => profile.model === modelId || profile.id === modelId);
 }
 
 async function fetchAllProfilesForScope(
@@ -271,6 +280,8 @@ function EnterpriseChatModelPicker({
     readonly id: string;
     readonly displayName: string;
     readonly lost: boolean;
+    readonly profileId?: string;
+    readonly profileVersion?: number;
   } | null>(null);
   const [profilesState, setProfilesState] = useState<{
     readonly status: "loading" | "ready" | "error";
@@ -421,6 +432,30 @@ function EnterpriseChatModelPicker({
     return counts;
   }, [activeModels]);
 
+  const lowerIdCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of activeModels) {
+      const lower = entry.id.trim().toLowerCase();
+      counts.set(lower, (counts.get(lower) ?? 0) + 1);
+    }
+    return counts;
+  }, [activeModels]);
+
+  const enterpriseOptionSlug = useCallback(
+    (modelId: string): string => {
+      const lower = modelId.trim().toLowerCase();
+      if (
+        SIMPLE_ENTERPRISE_SLUG_RE.test(lower) &&
+        !HASHED_ENTERPRISE_SLUG_RE.test(lower) &&
+        (lowerIdCounts.get(lower) ?? 0) === 1
+      ) {
+        return lower;
+      }
+      return modelOptionSlug(modelId);
+    },
+    [lowerIdCounts],
+  );
+
   const visibleModelName = useCallback(
     (entry: DynamicModelEntry): string => {
       const friendly = formatFriendlyModelLabel(entry.display_name, entry.id);
@@ -465,28 +500,50 @@ function EnterpriseChatModelPicker({
 
   const pinnedResolution = useMemo<{
     readonly model: DynamicModelEntry | null;
+    readonly profile: ProviderProfileRow | null;
     readonly unavailable: boolean;
   }>(() => {
     if (!conversationProfile || !profilesReady || catalog === null) {
-      return { model: null, unavailable: false };
+      return { model: null, profile: null, unavailable: false };
+    }
+    if (requireExplicitDaemonProfile) {
+      const exactPinnedProfile =
+        daemonProfiles.find(
+          (profile) =>
+            profile.id === conversationProfile.profileId &&
+            profile.version === conversationProfile.profileVersion,
+        ) ?? null;
+      if (!exactPinnedProfile) {
+        return { model: null, profile: null, unavailable: true };
+      }
+      const matchedModel =
+        selectableModels.find(
+          (m) =>
+            m.id === conversationProfile.model &&
+            (exactPinnedProfile.model === m.id || exactPinnedProfile.id === m.id),
+        ) ??
+        selectableModels.find(
+          (m) => exactPinnedProfile.model === m.id || exactPinnedProfile.id === m.id,
+        ) ??
+        null;
+      if (matchedModel) {
+        return { model: matchedModel, profile: exactPinnedProfile, unavailable: false };
+      }
+      return { model: null, profile: null, unavailable: true };
     }
     const byModelId = selectableModels.find((m) => m.id === conversationProfile.model);
     if (byModelId) {
-      return { model: byModelId, unavailable: false };
+      return { model: byModelId, profile: null, unavailable: false };
     }
-    const byProfile = selectableModels.find((m) => {
-      const matched = profileByModelId.get(m.id);
-      return (
-        matched !== undefined &&
-        matched.id === conversationProfile.profileId &&
-        matched.version === conversationProfile.profileVersion
-      );
-    });
-    if (byProfile) {
-      return { model: byProfile, unavailable: false };
-    }
-    return { model: null, unavailable: true };
-  }, [catalog, conversationProfile, profileByModelId, profilesReady, selectableModels]);
+    return { model: null, profile: null, unavailable: true };
+  }, [
+    catalog,
+    conversationProfile,
+    daemonProfiles,
+    profilesReady,
+    requireExplicitDaemonProfile,
+    selectableModels,
+  ]);
 
   const manualChoiceUnavailable =
     manualChoice !== null &&
@@ -524,8 +581,31 @@ function EnterpriseChatModelPicker({
 
   const matchedDaemonProfile = useMemo<ProviderProfileRow | null>(() => {
     if (!selectedModel || !profilesReady) return null;
+    if (manualChoice === null && conversationProfile) {
+      return pinnedResolution.profile;
+    }
+    if (
+      manualChoice !== null &&
+      manualChoice.profileId !== undefined &&
+      manualChoice.profileVersion !== undefined
+    ) {
+      const candidates = findMatchingProfilesForModel(daemonProfiles, selectedModel.id);
+      const exactManual = candidates.find(
+        (profile) =>
+          profile.id === manualChoice.profileId && profile.version === manualChoice.profileVersion,
+      );
+      if (exactManual) return exactManual;
+    }
     return profileByModelId.get(selectedModel.id) ?? null;
-  }, [profileByModelId, profilesReady, selectedModel]);
+  }, [
+    conversationProfile,
+    daemonProfiles,
+    manualChoice,
+    pinnedResolution.profile,
+    profileByModelId,
+    profilesReady,
+    selectedModel,
+  ]);
 
   useEffect(() => {
     if (!profilesReady || !selectedModel) {
@@ -851,16 +931,23 @@ function EnterpriseChatModelPicker({
                                 ? "chat-quick-model-item chat-quick-model-item-active"
                                 : "chat-quick-model-item"
                             }
-                            data-testid={`model-combobox-option-${modelOptionSlug(entry.id)}`}
+                            data-testid={`model-combobox-option-${enterpriseOptionSlug(entry.id)}`}
                             title={entry.id}
                             aria-pressed={isCurrent}
                             disabled={!hasCompatibleProfile}
                             onClick={() => {
                               if (!hasCompatibleProfile) return;
+                              const chosenProfile = profileByModelId.get(entry.id);
                               setManualChoice({
                                 id: entry.id,
                                 displayName: label,
                                 lost: false,
+                                ...(chosenProfile
+                                  ? {
+                                      profileId: chosenProfile.id,
+                                      profileVersion: chosenProfile.version,
+                                    }
+                                  : {}),
                               });
                               setFilter("");
                               setOpen(false);
@@ -1471,7 +1558,11 @@ function LocalChatModelPicker({
   }
 
   const [inlineQualifying, setInlineQualifying] = useState(false);
-  const [inlineQualifiedNotice, setInlineQualifiedNotice] = useState<string | null>(null);
+  const [inlineQualifyState, setInlineQualifyState] = useState<{
+    readonly profileId: string;
+    readonly profileVersion: number;
+    readonly kind: "awaiting_read" | "pending" | "rejected" | "error";
+  } | null>(null);
   const recommendedReadyProfile = useMemo(
     () =>
       choices.find(
@@ -1489,6 +1580,29 @@ function LocalChatModelPicker({
         selected.qualification !== "qualified" &&
         selected.qualification !== "ready")),
   );
+  const inlineQualifyMatchesSelected = Boolean(
+    selected &&
+    inlineQualifyState &&
+    selected.id === inlineQualifyState.profileId &&
+    selected.version === inlineQualifyState.profileVersion,
+  );
+  const inlineTargetConfirmedQualified =
+    inlineQualifyMatchesSelected &&
+    !exactSuspended &&
+    exact !== null &&
+    (isProfileDetailQualified(exact) ||
+      selected?.qualification === "qualified" ||
+      selected?.qualification === "ready");
+  const inlineQualifiedNotice =
+    !inlineQualifyMatchesSelected || !inlineQualifyState
+      ? null
+      : inlineQualifyState.kind === "rejected"
+        ? t("m321.chat.modelQualifyRejected")
+        : inlineQualifyState.kind === "error"
+          ? t("m321.chat.modelQualifyError")
+          : inlineTargetConfirmedQualified
+            ? t("m321.chat.modelQualified")
+            : t("m321.chat.modelQualifyPending");
 
   return (
     <div className="chat-models">
@@ -1506,7 +1620,7 @@ function LocalChatModelPicker({
               isDisabled={writeLocked}
               onPress={() => {
                 setChosen(recommendedReadyProfile);
-                setInlineQualifiedNotice(null);
+                setInlineQualifyState(null);
               }}
             >
               {t("m321.chat.modelSwitchRecommended", {
@@ -1519,21 +1633,52 @@ function LocalChatModelPicker({
               className="control-button"
               data-testid="chat-model-qualify-inline"
               isPending={inlineQualifying}
-              isDisabled={inlineQualifying}
+              isDisabled={inlineQualifying || exact === null}
               onPress={() => {
+                if (!exact || inlineQualifying) return;
+                const targetId = exact.id;
+                const targetVersion = exact.version;
                 setInlineQualifying(true);
-                setInlineQualifiedNotice(null);
+                setInlineQualifyState(null);
                 void transport
                   .submitCommand("TestProviderProfile", {
                     command_id: newUuid(),
                     project_id: selected.projectId,
-                    aggregate_id: selected.id,
-                    expected_revision: exact?.version ?? 1,
-                    payload: { profile_id: selected.id },
+                    aggregate_id: targetId,
+                    expected_revision: targetVersion,
+                    payload: { profile_id: targetId },
                   })
-                  .then(() => {
-                    setInlineQualifiedNotice(t("m321.chat.modelQualified"));
+                  .then((receipt) => {
+                    if (receipt.state === "rejected" || receipt.state === "blocked") {
+                      setInlineQualifyState({
+                        profileId: targetId,
+                        profileVersion: targetVersion,
+                        kind: "rejected",
+                      });
+                      return;
+                    }
+                    if (receipt.state === "completed") {
+                      setInlineQualifyState({
+                        profileId: targetId,
+                        profileVersion: targetVersion,
+                        kind: "awaiting_read",
+                      });
+                      refresh();
+                      return;
+                    }
+                    setInlineQualifyState({
+                      profileId: targetId,
+                      profileVersion: targetVersion,
+                      kind: "pending",
+                    });
                     refresh();
+                  })
+                  .catch(() => {
+                    setInlineQualifyState({
+                      profileId: targetId,
+                      profileVersion: targetVersion,
+                      kind: "error",
+                    });
                   })
                   .finally(() => {
                     setInlineQualifying(false);

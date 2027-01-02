@@ -38,6 +38,7 @@ pub mod skills_sync;
 pub mod sse;
 pub mod suite;
 pub mod version;
+pub mod workspace_files;
 
 pub use auth::{
     AuthRuntime, DataWorkspaceScopeStatus, PersistentWorkspaceStatus, WebAuthStatus,
@@ -88,6 +89,12 @@ pub use sse::DEFAULT_SSE_HEARTBEAT_INTERVAL;
 pub use version::{
     PRODUCT_NAME, ProductVersionInfo, UNKNOWN_REVISION, VersionSources, resolve_product_version,
     resolve_product_version_from_env,
+};
+pub use workspace_files::{
+    MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_FILE_NAME_BYTES, MAX_WORKSPACE_FILES_BODY_BYTES,
+    MAX_WORKSPACE_IMPORT_FILES, MAX_WORKSPACE_IMPORT_TOTAL_BYTES, WorkspaceFileEntry,
+    WorkspaceFileUploadItem, WorkspaceFilesImportResponse, WorkspaceFilesListResponse,
+    WorkspaceFilesUploadRequest,
 };
 
 #[cfg(test)]

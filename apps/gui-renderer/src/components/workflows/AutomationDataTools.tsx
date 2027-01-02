@@ -440,7 +440,13 @@ export function AutomationDataTools({
   const stepIdHintId = useId();
   const stepRevInputId = useId();
   const stepRevHintId = useId();
-  const publishing = useRef<{ entry: string; version: number } | null>(null);
+  const publishing = useRef<{
+    entry: string;
+    version: number;
+    initialCatalogVersion: string;
+  } | null>(null);
+  const publishResolvingRef = useRef(false);
+  const [publishResolving, setPublishResolving] = useState(false);
   const [sealedRevisionRef, setSealedRevisionRef] = useState("");
   const [restoredData, setRestoredData] = useState<{ context: string; revision: string } | null>(
     null,
@@ -513,6 +519,8 @@ export function AutomationDataTools({
   const [confirmedRealTargetKey, setConfirmedRealTargetKey] = useState<string | null>(null);
   const [automationEntryId, setAutomationEntryId] = useState("");
   const [catalogVersion, setCatalogVersion] = useState("");
+  const catalogVersionRef = useRef(catalogVersion);
+  catalogVersionRef.current = catalogVersion;
   const [modeKey, setModeKey] = useState("");
   const [automationDraftRef, setAutomationDraftRef] = useState("");
   const [knownDrafts, setKnownDrafts] = useState<readonly KnownAutomationDraft[]>(() =>
@@ -530,6 +538,9 @@ export function AutomationDataTools({
   const evaluationReadSequence = useRef(0);
   const [evaluationView, setEvaluationView] = useState<AutomationEvaluationView | null>(null);
   const [evaluationContext, setEvaluationContext] = useState<EvaluationContext | null>(null);
+  const [passedEvaluationProof, setPassedEvaluationProof] = useState<EvaluationContext | null>(
+    null,
+  );
   const pendingEvalContextRef = useRef<EvaluationContext | null>(null);
   const [evaluationQueryError, setEvaluationQueryError] = useState<string | null>(null);
 
@@ -552,6 +563,7 @@ export function AutomationDataTools({
     setConfirmedRealTargetKey(null);
     setEvaluationView(null);
     setEvaluationContext(null);
+    setPassedEvaluationProof(null);
     setEvaluationQueryError(null);
     setRestoredData(null);
     setRestoreError(null);
@@ -565,6 +577,7 @@ export function AutomationDataTools({
     setCsvPage(0);
     setSourceBindingId("");
     setParentDataRevisionId("");
+    setCorrectionProvenance("gui:csv-editor");
     setDataRevisionId("");
     setCsvRevisionView(null);
     setCsvRevisionReloadBusy(false);
@@ -856,6 +869,8 @@ export function AutomationDataTools({
     dataReady &&
     version &&
     selectedVersion &&
+    readString(version, "automation_version_id") === targetVersionId &&
+    selectedMode?.automation_mode === targetMode &&
     workflowVersionId &&
     workflowDigest &&
     (targetMode === "replay" || targetMode === "supervised")
@@ -1029,14 +1044,12 @@ export function AutomationDataTools({
     evalDraftEvaluationStatus === "succeeded" ||
     evalDraftEvaluationStatus === "completed";
   const localEvaluationPassed =
-    evaluationView !== null &&
-    evaluationContext !== null &&
-    evaluationContext.projectId === projectId &&
-    evaluationContext.draftId === evalId &&
-    evaluationContext.draftRevision === evalRevision &&
-    (evaluationView.state.toLowerCase() === "passed" ||
-      evaluationView.state.toLowerCase() === "succeeded" ||
-      evaluationView.state.toLowerCase() === "completed");
+    passedEvaluationProof !== null &&
+    passedEvaluationProof.projectId === projectId &&
+    passedEvaluationProof.draftId === evalId &&
+    passedEvaluationProof.draftRevision === evalRevision &&
+    passedEvaluationProof.target === evalTarget &&
+    (passedEvaluationProof.dataRevisionId ?? "") === dataRevisionId.trim();
   const hasPassedEvaluation = draftProjectionEvaluationPassed || localEvaluationPassed;
   const publishMissingPrerequisites: string[] = [];
   if (evalDraft && !isDraftTerminal) {
@@ -1103,9 +1116,12 @@ export function AutomationDataTools({
       });
       setKnownDrafts(updated);
     } else if (operation === "PublishAutomationVersion" && publishing.current) {
-      setCatalogVersion(`${publishing.current.entry}@${String(publishing.current.version)}`);
-      setAutomationVersionId("");
-      setModeKey("");
+      if (catalogVersionRef.current === publishing.current.initialCatalogVersion) {
+        setCatalogVersion(`${publishing.current.entry}@${String(publishing.current.version)}`);
+        setAutomationVersionId("");
+        setModeKey("");
+      }
+      publishing.current = null;
     } else if (operation === "ImportAutomationData") {
       const drId = receipt.result_ref?.startsWith("automation-data:")
         ? receipt.result_ref.slice("automation-data:".length).trim()
@@ -1164,10 +1180,15 @@ export function AutomationDataTools({
         ? receipt.result_ref.slice("automation-evaluation:".length).trim()
         : "";
       const capturedContext = pendingEvalContextRef.current;
-      if (evaluationId) {
-        const sequence = ++evaluationReadSequence.current;
-        setEvaluationView(null);
-        setEvaluationContext(null);
+      const sequence = ++evaluationReadSequence.current;
+      setEvaluationView(null);
+      setEvaluationContext(null);
+      setPassedEvaluationProof(null);
+      if (!evaluationId) {
+        setEvaluationQueryError(
+          t("ui.components.workflows.AutomationDataTools.reference_evaluation_absente"),
+        );
+      } else {
         setEvaluationQueryError(null);
         void transport
           .executeQuery("GetAutomationEvaluation", {
@@ -1176,8 +1197,47 @@ export function AutomationDataTools({
           })
           .then((resp) => {
             if (sequence !== evaluationReadSequence.current) return;
-            setEvaluationView(decodeAutomationEvaluationView(resp.result));
+            const rawRec = asRecord(resp.result);
+            const decoded = decodeAutomationEvaluationView(resp.result);
+            const respProjectId = readOptionalString(rawRec, "project_id");
+            const respDraftId = readOptionalString(rawRec, "draft_id");
+            const respDraftRevision =
+              typeof rawRec.draft_revision === "number" ? rawRec.draft_revision : null;
+            const targetMatches =
+              capturedContext !== null && decoded.targetCategory === capturedContext.target;
+            const dataRevisionMatches =
+              capturedContext !== null &&
+              (capturedContext.dataRevisionId === null ||
+                decoded.dataRevisionId === capturedContext.dataRevisionId);
+            const scopeMatches =
+              capturedContext !== null &&
+              decoded.evaluationId === evaluationId &&
+              targetMatches &&
+              dataRevisionMatches &&
+              (respProjectId === null || respProjectId === capturedContext.projectId) &&
+              (respDraftId === null || respDraftId === capturedContext.draftId) &&
+              (respDraftRevision === null || respDraftRevision === capturedContext.draftRevision);
+            if (!scopeMatches) {
+              setEvaluationView(null);
+              setEvaluationContext(null);
+              setPassedEvaluationProof(null);
+              setEvaluationQueryError(
+                t("ui.components.workflows.AutomationDataTools.evaluation_relue_incoherente"),
+              );
+              return;
+            }
+            setEvaluationView(decoded);
             setEvaluationContext(capturedContext);
+            const normalizedState = decoded.state.toLowerCase();
+            if (
+              normalizedState === "passed" ||
+              normalizedState === "succeeded" ||
+              normalizedState === "completed"
+            ) {
+              setPassedEvaluationProof(capturedContext);
+            } else {
+              setPassedEvaluationProof(null);
+            }
           })
           .catch((err: unknown) => {
             if (sequence !== evaluationReadSequence.current) return;
@@ -1504,6 +1564,7 @@ export function AutomationDataTools({
   );
   const commandBusy =
     restoreBusy ||
+    publishResolving ||
     cmd.state.kind === "submitting" ||
     cmd.state.kind === "outcome_unknown" ||
     cmd.state.kind === "stale_lineage" ||
@@ -1640,70 +1701,80 @@ export function AutomationDataTools({
 
   // AUI-1146 : délègue la résolution de la dernière version publiée au service avant publication
   const handlePublishVersion = useCallback(async () => {
-    if (!projectId || !evalId || !evalRevision || !canPublishDraft) return;
+    if (publishResolvingRef.current || !projectId || !evalId || !evalRevision || !canPublishDraft) {
+      return;
+    }
+    publishResolvingRef.current = true;
+    setPublishResolving(true);
     setPublishVersionWarning(null);
-    const entry = readString(evalDraft ?? {}, "entry_id");
-    let previousVersion = Math.max(
-      0,
-      ...catalog
-        .filter((row) => row.id === entry && row.status !== "draft")
-        .map((row) => row.version),
-    );
-    if (entry) {
-      let cursor: string | null = null;
-      let pages = 0;
-      let resolutionTruncated = false;
-      try {
-        while (pages < MAX_CATALOG_PAGES) {
-          const response = await transport.executeQuery("SearchAutomations", {
-            project_id: projectId,
-            payload: cursor ? { query: entry, opaque_cursor: cursor } : { query: entry },
-          });
-          const page = decodeAutomationsPage(response.result);
-          for (const row of page.items) {
-            if (row.id === entry && row.status !== "draft" && row.version > previousVersion) {
-              previousVersion = row.version;
+    const initialCatalogVersion = catalogVersionRef.current;
+    try {
+      const entry = readString(evalDraft ?? {}, "entry_id");
+      let previousVersion = Math.max(
+        0,
+        ...catalog
+          .filter((row) => row.id === entry && row.status !== "draft")
+          .map((row) => row.version),
+      );
+      if (entry) {
+        let cursor: string | null = null;
+        let pages = 0;
+        let resolutionTruncated = false;
+        try {
+          while (pages < MAX_CATALOG_PAGES) {
+            const response = await transport.executeQuery("SearchAutomations", {
+              project_id: projectId,
+              payload: cursor ? { query: entry, opaque_cursor: cursor } : { query: entry },
+            });
+            const page = decodeAutomationsPage(response.result);
+            for (const row of page.items) {
+              if (row.id === entry && row.status !== "draft" && row.version > previousVersion) {
+                previousVersion = row.version;
+              }
             }
+            pages += 1;
+            if (!page.nextCursor) {
+              cursor = null;
+              break;
+            }
+            if (page.nextCursor === cursor) {
+              resolutionTruncated = true;
+              break;
+            }
+            cursor = page.nextCursor;
           }
-          pages += 1;
-          if (!page.nextCursor) {
-            cursor = null;
-            break;
-          }
-          if (page.nextCursor === cursor) {
+          if (cursor !== null) {
             resolutionTruncated = true;
-            break;
           }
-          cursor = page.nextCursor;
+        } catch {
+          if (catalogLoad.state === "ready" && catalogLoad.truncated) {
+            setPublishVersionWarning(
+              t("ui.components.workflows.AutomationDataTools.impossible_de_confirmer_la_d_67e295"),
+            );
+            return;
+          }
         }
-        if (cursor !== null) {
-          resolutionTruncated = true;
-        }
-      } catch {
-        if (catalogLoad.state === "ready" && catalogLoad.truncated) {
+        if (resolutionTruncated) {
           setPublishVersionWarning(
-            t("ui.components.workflows.AutomationDataTools.impossible_de_confirmer_la_d_67e295"),
+            t("ui.components.workflows.AutomationDataTools.resolution_de_la_derniere_ve_31e362", {
+              p0: entry,
+              p1: String(MAX_CATALOG_PAGES),
+            }),
           );
           return;
         }
       }
-      if (resolutionTruncated) {
-        setPublishVersionWarning(
-          t("ui.components.workflows.AutomationDataTools.resolution_de_la_derniere_ve_31e362", {
-            p0: entry,
-            p1: String(MAX_CATALOG_PAGES),
-          }),
-        );
-        return;
-      }
+      publishing.current = { entry, version: previousVersion + 1, initialCatalogVersion };
+      await cmd.submit("PublishAutomationVersion", {
+        projectId,
+        aggregateId: evalId,
+        expectedRevision: evalRevision,
+        payload: { expected_previous_version: previousVersion },
+      });
+    } finally {
+      publishResolvingRef.current = false;
+      setPublishResolving(false);
     }
-    publishing.current = { entry, version: previousVersion + 1 };
-    void cmd.submit("PublishAutomationVersion", {
-      projectId,
-      aggregateId: evalId,
-      expectedRevision: evalRevision,
-      payload: { expected_previous_version: previousVersion },
-    });
   }, [
     canPublishDraft,
     catalog,
@@ -1990,8 +2061,6 @@ export function AutomationDataTools({
                 setCsvRevisionQueryError(null);
                 setValidatedData(null);
                 setImportedOrigin(null);
-                setSourceBindingId("");
-                setParentDataRevisionId("");
                 setRestoredData(null);
                 setRestoreError(null);
                 setLocalFileLoadState({ kind: "reading", fileName: file.name });
@@ -2011,6 +2080,7 @@ export function AutomationDataTools({
                     setLastRemovedRow(null);
                     setSourceBindingId("");
                     setParentDataRevisionId("");
+                    setCorrectionProvenance("gui:csv-editor");
                     // AUI-1194 : le nouveau fichier invalide l'ancienne révision active
                     setDataRevisionId("");
                     setCsvRevisionView(null);
@@ -2327,11 +2397,13 @@ export function AutomationDataTools({
             {totalCsvRows > CSV_GRID_PAGE_SIZE ? (
               <div className="csv-grid-pagination space-mt-2" data-testid="csv-grid-pagination">
                 <span className="space-muted">
-                  {t("ui.components.workflows.AutomationDataTools.lignes_41c702")}{" "}
-                  {String(pageRowStart + 1)}–
-                  {String(Math.min(pageRowStart + CSV_GRID_PAGE_SIZE, totalCsvRows))} sur{" "}
-                  {formatLocalizedNumber(totalCsvRows)} (page {String(clampedCsvPage + 1)}/
-                  {String(totalCsvPages)})
+                  {t("ui.components.workflows.AutomationDataTools.pagination_lignes_csv", {
+                    p0: String(pageRowStart + 1),
+                    p1: String(Math.min(pageRowStart + CSV_GRID_PAGE_SIZE, totalCsvRows)),
+                    p2: formatLocalizedNumber(totalCsvRows),
+                    p3: String(clampedCsvPage + 1),
+                    p4: String(totalCsvPages),
+                  })}
                 </span>
                 <div className="space-actions">
                   <Button
@@ -2769,6 +2841,7 @@ export function AutomationDataTools({
         />
         <label className="space-field">
           <span>{t("ui.components.workflows.AutomationDataTools.cible_d_evaluation_d8a468")}</span>
+          {/* ovpt-front-guard-allow: GUARD-RAW-HTML pre-existing evaluation target select targeted by AutomationDataTools tests */}
           <select
             className="control-input"
             value={evalTarget}
@@ -2777,6 +2850,7 @@ export function AutomationDataTools({
               if (v === "fixture" || v === "test_service" || v === "live") {
                 setEvalTarget(v);
                 setConfirmedRealTargetKey(null);
+                setEvaluationQueryError(null);
               }
             }}
             data-testid="automation-data-tools-select-item-l2635"
@@ -2962,6 +3036,11 @@ export function AutomationDataTools({
           onPress={() => {
             if (!projectId || !canEvaluateDraft) return;
             const confirmedNow = isRealEvalTarget ? confirmRealTarget : false;
+            ++evaluationReadSequence.current;
+            setEvaluationView(null);
+            setEvaluationContext(null);
+            setEvaluationQueryError(null);
+            setPassedEvaluationProof(null);
             pendingEvalContextRef.current = {
               projectId,
               draftId: evalId,

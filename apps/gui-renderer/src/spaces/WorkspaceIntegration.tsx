@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import { workflowStateLabel } from "../components/workflows/workflowGraphModel";
@@ -89,9 +89,82 @@ function decodePolicyVersion(value: unknown): string | null {
   return policy ? readOptionalString(policy, "policy_version") : null;
 }
 
-function decodeRunMissionId(value: unknown): string | null {
+const INTEGRATION_CANDIDATE_PREFIX = "integration-candidate:";
+
+type ManualRunDetails = {
+  readonly runId: string | null;
+  readonly missionId: string | null;
+  readonly state: string | null;
+  readonly purpose: string | null;
+};
+
+function decodeManualRun(value: unknown): ManualRunDetails | null {
   const rec = asOptionalRecord(value);
-  return rec ? readOptionalString(rec, "mission_id") : null;
+  if (!rec) return null;
+  return {
+    runId: readOptionalString(rec, "run_id"),
+    missionId: readOptionalString(rec, "mission_id"),
+    state: readOptionalString(rec, "state"),
+    purpose: readOptionalString(rec, "purpose"),
+  };
+}
+
+function isEligibleIntegrationRun(
+  state: string | null,
+  purpose: string | null,
+  missionState: string | null | undefined,
+): boolean {
+  if (state !== null && state !== "running") return false;
+  if (purpose !== null && purpose !== "operational") return false;
+  if (missionState != null && missionState !== "active") return false;
+  return true;
+}
+
+function extractIntegrationCandidateId(receipt: {
+  readonly result_ref?: string | null;
+  readonly aggregate_id: string;
+}): string | null {
+  if (typeof receipt.result_ref === "string") {
+    const trimmedRef = receipt.result_ref.trim();
+    if (trimmedRef.startsWith(INTEGRATION_CANDIDATE_PREFIX)) {
+      const extracted = trimmedRef.slice(INTEGRATION_CANDIDATE_PREFIX.length).trim();
+      return extracted.length > 0 ? extracted : null;
+    }
+  }
+  const fallback = receipt.aggregate_id.trim();
+  return fallback.length > 0 ? fallback : null;
+}
+
+async function resolveWorktreeRevision(
+  transport: TransportAdapter,
+  projectId: string,
+  repoId: string,
+  worktreeId: string,
+  knownRevision: number | null | undefined,
+): Promise<number | null> {
+  if (typeof knownRevision === "number" && Number.isFinite(knownRevision)) {
+    return knownRevision;
+  }
+  try {
+    const response = await transport.executeQuery("GetWorktree", {
+      project_id: projectId,
+      payload: { worktree_id: worktreeId, repo_id: repoId },
+    });
+    const rec = asOptionalRecord(response.result);
+    const id = rec ? readOptionalString(rec, "worktree_id") : null;
+    const rev = rec ? readOptionalNumber(rec, "revision") : null;
+    const state = rec ? readOptionalString(rec, "state") : null;
+    if (
+      rev !== null &&
+      (id === null || id === worktreeId) &&
+      (state === null || state !== "retired")
+    ) {
+      return rev;
+    }
+    return knownRevision === undefined ? 1 : null;
+  } catch {
+    return knownRevision === undefined ? 1 : null;
+  }
 }
 
 // AUI-3420 : valider longueur et alphabet hexadécimal selon GitObjectId (40 pour SHA-1, 64 pour SHA-256).
@@ -106,6 +179,7 @@ export function WorkspaceIntegration({
   activeProject,
   activeRepoId,
   source,
+  sourceRevision,
   worktrees,
   attempt,
   defaultBranch,
@@ -116,6 +190,7 @@ export function WorkspaceIntegration({
   activeProject: string;
   activeRepoId: string;
   source: WorktreeRow;
+  sourceRevision?: number | null;
   worktrees: readonly WorktreeRow[];
   attempt: number;
   defaultBranch: string | null;
@@ -152,11 +227,7 @@ export function WorkspaceIntegration({
   const runs = (runsRead.state === "ready" ? runsRead.data : (runsRead.previousData ?? [])).filter(
     (run) => {
       const mission = missions.find((item) => item.id === run.missionId);
-      return (
-        run.state === "running" &&
-        (run.purpose === null || run.purpose === "operational") &&
-        (mission?.state == null || mission.state === "active")
-      );
+      return isEligibleIntegrationRun(run.state, run.purpose, mission?.state);
     },
   );
   const observedPolicy = policyRead.state === "ready" ? policyRead.data : policyRead.previousData;
@@ -178,20 +249,27 @@ export function WorkspaceIntegration({
   } | null>(null);
   const [retireAfterPublish, setRetireAfterPublish] = useState(false);
   const [oneClickBusy, setOneClickBusy] = useState(false);
+  const [retireAfterError, setRetireAfterError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const isMounted = () => mountedRef.current;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const submitted = useRef<{ target: string; selection: string } | null>(null);
   const command = useSpaceCommand(transport, (operation, receipt) => {
-    if (operation === "PrepareIntegration" && submitted.current) {
-      const candidatePrefix = "integration-candidate:";
-      const candidateId =
-        receipt.result_ref && receipt.result_ref.startsWith(candidatePrefix)
-          ? receipt.result_ref.slice(candidatePrefix.length)
-          : receipt.aggregate_id;
-      setPrepared({
-        id: candidateId,
-        revision: receipt.new_revision,
-        ...submitted.current,
-      });
-      onPrepared(candidateId);
+    if (operation === "PrepareIntegration" && receipt.state === "completed" && submitted.current) {
+      const candidateId = extractIntegrationCandidateId(receipt);
+      if (candidateId) {
+        setPrepared({
+          id: candidateId,
+          revision: receipt.new_revision,
+          ...submitted.current,
+        });
+        onPrepared(candidateId);
+      }
     }
     if (operation === "PublishIntegration") setPrepared(null);
     onChange();
@@ -244,11 +322,23 @@ export function WorkspaceIntegration({
     transport,
     "GetRun",
     manualRunRequest,
-    decodeRunMissionId,
+    decodeManualRun,
     effectiveAttempt,
   );
-  const resolvedRunMissionId =
+  const manualRunPending = Boolean(manualRunRequest && manualRunRead.state === "loading");
+  const manualRunData =
     manualRunRequest && manualRunRead.state === "ready" ? manualRunRead.data : null;
+  const manualRunMismatch = Boolean(manualRunData?.runId && manualRunData.runId !== runId);
+  const manualRunMission = manualRunData?.missionId
+    ? missions.find((item) => item.id === manualRunData.missionId)
+    : undefined;
+  const manualRunIneligible = Boolean(
+    manualRunData &&
+    !manualRunMismatch &&
+    !isEligibleIntegrationRun(manualRunData.state, manualRunData.purpose, manualRunMission?.state),
+  );
+  const resolvedRunMissionId =
+    manualRunData && !manualRunMismatch && !manualRunIneligible ? manualRunData.missionId : null;
   const trimmedManualMissionId = manualMissionId.trim();
   const missionId =
     selectedRun?.missionId ??
@@ -272,6 +362,9 @@ export function WorkspaceIntegration({
   const canPrepare = Boolean(
     !readOnlySession &&
     !commandBlocked &&
+    !manualRunPending &&
+    !manualRunMismatch &&
+    !manualRunIneligible &&
     targetRef &&
     source.headOid &&
     hexValid &&
@@ -315,6 +408,9 @@ export function WorkspaceIntegration({
   }
   if (!isValidUuid(runId))
     missingRequirements.push(t("ui.spaces.WorkspaceIntegration.execution_active_uuid_7cd529"));
+  if (manualRunPending) missingRequirements.push(t("m323.workspaces.integrationRunResolving"));
+  if (manualRunMismatch) missingRequirements.push(t("m323.workspaces.integrationRunMismatch"));
+  if (manualRunIneligible) missingRequirements.push(t("m323.workspaces.integrationRunIneligible"));
   if (!missionId)
     missingRequirements.push(t("ui.spaces.WorkspaceIntegration.mission_associee_e232b6"));
   if (!policyVersion) missingRequirements.push("version de politique");
@@ -465,7 +561,8 @@ export function WorkspaceIntegration({
             />
             {hexInvalid ? (
               <span className="space-error-box" role="alert" data-testid="integration-oid-error">
-                Empreinte {expectedOidFormat.toUpperCase()}{" "}
+                {t("ui.spaces.terminals.BackupsPanel.empreinte_82d723")}{" "}
+                {expectedOidFormat.toUpperCase()}{" "}
                 {t("ui.spaces.WorkspaceIntegration.invalide_53a4b4")} {String(expectedOidLength)}{" "}
                 {t("ui.spaces.WorkspaceIntegration.caracteres_hexadecimaux_0_9__3cbc1a")}{" "}
               </span>
@@ -493,6 +590,17 @@ export function WorkspaceIntegration({
             data-testid="workspace-integration-alert-recherche-de-la-mission-asso"
           >
             {t("ui.spaces.WorkspaceIntegration.recherche_de_la_mission_asso_b120c3")}{" "}
+          </p>
+        ) : null}
+        {!selectedRun && (manualRunMismatch || manualRunIneligible) ? (
+          <p
+            className="space-error-box"
+            role="alert"
+            data-testid="workspace-integration-manual-run-alert"
+          >
+            {manualRunMismatch
+              ? t("m323.workspaces.integrationRunMismatch")
+              : t("m323.workspaces.integrationRunIneligible")}
           </p>
         ) : null}
         {!selectedRun && resolvedRunMissionId ? (
@@ -582,7 +690,8 @@ export function WorkspaceIntegration({
               />
               {hexInvalid ? (
                 <span className="space-error-box" role="alert" data-testid="integration-oid-error">
-                  Empreinte {expectedOidFormat.toUpperCase()}{" "}
+                  {t("ui.spaces.terminals.BackupsPanel.empreinte_82d723")}{" "}
+                  {expectedOidFormat.toUpperCase()}{" "}
                   {t("ui.spaces.WorkspaceIntegration.invalide_53a4b4")} {String(expectedOidLength)}{" "}
                   {t("ui.spaces.WorkspaceIntegration.caracteres_hexadecimaux_0_9__3cbc1a")}{" "}
                 </span>
@@ -615,6 +724,7 @@ export function WorkspaceIntegration({
           onPress={() => {
             if (!source.headOid || !missionId || !canPrepare || oneClickBusy) return;
             setOneClickBusy(true);
+            setRetireAfterError(null);
             submitted.current = { target: targetRef, selection };
             void (async () => {
               try {
@@ -635,28 +745,48 @@ export function WorkspaceIntegration({
                     required_validation_ids: [],
                   },
                 });
-                if (!prepReceipt || prepReceipt.state !== "completed") return;
-                const candidatePrefix = "integration-candidate:";
-                const candidateId =
-                  prepReceipt.result_ref && prepReceipt.result_ref.startsWith(candidatePrefix)
-                    ? prepReceipt.result_ref.slice(candidatePrefix.length)
-                    : prepReceipt.aggregate_id;
+                if (!isMounted() || !prepReceipt || prepReceipt.state !== "completed") return;
+                const candidateId = extractIntegrationCandidateId(prepReceipt);
+                if (!candidateId) return;
                 const pubReceipt = await command.submitReceipt("PublishIntegration", {
                   projectId: activeProject,
                   aggregateId: candidateId,
                   expectedRevision: prepReceipt.new_revision,
                   payload: { target_ref: targetRef },
                 });
-                if (pubReceipt && retireAfterPublish && source.worktreeId) {
-                  await command.submitReceipt("RetireWorktree", {
+                if (
+                  isMounted() &&
+                  pubReceipt &&
+                  pubReceipt.state === "completed" &&
+                  retireAfterPublish &&
+                  source.worktreeId
+                ) {
+                  const resolvedRevision = await resolveWorktreeRevision(
+                    transport,
+                    activeProject,
+                    activeRepoId,
+                    source.worktreeId,
+                    sourceRevision,
+                  );
+                  if (!isMounted()) return;
+                  if (resolvedRevision === null) {
+                    setRetireAfterError(t("m323.workspaces.integrationRetireAfterFailed"));
+                    return;
+                  }
+                  const retireReceipt = await command.submitReceipt("RetireWorktree", {
                     projectId: activeProject,
                     aggregateId: source.worktreeId,
-                    expectedRevision: 1,
+                    expectedRevision: resolvedRevision,
                     payload: { worktree_id: source.worktreeId, reason: "Retired after publish" },
                   });
+                  if (isMounted() && (!retireReceipt || retireReceipt.state !== "completed")) {
+                    setRetireAfterError(t("m323.workspaces.integrationRetireAfterFailed"));
+                  }
                 }
               } finally {
-                setOneClickBusy(false);
+                if (isMounted()) {
+                  setOneClickBusy(false);
+                }
               }
             })();
           }}
@@ -714,6 +844,15 @@ export function WorkspaceIntegration({
         <p className="catalog-caption">
           {t("ui.spaces.WorkspaceIntegration.prerequis_manquants_14dfcd")}{" "}
           {missingRequirements.join(", ")}.
+        </p>
+      ) : null}
+      {retireAfterError ? (
+        <p
+          className="space-error-box"
+          role="alert"
+          data-testid="workspace-integration-retire-after-error"
+        >
+          {retireAfterError}
         </p>
       ) : null}
       <CommandFeedbackBox

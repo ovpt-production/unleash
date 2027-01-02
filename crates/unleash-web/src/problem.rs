@@ -119,6 +119,7 @@ pub const fn http_status_title(status: StatusCode) -> &'static str {
         502 => "Bad Gateway",
         503 => "Service Unavailable",
         504 => "Gateway Timeout",
+        507 => "Insufficient Storage",
         s if s >= 400 && s < 500 => "Client Error",
         _ => "Internal Server Error",
     }
@@ -144,6 +145,7 @@ pub const fn default_error_code_for_status(status: StatusCode) -> &'static str {
         502 => "BAD_GATEWAY",
         503 => "SERVICE_UNAVAILABLE",
         504 => "GATEWAY_TIMEOUT",
+        507 => "INSUFFICIENT_STORAGE",
         s if s >= 500 && s < 600 => "INTERNAL_ERROR",
         _ => "CLIENT_ERROR",
     }
@@ -169,6 +171,7 @@ pub const fn safe_fallback_detail_for_status(status: StatusCode) -> &'static str
         502 => "Le service backend a rencontré une erreur interne.",
         503 => "Service temporairement indisponible.",
         504 => "Délai d'attente dépassé ; réconciliation requise avant toute réémission.",
+        507 => "Quota de stockage de l'espace de travail dépassé.",
         _ => "Erreur interne du serveur.",
     }
 }

@@ -1726,6 +1726,10 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
         return { added: [], nextCursor: null, verified: true };
       }
       const seenIds = new Set<string>(seedIds);
+      const seenCursors = new Set<string>();
+      if (startCursor !== null) {
+        seenCursors.add(startCursor);
+      }
       const added: DynamicModelEntry[] = [];
       let currentCursor = startCursor;
       let pagesFetched = 0;
@@ -1762,10 +1766,16 @@ function EnterpriseManagedModelsView({ transport }: { transport: TransportAdapte
               is_default: false,
             });
           }
-          currentCursor = page.next;
-          if (currentCursor === null) {
+          const nextCursor = page.next;
+          if (nextCursor === null) {
+            currentCursor = null;
             break;
           }
+          if (nextCursor === currentCursor || seenCursors.has(nextCursor)) {
+            return { added, nextCursor: null, verified: false };
+          }
+          seenCursors.add(nextCursor);
+          currentCursor = nextCursor;
         }
         return { added, nextCursor: currentCursor, verified: true };
       } catch {
@@ -2703,7 +2713,9 @@ function ScopedProfiles({
     setUrlProfileLookup({ id: urlProfileId, status: "searching" });
     void (async () => {
       let pagesChecked = 0;
-      while (nextCursor !== null && pagesChecked < 20) {
+      const seenCursors = new Set<string>();
+      while (nextCursor !== null && !seenCursors.has(nextCursor) && pagesChecked < 20) {
+        seenCursors.add(nextCursor);
         try {
           const res = await transport.executeQuery("ListProviderProfiles", {
             project_id: scope,
@@ -3546,7 +3558,9 @@ function ScopedProfiles({
                 {t("ui.components.ProviderProfilesPanel.premiere_page_809f48")}{" "}
               </Button>
             ) : null}
-            {profiles.state === "ready" && profiles.data.next !== null ? (
+            {profiles.state === "ready" &&
+            profiles.data.next !== null &&
+            profiles.data.next !== cursor ? (
               <Button
                 className="control-button"
                 onPress={() => {

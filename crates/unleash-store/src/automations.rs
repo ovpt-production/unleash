@@ -3140,7 +3140,7 @@ fn import_automation_data_tx(
             },
         )?;
     }
-    require_live_object_tx(tx, content_hash)?;
+    ensure_import_ready_tx(tx, req, content_hash, receipt_agg)?;
     let receipt = record_event_and_receipt(
         tx,
         cfg,
@@ -4426,4 +4426,32 @@ impl UnleashStore {
         }
         outcome
     }
+}
+
+fn ensure_import_ready_tx(
+    tx: &Transaction<'_>,
+    req: &ImportAutomationDataRequest,
+    content_hash: Sha256Digest,
+    receipt_agg: Option<Uuid>,
+) -> Result<(), StoreError> {
+    let agg_uuid = aggregate_uuid(&receipt_agg_key(req, receipt_agg));
+    let existing_rev: Option<i64> = tx.query_row(
+        "SELECT MAX(aggregate_revision) FROM events
+         WHERE aggregate_type = ?1 AND aggregate_id = ?2",
+        params![
+            AggregateKind::AutomationDataRevision.as_str(),
+            agg_uuid.to_string(),
+        ],
+        |r| r.get(0),
+    )?;
+    if let Some(cur_rev) = existing_rev
+        && cur_rev > 0
+    {
+        return Err(StoreError::RevisionConflict {
+            current_revision: Revision::new(u64::try_from(cur_rev).unwrap_or(1)),
+            expected_revision: Revision::INITIAL,
+            command_id: Some(req.command_id),
+        });
+    }
+    require_live_object_tx(tx, content_hash)
 }

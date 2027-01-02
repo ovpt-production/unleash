@@ -207,12 +207,30 @@ export function WorkflowsSpace({
     readonly projectId: string;
   } | null>(null);
   const [pendingSubViewChange, setPendingSubViewChange] = useState<WorkflowView | null>(null);
+  const [pendingRestorePreservedDraft, setPendingRestorePreservedDraft] = useState<{
+    readonly projectKey: string;
+    readonly snapshot: LocalDraftSnapshot;
+  } | null>(null);
   const projectKey = selectedProjectId ?? "__none__";
   const currentProjectSnapshot = draftSnapshotsByProject.get(projectKey) ?? null;
   const currentPreservedDraft = preservedLocalDrafts.get(projectKey) ?? null;
+  const lastDraftsUrlRef = useRef<string | null>(
+    typeof window !== "undefined" && parseWorkflowViewFromLocation() === "drafts"
+      ? `${window.location.pathname}${window.location.search}`
+      : null,
+  );
+  const pendingPopRestoreUrlRef = useRef<string | null>(null);
+
+  const captureDraftsUrl = useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (parseWorkflowViewFromLocation() === "drafts") {
+      lastDraftsUrlRef.current = `${window.location.pathname}${window.location.search}`;
+    }
+  }, []);
 
   const handleLocalSnapshotChange = useCallback(
     (snapshot: LocalDraftSnapshot) => {
+      captureDraftsUrl();
       setDraftSnapshotsByProject((prev) => {
         const existing = prev.get(projectKey);
         if (
@@ -235,13 +253,23 @@ export function WorkflowsSpace({
         return next;
       });
     },
-    [projectKey],
+    [captureDraftsUrl, projectKey],
   );
 
   const subViewRef = useRef<WorkflowView>(subView);
   subViewRef.current = subView;
   const currentProjectDirtyRef = useRef<boolean>(currentProjectSnapshot?.dirty === true);
   currentProjectDirtyRef.current = currentProjectSnapshot?.dirty === true;
+  const currentDraftStageRef = useRef<LocalDraftSnapshot["stage"] | null>(
+    currentProjectSnapshot?.stage ?? null,
+  );
+  currentDraftStageRef.current = currentProjectSnapshot?.stage ?? null;
+
+  useEffect(() => {
+    if (subView === "drafts" && pendingSubViewChange === null) {
+      captureDraftsUrl();
+    }
+  }, [captureDraftsUrl, currentProjectSnapshot, pendingSubViewChange, subView]);
 
   const navigateSubView = useCallback(
     (next: WorkflowView, options?: { readonly skipDirtyPrompt?: boolean }) => {
@@ -272,15 +300,19 @@ export function WorkflowsSpace({
         fromLocation !== "drafts"
       ) {
         try {
-          const restoredPath = resolveWorkflowPathname(window.location.pathname, "drafts");
-          const params = new URLSearchParams(window.location.search);
-          params.set("tab", "drafts");
-          const search = params.toString();
-          window.history.replaceState(
-            window.history.state,
-            "",
-            `${restoredPath}${search ? `?${search}` : ""}`,
-          );
+          let restoredUrl = lastDraftsUrlRef.current;
+          if (!restoredUrl) {
+            const restoredPath = resolveWorkflowPathname(window.location.pathname, "drafts");
+            const params = new URLSearchParams(window.location.search);
+            params.set("tab", "drafts");
+            if (currentDraftStageRef.current && currentDraftStageRef.current !== "goal") {
+              params.set("draftStage", currentDraftStageRef.current);
+            }
+            const search = params.toString();
+            restoredUrl = `${restoredPath}${search ? `?${search}` : ""}`;
+          }
+          pendingPopRestoreUrlRef.current = restoredUrl;
+          window.history.replaceState(window.history.state, "", restoredUrl);
         } catch {
           // Ignore les environnements sans History API
         }
@@ -347,6 +379,35 @@ export function WorkflowsSpace({
   const handleRestoredSnapshotConsumed = useCallback((nonce: number) => {
     setRestoredSnapshot((prev) => (prev?.nonce === nonce ? null : prev));
   }, []);
+
+  const applyRestorePreservedDraft = useCallback(
+    (
+      targetProjectKey: string,
+      snapshotToRestore: LocalDraftSnapshot,
+      preserveCurrent?: LocalDraftSnapshot | null,
+    ) => {
+      setPreservedLocalDrafts((prev) => {
+        const next = new Map(prev);
+        if (preserveCurrent) {
+          next.set(targetProjectKey, preserveCurrent);
+        } else {
+          next.delete(targetProjectKey);
+        }
+        return next;
+      });
+      setDraftSnapshotsByProject((prev) => {
+        const next = new Map(prev);
+        next.set(targetProjectKey, snapshotToRestore);
+        return next;
+      });
+      setRestoredSnapshot({
+        projectId: targetProjectKey,
+        snapshot: snapshotToRestore,
+        nonce: Date.now(),
+      });
+    },
+    [],
+  );
 
   const applyOpenCreatedDraft = useCallback(
     (
@@ -787,6 +848,7 @@ export function WorkflowsSpace({
         testId="workflow-subview-leave-confirm"
         onConfirm={() => {
           const target = pendingSubViewChange;
+          pendingPopRestoreUrlRef.current = null;
           setPendingSubViewChange(null);
           if (target) {
             pushWorkflowTabHistory(target);
@@ -794,6 +856,15 @@ export function WorkflowsSpace({
           }
         }}
         onCancel={() => {
+          const restoredUrl = pendingPopRestoreUrlRef.current;
+          pendingPopRestoreUrlRef.current = null;
+          if (restoredUrl && typeof window !== "undefined") {
+            try {
+              window.history.replaceState(window.history.state, "", restoredUrl);
+            } catch {
+              // Ignore les environnements sans History API
+            }
+          }
           setPendingSubViewChange(null);
         }}
       />
@@ -813,21 +884,14 @@ export function WorkflowsSpace({
             className="control-button"
             onPress={() => {
               const snapshotToRestore = currentPreservedDraft;
-              setPreservedLocalDrafts((prev) => {
-                const next = new Map(prev);
-                next.delete(projectKey);
-                return next;
-              });
-              setDraftSnapshotsByProject((prev) => {
-                const next = new Map(prev);
-                next.set(projectKey, snapshotToRestore);
-                return next;
-              });
-              setRestoredSnapshot({
-                projectId: projectKey,
-                snapshot: snapshotToRestore,
-                nonce: Date.now(),
-              });
+              if (currentProjectSnapshot?.dirty === true) {
+                setPendingRestorePreservedDraft({
+                  projectKey,
+                  snapshot: snapshotToRestore,
+                });
+                return;
+              }
+              applyRestorePreservedDraft(projectKey, snapshotToRestore);
             }}
             data-testid="workflows-btn-revenir-au-brouillon-local-p"
           >
@@ -848,6 +912,36 @@ export function WorkflowsSpace({
           </Button>
         </div>
       ) : null}
+
+      <InlineConfirmDialog
+        open={pendingRestorePreservedDraft !== null}
+        title={t("ui.spaces.WorkflowsSpace.un_brouillon_local_contient__dd207e")}
+        description={
+          pendingRestorePreservedDraft
+            ? t("ui.spaces.WorkflowsSpace.ouvrir_p0_remplacera_l_edite_6b8231", {
+                p0: pendingRestorePreservedDraft.snapshot.workflowId,
+              })
+            : ""
+        }
+        confirmLabel={t("ui.spaces.WorkflowsSpace.revenir_au_brouillon_local_p_91c053")}
+        cancelLabel={t("ui.spaces.WorkflowsSpace.rester_sur_mon_brouillon_mod_d93123")}
+        tone="warning"
+        testId="workflow-restore-preserved-draft-confirm"
+        onConfirm={() => {
+          const pending = pendingRestorePreservedDraft;
+          setPendingRestorePreservedDraft(null);
+          if (!pending) return;
+          const currentEdited = draftSnapshotsByProject.get(pending.projectKey) ?? null;
+          applyRestorePreservedDraft(
+            pending.projectKey,
+            pending.snapshot,
+            currentEdited?.dirty === true ? currentEdited : null,
+          );
+        }}
+        onCancel={() => {
+          setPendingRestorePreservedDraft(null);
+        }}
+      />
 
       {/* AUI-4496 : confirmer avant d’ouvrir un brouillon créé par l’assistant si un brouillon local est modifié */}
       <InlineConfirmDialog

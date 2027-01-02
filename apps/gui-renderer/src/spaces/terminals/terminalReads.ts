@@ -214,8 +214,8 @@ export function formatPlainTerminalLog(lines: readonly string[]): string {
   return out;
 }
 
-const MAX_UTF8_BOUNDARY_CARRY_ENTRIES = 64;
-const pendingUtf8TailByOffset = new Map<number, Uint8Array>();
+const MAX_UTF8_BOUNDARY_CARRY_ENTRIES = 128;
+const pendingUtf8TailByKey = new Map<string, Uint8Array>();
 
 function splitTrailingIncompleteUtf8(bytes: Uint8Array): {
   readonly complete: Uint8Array;
@@ -249,23 +249,135 @@ function splitTrailingIncompleteUtf8(bytes: Uint8Array): {
   return { complete: bytes, trailing: new Uint8Array(0) };
 }
 
-function storePendingUtf8Tail(nextOffset: number, trailing: Uint8Array): void {
-  if (trailing.length === 0) {
-    pendingUtf8TailByOffset.delete(nextOffset);
-    return;
-  }
-  if (pendingUtf8TailByOffset.size >= MAX_UTF8_BOUNDARY_CARRY_ENTRIES) {
-    const oldest = pendingUtf8TailByOffset.keys().next().value;
-    if (oldest !== undefined) pendingUtf8TailByOffset.delete(oldest);
-  }
-  pendingUtf8TailByOffset.set(nextOffset, trailing);
+function utf8CarryKey(streamKey: string, offset: number): string {
+  return `${streamKey}@${String(offset)}`;
 }
 
-export function decodeTerminalLog(value: unknown): LogPage {
+function getPendingUtf8Tail(streamKey: string, offset: number): Uint8Array | null {
+  const key = utf8CarryKey(streamKey, offset);
+  const existing = pendingUtf8TailByKey.get(key);
+  if (!existing) {
+    return null;
+  }
+  // Conserver le fragment en LRU sans le supprimer afin qu'une relecture de la même page reste idempotente.
+  pendingUtf8TailByKey.delete(key);
+  pendingUtf8TailByKey.set(key, existing);
+  return existing;
+}
+
+function storePendingUtf8Tail(streamKey: string, nextOffset: number, trailing: Uint8Array): void {
+  const key = utf8CarryKey(streamKey, nextOffset);
+  if (trailing.length === 0) {
+    pendingUtf8TailByKey.delete(key);
+    return;
+  }
+  if (pendingUtf8TailByKey.has(key)) {
+    pendingUtf8TailByKey.delete(key);
+  }
+  while (pendingUtf8TailByKey.size >= MAX_UTF8_BOUNDARY_CARRY_ENTRIES) {
+    const oldest = pendingUtf8TailByKey.keys().next().value;
+    if (oldest === undefined) break;
+    pendingUtf8TailByKey.delete(oldest);
+  }
+  pendingUtf8TailByKey.set(key, trailing);
+}
+
+type ContiguousByteRun = {
+  readonly startOffset: number | null;
+  endOffset: number | null;
+  readonly chunks: Uint8Array[];
+  totalLength: number;
+};
+
+function collectContiguousByteRuns(segments: readonly unknown[]): ContiguousByteRun[] {
+  const runs: ContiguousByteRun[] = [];
+  for (const seg of segments) {
+    const s = asOptionalRecord(seg);
+    if (!s || !Array.isArray(s.bytes)) continue;
+    const bytes = new Uint8Array(
+      s.bytes.filter((b): b is number => typeof b === "number" && Number.isInteger(b)),
+    );
+    if (bytes.length === 0) continue;
+    const segStart = typeof s.start_offset === "number" ? s.start_offset : null;
+    const segEnd =
+      typeof s.end_offset === "number"
+        ? s.end_offset
+        : segStart !== null
+          ? segStart + bytes.length
+          : null;
+    const currentRun = runs.at(-1);
+    const hasGap =
+      currentRun !== undefined &&
+      currentRun.endOffset !== null &&
+      segStart !== null &&
+      segStart !== currentRun.endOffset;
+    if (!currentRun || hasGap) {
+      runs.push({
+        startOffset: segStart,
+        endOffset: segEnd,
+        chunks: [bytes],
+        totalLength: bytes.length,
+      });
+    } else {
+      currentRun.chunks.push(bytes);
+      currentRun.totalLength += bytes.length;
+      currentRun.endOffset =
+        segEnd ?? (currentRun.endOffset !== null ? currentRun.endOffset + bytes.length : null);
+    }
+  }
+  return runs;
+}
+
+function decodeByteRunsToLines(
+  runs: readonly ContiguousByteRun[],
+  streamKey: string,
+  nextOffset: number | null,
+): string[] {
+  const decoder = new TextDecoder();
+  const decodedRuns: string[] = [];
+  for (let runIdx = 0; runIdx < runs.length; runIdx += 1) {
+    const run = runs[runIdx];
+    if (!run) continue;
+    let combined = new Uint8Array(run.totalLength);
+    let cursor = 0;
+    for (const chunk of run.chunks) {
+      combined.set(chunk, cursor);
+      cursor += chunk.length;
+    }
+    if (runIdx === 0 && run.startOffset !== null) {
+      const carried = getPendingUtf8Tail(streamKey, run.startOffset);
+      if (
+        carried &&
+        carried.length > 0 &&
+        combined.length > 0 &&
+        ((combined[0] ?? 0) & 0xc0) === 0x80
+      ) {
+        const joined = new Uint8Array(carried.length + combined.length);
+        joined.set(carried, 0);
+        joined.set(combined, carried.length);
+        combined = joined;
+      }
+    }
+    let bytesToDecode: Uint8Array = combined;
+    if (
+      runIdx === runs.length - 1 &&
+      nextOffset !== null &&
+      (run.endOffset === null || run.endOffset === nextOffset)
+    ) {
+      const { complete, trailing } = splitTrailingIncompleteUtf8(combined);
+      storePendingUtf8Tail(streamKey, nextOffset, trailing);
+      bytesToDecode = complete;
+    }
+    decodedRuns.push(decoder.decode(bytesToDecode));
+  }
+  const text = decodedRuns.length > 1 ? decodedRuns.join("\n[…]\n") : (decodedRuns[0] ?? "");
+  return text.length > 0 ? text.split("\n") : [];
+}
+
+export function decodeTerminalLog(value: unknown, streamContext?: string | null): LogPage {
   const rec = asRecord(value);
   const logObj = asOptionalRecord(rec.log);
   const segments = logObj && Array.isArray(logObj.segments) ? logObj.segments : [];
-  const firstSegment = asOptionalRecord(segments[0]);
   const lastSegment = asOptionalRecord(segments.at(-1));
   const nextOffset =
     typeof rec.next_offset === "number"
@@ -282,55 +394,24 @@ export function decodeTerminalLog(value: unknown): LogPage {
   const headOffset =
     logObj && typeof logObj.volatile_head_offset === "number" ? logObj.volatile_head_offset : null;
 
-  const hasRawSegmentBytes = segments.some((seg) => Array.isArray(asOptionalRecord(seg)?.bytes));
+  const streamTerminalId =
+    readOptionalString(rec, "terminal_id") ??
+    (logObj ? readOptionalString(logObj, "terminal_id") : null);
+  const streamProcessId =
+    readOptionalString(rec, "process_run_uuid") ??
+    (logObj ? readOptionalString(logObj, "process_run_uuid") : null);
+  const streamKey =
+    streamContext && streamContext.length > 0
+      ? streamContext
+      : streamTerminalId || streamProcessId
+        ? `${streamProcessId ?? ""}:${streamTerminalId ?? ""}`
+        : "default";
+
+  const runs = collectContiguousByteRuns(segments);
   let lines: string[] | null = null;
 
-  if (hasRawSegmentBytes) {
-    const chunks: Uint8Array[] = [];
-    let totalLength = 0;
-    for (const seg of segments) {
-      const s = asOptionalRecord(seg);
-      if (!s || !Array.isArray(s.bytes)) continue;
-      const bytes = new Uint8Array(
-        s.bytes.filter((b): b is number => typeof b === "number" && Number.isInteger(b)),
-      );
-      if (bytes.length > 0) {
-        chunks.push(bytes);
-        totalLength += bytes.length;
-      }
-    }
-    const startOffset =
-      firstSegment && typeof firstSegment.start_offset === "number"
-        ? firstSegment.start_offset
-        : null;
-    const carried =
-      startOffset !== null ? (pendingUtf8TailByOffset.get(startOffset) ?? null) : null;
-    let combined = new Uint8Array(totalLength);
-    let cursor = 0;
-    for (const chunk of chunks) {
-      combined.set(chunk, cursor);
-      cursor += chunk.length;
-    }
-    if (
-      carried &&
-      carried.length > 0 &&
-      combined.length > 0 &&
-      ((combined[0] ?? 0) & 0xc0) === 0x80
-    ) {
-      pendingUtf8TailByOffset.delete(startOffset as number);
-      const joined = new Uint8Array(carried.length + combined.length);
-      joined.set(carried, 0);
-      joined.set(combined, carried.length);
-      combined = joined;
-    }
-    let bytesToDecode: Uint8Array = combined;
-    if (nextOffset !== null) {
-      const { complete, trailing } = splitTrailingIncompleteUtf8(combined);
-      storePendingUtf8Tail(nextOffset, trailing);
-      bytesToDecode = complete;
-    }
-    const text = new TextDecoder().decode(bytesToDecode);
-    lines = text.length > 0 ? text.split("\n") : [];
+  if (runs.length > 0) {
+    lines = decodeByteRunsToLines(runs, streamKey, nextOffset);
   } else if (typeof rec.text === "string") {
     lines = rec.text.length > 0 ? rec.text.split("\n") : [];
   } else if (Array.isArray(rec.lines)) {

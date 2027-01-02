@@ -990,7 +990,13 @@ describe("Qualification Piste D — GUI Renderer, Tauri Native & WCAG AA", () =>
       },
       commands: {
         ImportAutomationData: (req) =>
-          okReceipt(req.command_id, DATA_REV_ID, 1, "completed", `automation-data:${DATA_REV_ID}`),
+          okReceipt(
+            req.command_id,
+            req.aggregate_id,
+            1,
+            "completed",
+            `automation-data:${DATA_REV_ID}`,
+          ),
         CreateAutomationDraft: ({ command_id, aggregate_id }) => {
           automationDraftId = aggregate_id;
           return okReceipt(command_id, aggregate_id, 1);

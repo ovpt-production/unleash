@@ -108,8 +108,12 @@ export function ChatTurnStatus({
   const allowRetry = canRetry && !readOnlySession;
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [requested, setRequested] = useState(false);
-  const command = useSpaceCommand(transport, onRefresh);
+  const [requestedForInvocationId, setRequestedForInvocationId] = useState<string | null>(null);
+  const requested = requestedForInvocationId === turn.invocationId;
+  const command = useSpaceCommand(transport, () => {
+    setRequestedForInvocationId(turn.invocationId);
+    onRefresh();
+  });
   const active = turn.state === "queued" || turn.state === "running";
   const locked =
     !allowStop ||
@@ -130,6 +134,14 @@ export function ChatTurnStatus({
         payload: { invocation_id: turn.invocationId },
       });
       const projection = record(result);
+      const returnedInvocationId =
+        typeof projection.invocation_id === "string" && projection.invocation_id.trim() !== ""
+          ? projection.invocation_id.trim()
+          : null;
+      if (returnedInvocationId !== turn.invocationId) {
+        setError(t("ui.spaces.chat.ChatTurnStatus.impossible_de_relire_la_gene_34e605"));
+        return;
+      }
       const revision = number(projection.revision);
       const accepted = await command.submit("RequestInterruption", {
         projectId,
@@ -141,7 +153,7 @@ export function ChatTurnStatus({
           reason: t("ui.spaces.chat.ChatTurnStatus.arret_demande_depuis_la_conv_51e5a8"),
         },
       });
-      if (accepted) setRequested(true);
+      if (accepted) setRequestedForInvocationId(turn.invocationId);
     } catch {
       setError(t("ui.spaces.chat.ChatTurnStatus.impossible_de_relire_la_gene_34e605"));
     } finally {
@@ -274,7 +286,7 @@ export function ChatTurnStatus({
         onInspectReceipt={() => void command.inspectReceipt()}
         onRetryPreserved={() => {
           void command.retryPreserved().then((accepted) => {
-            if (accepted) setRequested(true);
+            if (accepted) setRequestedForInvocationId(turn.invocationId);
           });
         }}
       />

@@ -28,10 +28,16 @@ En une commande :
 4. Attend `GET /api/v1/auth/status` HTTP `200`, exécute un smoke check CLI (`status`, `project list`) et affiche l'encadré de connexion.
 
 > [!TIP]
-> Si le port `7432` est déjà pris sur votre machine, surchargez simplement :
+> Si le port `7432` est déjà pris sur votre machine, surchargez `WEB_PORT` de façon cohérente sur le démarrage et les commandes suivantes (ou enregistrez `WEB_PORT=7442` dans `.env` pour le conserver automatiquement) :
 > ```sh
 > make quickstart WEB_PORT=7442
 > ```
+
+Pour vérifier l'état de l'instance lancée sur le port `7442` :
+
+```sh
+make status WEB_PORT=7442
+```
 
 ## 3. Exécuter un premier parcours complet (`make demo`)
 

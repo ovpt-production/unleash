@@ -89,6 +89,16 @@ function readPreparedRun(value: unknown, projectId: string, target: RunReference
     ) {
       throw new Error(t("ui.components.WorkflowRunCreateForm.le_plan_relu_ne_correspond_p_fdbb8c"));
     }
+  } else if (fields.plan !== null && fields.plan !== undefined) {
+    const plan = record(fields.plan);
+    if (
+      (plan.mission_id !== undefined && plan.mission_id !== target.missionId) ||
+      (plan.scope_manifest_hash !== undefined && plan.scope_manifest_hash !== target.scope) ||
+      (plan.workflow_version_id !== undefined && plan.workflow_version_id !== versionId) ||
+      (plan.definition_hash !== undefined && plan.definition_hash !== target.definitionHash)
+    ) {
+      throw new Error(t("ui.components.WorkflowRunCreateForm.le_plan_relu_ne_correspond_p_fdbb8c"));
+    }
   }
   return versionId;
 }

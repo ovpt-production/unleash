@@ -265,6 +265,77 @@ type SkillParamIssue =
   | { readonly kind: "not_found"; readonly skillId: string }
   | { readonly kind: "error"; readonly skillId: string; readonly message: string };
 
+function referenceRemoveTestId(attachment: ChatAttachment, index: number): string {
+  const slug =
+    `${attachment.kind}-${attachment.id}${attachment.version ? `-${attachment.version}` : ""}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  return `chat-btn-retirer-ref-${slug || String(index)}`;
+}
+
+const CHAT_DRAFTS_STORAGE_KEY = "unleash.chat.drafts.v1";
+
+function loadSavedDrafts(): Map<string, Draft> {
+  const result = new Map<string, Draft>();
+  if (typeof window === "undefined") return result;
+  try {
+    const raw = window.sessionStorage.getItem(CHAT_DRAFTS_STORAGE_KEY);
+    if (!raw) return result;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return result;
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+      const rec = val as Record<string, unknown>;
+      const body = typeof rec.body === "string" ? rec.body : "";
+      const references = Array.isArray(rec.references)
+        ? (rec.references as ChatReference[]).filter(
+            (item) =>
+              Boolean(item) &&
+              typeof item.label === "string" &&
+              typeof item.description === "string" &&
+              Boolean(item.attachment) &&
+              typeof item.attachment.kind === "string" &&
+              typeof item.attachment.id === "string",
+          )
+        : [];
+      if (body.length > 0 || references.length > 0) {
+        result.set(key, { body, references });
+      }
+    }
+  } catch {
+    /* Non-blocking session storage hint. */
+  }
+  return result;
+}
+
+function saveDraftsToSession(drafts: ReadonlyMap<string, Draft>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const entries: Record<string, Draft> = {};
+    let count = 0;
+    for (const [key, value] of drafts.entries()) {
+      if (value.body.length > 0 || value.references.length > 0) {
+        entries[key] = value;
+        count += 1;
+      }
+    }
+    if (count === 0) {
+      window.sessionStorage.removeItem(CHAT_DRAFTS_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(CHAT_DRAFTS_STORAGE_KEY, JSON.stringify(entries));
+    }
+  } catch {
+    /* Non-blocking session storage hint. */
+  }
+}
+
+type PendingThreadNavigation = {
+  readonly projectId: string | null;
+  readonly threadId: string;
+  readonly seq: number;
+};
+
 function draftStorageKey(projectId: string | null, threadId: string | null): string {
   return `${projectId ?? "personal"}::${threadId ?? "new"}`;
 }
@@ -388,13 +459,23 @@ export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpace
   const [openedProjects, setOpenedProjects] = useState<(string | null)[]>(() =>
     active ? [props.projectId] : [],
   );
-  const [allDrafts, setAllDrafts] = useState<Map<string, Draft>>(() => new Map());
+  const [allDrafts, setAllDrafts] = useState<Map<string, Draft>>(() =>
+    props.demoMode ? new Map() : loadSavedDrafts(),
+  );
+  const [pendingThreadNavigation, setPendingThreadNavigation] =
+    useState<PendingThreadNavigation | null>(null);
+  const threadNavSeqRef = useRef(0);
   const [requestScope, setRequestScope] = useState<{ id: number; projectId: string | null } | null>(
     () =>
       active && composeRequest !== undefined
         ? { id: composeRequest, projectId: props.projectId }
         : null,
   );
+
+  useEffect(() => {
+    if (props.demoMode) return;
+    saveDraftsToSession(allDrafts);
+  }, [allDrafts, props.demoMode]);
 
   useEffect(() => {
     if (!active) return;
@@ -419,6 +500,25 @@ export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpace
     }
   }, [active, composeRequest, props.projectId]);
 
+  const { onSelectProject: selectProjectProp } = props;
+  const handleCrossProjectConversation = useCallback(
+    (targetProjectId: string, targetConversationId: string) => {
+      if (!selectProjectProp) return;
+      threadNavSeqRef.current += 1;
+      setPendingThreadNavigation({
+        projectId: targetProjectId,
+        threadId: targetConversationId,
+        seq: threadNavSeqRef.current,
+      });
+      selectProjectProp(targetProjectId);
+    },
+    [selectProjectProp],
+  );
+
+  const handleConsumePendingThreadNavigation = useCallback((seq: number) => {
+    setPendingThreadNavigation((prev) => (prev?.seq === seq ? null : prev));
+  }, []);
+
   const visibleProjects = useMemo(() => {
     if (!active || openedProjects.includes(props.projectId)) {
       return openedProjects;
@@ -438,6 +538,11 @@ export function ChatSpace({ active = true, composeRequest, ...props }: ChatSpace
       }
       allDrafts={allDrafts}
       setAllDrafts={setAllDrafts}
+      pendingThreadNavigation={
+        pendingThreadNavigation?.projectId === projectId ? pendingThreadNavigation : null
+      }
+      onConsumePendingThreadNavigation={handleConsumePendingThreadNavigation}
+      onNavigateCrossProjectConversation={handleCrossProjectConversation}
       {...(requestScope?.projectId === projectId ? { composeRequest: requestScope.id } : {})}
     />
   ));
@@ -448,15 +553,23 @@ function ScopedChat(
     useUrlThread?: boolean;
     allDrafts: ReadonlyMap<string, Draft>;
     setAllDrafts: React.Dispatch<React.SetStateAction<Map<string, Draft>>>;
+    pendingThreadNavigation: PendingThreadNavigation | null;
+    onConsumePendingThreadNavigation: (seq: number) => void;
+    onNavigateCrossProjectConversation: (
+      targetProjectId: string,
+      targetConversationId: string,
+    ) => void;
   },
 ) {
   useI18n();
   const [threadId, setThreadId] = useState<string | null>(() =>
     props.demoMode
       ? null
-      : (props.useUrlThread ?? true)
-        ? (readUrlThreadId() ?? savedThread(props.projectId))
-        : savedThread(props.projectId),
+      : props.pendingThreadNavigation
+        ? props.pendingThreadNavigation.threadId
+        : (props.useUrlThread ?? true)
+          ? (readUrlThreadId() ?? savedThread(props.projectId))
+          : savedThread(props.projectId),
   );
   const [attempt, setAttempt] = useState(0);
   const [lastCommit, setLastCommit] = useState<MessageCommit | null>(null);
@@ -608,6 +721,9 @@ function ScopedChatInner({
   isolatedNewQuestionUnknowns,
   setIsolatedNewQuestionUnknowns,
   onIsolateUnknownSend,
+  pendingThreadNavigation,
+  onConsumePendingThreadNavigation,
+  onNavigateCrossProjectConversation,
 }: ChatSpaceProps & {
   allDrafts: ReadonlyMap<string, Draft>;
   setAllDrafts: React.Dispatch<React.SetStateAction<Map<string, Draft>>>;
@@ -625,6 +741,12 @@ function ScopedChatInner({
     React.SetStateAction<readonly TrackedUnknownSend[]>
   >;
   onIsolateUnknownSend: (record: TrackedUnknownSend) => void;
+  pendingThreadNavigation: PendingThreadNavigation | null;
+  onConsumePendingThreadNavigation: (seq: number) => void;
+  onNavigateCrossProjectConversation: (
+    targetProjectId: string,
+    targetConversationId: string,
+  ) => void;
 }) {
   const { t, locale } = useI18n();
   const [quickstartDismissed, setQuickstartDismissed] = useState<boolean>(() =>
@@ -855,15 +977,22 @@ function ScopedChatInner({
   const [j0ProjectName, setJ0ProjectName] = useState("");
   const [j0ProjectBusy, setJ0ProjectBusy] = useState(false);
   const [damPublishStatus, setDamPublishStatus] = useState<{
+    readonly threadId: string;
     readonly text: string;
     readonly scribeUrl: string | null;
   } | null>(null);
   const [damPublishBusy, setDamPublishBusy] = useState(false);
+  const damPublishGenRef = useRef(0);
+  const consumedRouteComposeRef = useRef<string | null>(null);
+  const consumedRouteDocRef = useRef<string | null>(null);
   const consumedHectorHandoffNonceRef = useRef<number | null>(null);
   const lastAiguardResumeRef = useRef<number>(aiguardResumeSignal);
 
   useEffect(() => {
     setInlineMissionReplyUnlocked(false);
+    damPublishGenRef.current += 1;
+    setDamPublishBusy(false);
+    setDamPublishStatus((prev) => (prev && prev.threadId === threadId ? prev : null));
   }, [threadId]);
 
   useEffect(() => {
@@ -1080,6 +1209,89 @@ function ScopedChatInner({
   }, [active, demoMode, threadId]);
 
   useEffect(() => {
+    if (!active || demoMode || typeof window === "undefined") {
+      return;
+    }
+    const targetDraftKey = draftStorageKey(projectId, threadId);
+
+    const applyRoutePrefillFromLocation = (): void => {
+      const parsed = parseUnleashRoute();
+      if (parsed.destination !== "chat") return;
+
+      const rawCompose = parsed.query.get("compose");
+      const composeValue = rawCompose && rawCompose.trim().length > 0 ? rawCompose : null;
+      if (composeValue !== null && consumedRouteComposeRef.current !== composeValue) {
+        consumedRouteComposeRef.current = composeValue;
+        setAllDrafts((previous) => {
+          const current = previous.get(targetDraftKey) ?? EMPTY_DRAFT;
+          if (current.body.trim().length > 0 && current.body.trim() !== composeValue.trim()) {
+            setPendingSuggestionByKey((prevPending) => {
+              const nextPending = new Map(prevPending);
+              nextPending.set(targetDraftKey, composeValue);
+              return nextPending;
+            });
+            return previous;
+          }
+          if (current.body === composeValue) return previous;
+          const updated = new Map(previous);
+          updated.set(targetDraftKey, { ...current, body: composeValue });
+          return updated;
+        });
+      } else if (composeValue === null) {
+        consumedRouteComposeRef.current = null;
+      }
+
+      const rawDoc = parsed.query.get("doc");
+      const rawQ = parsed.query.get("q");
+      const docId = rawDoc && rawDoc.trim().length > 0 ? rawDoc.trim() : null;
+      const qText = rawQ && rawQ.trim().length > 0 ? rawQ.trim() : null;
+      const docToken = docId || qText ? `${docId ?? ""}::${qText ?? ""}` : null;
+      if (docToken !== null && consumedRouteDocRef.current !== docToken) {
+        consumedRouteDocRef.current = docToken;
+        setAllDrafts((previous) => {
+          const current = previous.get(targetDraftKey) ?? EMPTY_DRAFT;
+          let nextBody = current.body;
+          let nextRefs = current.references;
+          if (docId !== null) {
+            const docRef: ChatReference = {
+              label: qText ?? docId,
+              description: translate("ui.spaces.chat.ChatReferencePicker.connaissance_singulier"),
+              attachment: { kind: "document", id: docId },
+            };
+            const key = referenceKey(docRef.attachment);
+            if (!nextRefs.some((item) => referenceKey(item.attachment) === key)) {
+              nextRefs = [...nextRefs, docRef];
+            }
+          }
+          if (qText !== null) {
+            if (current.body.trim().length > 0 && current.body.trim() !== qText) {
+              setPendingSuggestionByKey((prevPending) => {
+                const nextPending = new Map(prevPending);
+                nextPending.set(targetDraftKey, qText);
+                return nextPending;
+              });
+            } else {
+              nextBody = qText;
+            }
+          }
+          if (nextBody === current.body && nextRefs === current.references) return previous;
+          const updated = new Map(previous);
+          updated.set(targetDraftKey, { body: nextBody, references: nextRefs });
+          return updated;
+        });
+      } else if (docToken === null) {
+        consumedRouteDocRef.current = null;
+      }
+    };
+
+    applyRoutePrefillFromLocation();
+    window.addEventListener("popstate", applyRoutePrefillFromLocation);
+    return () => {
+      window.removeEventListener("popstate", applyRoutePrefillFromLocation);
+    };
+  }, [active, demoMode, projectId, setAllDrafts, threadId]);
+
+  useEffect(() => {
     if (!active || typeof window === "undefined") {
       return;
     }
@@ -1225,25 +1437,58 @@ function ScopedChatInner({
     if (next === null) textbox.current?.focus();
   }
 
+  function selectConversationFromHistory(conversationId: string, targetProjectId: string | null) {
+    if (sender.locked) return;
+    if (targetProjectId !== null && targetProjectId !== projectId && onSelectProject) {
+      if (isMobileViewport && historyOpen) {
+        setHistoryOpen(false);
+      }
+      onNavigateCrossProjectConversation(targetProjectId, conversationId);
+      return;
+    }
+    selectThread(conversationId);
+  }
+
   const { locked: senderLocked, reset: resetSender } = sender;
 
-  function changeThread(next: string | null) {
-    setThreadId(next);
-    setExportError(null);
-    setOpenModelOptionsSignal(null);
-    if (active && !demoMode && typeof window !== "undefined") {
-      const parsed = parseUnleashRoute();
-      pushUnleashRoute({
-        destination: "chat",
-        itemId: next,
-        query: queryWithoutSkill(parsed.query),
-      });
+  const changeThread = useCallback(
+    (next: string | null) => {
+      damPublishGenRef.current += 1;
+      setDamPublishBusy(false);
+      setDamPublishStatus(null);
+      setThreadId(next);
+      setExportError(null);
+      setOpenModelOptionsSignal(null);
+      if (active && !demoMode && typeof window !== "undefined") {
+        const parsed = parseUnleashRoute();
+        pushUnleashRoute({
+          destination: "chat",
+          itemId: next,
+          query: queryWithoutSkill(parsed.query),
+        });
+      }
+      setShownCount(CHAT_PAGE_SIZE);
+      openedTail.current = null;
+      followedMessage.current = null;
+      resetSender();
+    },
+    [active, demoMode, resetSender, setThreadId],
+  );
+
+  useEffect(() => {
+    if (!active || !pendingThreadNavigation || senderLocked) return;
+    const { threadId: targetThreadId, seq } = pendingThreadNavigation;
+    if (threadIdRef.current !== targetThreadId) {
+      changeThread(targetThreadId);
     }
-    setShownCount(CHAT_PAGE_SIZE);
-    openedTail.current = null;
-    followedMessage.current = null;
-    resetSender();
-  }
+    onConsumePendingThreadNavigation(seq);
+  }, [
+    active,
+    changeThread,
+    onConsumePendingThreadNavigation,
+    pendingThreadNavigation,
+    senderLocked,
+  ]);
 
   function removeSkillFromCurrentDraft(skillId: string) {
     if (sender.locked) return;
@@ -1694,6 +1939,7 @@ function ScopedChatInner({
               searchState={historySearchState}
               onSearchStateChange={handleHistorySearchChange}
               onSelect={selectThread}
+              onSelectConversation={selectConversationFromHistory}
               {...(onSelectProject ? { onSelectProject } : {})}
               onNew={() => {
                 selectThread(null);
@@ -1729,6 +1975,7 @@ function ScopedChatInner({
           searchState={historySearchState}
           onSearchStateChange={handleHistorySearchChange}
           onSelect={selectThread}
+          onSelectConversation={selectConversationFromHistory}
           {...(onSelectProject ? { onSelectProject } : {})}
           onNew={() => {
             selectThread(null);
@@ -1776,7 +2023,7 @@ function ScopedChatInner({
             </div>
           </div>
         ) : null}
-        {damPublishStatus ? (
+        {damPublishStatus && threadId !== null && damPublishStatus.threadId === threadId ? (
           <div
             className="space-receipt-card space-actions"
             role="status"
@@ -1905,16 +2152,18 @@ function ScopedChatInner({
                         ? t("chat.quickstart.expand")
                         : t("chat.quickstart.collapse")}
                     </Button>
-                    <Button
-                      className="control-button"
-                      data-testid="chat-quickstart-dismiss"
-                      onPress={() => {
-                        writeChatQuickstartDismissed(true);
-                        setQuickstartDismissed(true);
-                      }}
-                    >
-                      {t("chat.quickstart.dismiss")}
-                    </Button>
+                    {active ? (
+                      <Button
+                        className="control-button"
+                        data-testid="chat-quickstart-dismiss"
+                        onPress={() => {
+                          writeChatQuickstartDismissed(true);
+                          setQuickstartDismissed(true);
+                        }}
+                      >
+                        {t("chat.quickstart.dismiss")}
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
                 {!quickstartCollapsed ? (
@@ -2092,6 +2341,8 @@ function ScopedChatInner({
                     isDisabled={damPublishBusy}
                     onPress={() => {
                       if (damPublishBusy) return;
+                      const targetThreadId = threadId;
+                      const reqGen = ++damPublishGenRef.current;
                       setDamPublishBusy(true);
                       setExportError(null);
                       const wsSlug = runtime.dataWorkspaceScope?.slug ?? projectId ?? "default";
@@ -2108,6 +2359,12 @@ function ScopedChatInner({
                             content_markdown: built.markdown,
                             open_in_scribe: true,
                           });
+                          if (
+                            damPublishGenRef.current !== reqGen ||
+                            threadIdRef.current !== targetThreadId
+                          ) {
+                            return;
+                          }
                           const scribeUrl = buildUnleashToScribeDeepLink(scribeBase, {
                             ...(result.asset_id ? { docId: result.asset_id } : {}),
                             action: "publish",
@@ -2116,6 +2373,7 @@ function ScopedChatInner({
                             lang: locale,
                           });
                           setDamPublishStatus({
+                            threadId: targetThreadId,
                             text:
                               result.status === "published" && result.asset_id
                                 ? t("m321.dam.publishedOk", { id: result.asset_id })
@@ -2123,8 +2381,15 @@ function ScopedChatInner({
                             scribeUrl,
                           });
                         } catch (error) {
+                          if (
+                            damPublishGenRef.current !== reqGen ||
+                            threadIdRef.current !== targetThreadId
+                          ) {
+                            return;
+                          }
                           if (error instanceof SuiteBridgeConflictError) {
                             setDamPublishStatus({
+                              threadId: targetThreadId,
                               text: t("m321.dam.conflictError"),
                               scribeUrl: null,
                             });
@@ -2134,7 +2399,9 @@ function ScopedChatInner({
                             );
                           }
                         } finally {
-                          setDamPublishBusy(false);
+                          if (damPublishGenRef.current === reqGen) {
+                            setDamPublishBusy(false);
+                          }
                         }
                       })();
                     }}
@@ -2657,7 +2924,8 @@ function ScopedChatInner({
                           ),
                         }));
                       }}
-                      data-testid="chat-btn-retirer-p0"
+                      // ovpt-front-guard-allow: testid-rename M338-UNL-E-DIALOGUE-013 requires unique per-reference data-testid instead of duplicate chat-btn-retirer-p0
+                      data-testid={referenceRemoveTestId(reference.attachment, index)}
                     >
                       <Icon name="close" />
                     </Button>

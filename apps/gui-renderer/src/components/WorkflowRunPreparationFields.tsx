@@ -42,6 +42,127 @@ export type Preparation = {
   published?: { id: string; label: string; missionRevision: number };
 };
 
+function escapeJsonPointerSegment(segment: string): string {
+  return segment.replace(/~/gu, "~0").replace(/\//gu, "~1");
+}
+
+function findDuplicateJsonKeyPath(raw: string): string | null {
+  let pos = 0;
+  const len = raw.length;
+
+  function skipWhitespace() {
+    while (pos < len) {
+      const ch = raw.charCodeAt(pos);
+      if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d) {
+        pos += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  function readString(): string {
+    const start = pos;
+    pos += 1; // opening quote
+    while (pos < len) {
+      const ch = raw.charAt(pos);
+      if (ch === "\\") {
+        pos += 2;
+      } else if (ch === '"') {
+        pos += 1;
+        return JSON.parse(raw.slice(start, pos)) as string;
+      } else {
+        pos += 1;
+      }
+    }
+    return "";
+  }
+
+  function scanValue(path: string): string | null {
+    skipWhitespace();
+    if (pos >= len) return null;
+    const ch = raw.charAt(pos);
+    if (ch === "{") {
+      pos += 1;
+      skipWhitespace();
+      if (raw.charAt(pos) === "}") {
+        pos += 1;
+        return null;
+      }
+      const seen = new Set<string>();
+      while (pos < len) {
+        skipWhitespace();
+        const key = readString();
+        const childPath = `${path}/${escapeJsonPointerSegment(key)}`;
+        if (seen.has(key)) {
+          return childPath;
+        }
+        seen.add(key);
+        skipWhitespace();
+        if (raw.charAt(pos) === ":") pos += 1;
+        const dup = scanValue(childPath);
+        if (dup !== null) return dup;
+        skipWhitespace();
+        if (raw.charAt(pos) === ",") {
+          pos += 1;
+        } else if (raw.charAt(pos) === "}") {
+          pos += 1;
+          return null;
+        } else {
+          return null;
+        }
+      }
+      return null;
+    }
+    if (ch === "[") {
+      pos += 1;
+      skipWhitespace();
+      if (raw.charAt(pos) === "]") {
+        pos += 1;
+        return null;
+      }
+      let index = 0;
+      while (pos < len) {
+        const dup = scanValue(`${path}/${String(index)}`);
+        if (dup !== null) return dup;
+        index += 1;
+        skipWhitespace();
+        if (raw.charAt(pos) === ",") {
+          pos += 1;
+        } else if (raw.charAt(pos) === "]") {
+          pos += 1;
+          return null;
+        } else {
+          return null;
+        }
+      }
+      return null;
+    }
+    if (ch === '"') {
+      readString();
+      return null;
+    }
+    while (pos < len) {
+      const c = raw.charAt(pos);
+      if (
+        c === "," ||
+        c === "}" ||
+        c === "]" ||
+        c === " " ||
+        c === "\t" ||
+        c === "\n" ||
+        c === "\r"
+      ) {
+        break;
+      }
+      pos += 1;
+    }
+    return null;
+  }
+
+  return scanValue("");
+}
+
 function parseRunInputs(
   raw: string,
 ): { value: Record<string, unknown> | undefined } | { error: string } {
@@ -66,6 +187,14 @@ function parseRunInputs(
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       return {
         error: t("ui.components.WorkflowRunPreparationFields.les_donnees_d_entree_doivent_9d8be2"),
+      };
+    }
+    const duplicatePath = findDuplicateJsonKeyPath(trimmed);
+    if (duplicatePath !== null) {
+      return {
+        error: t("ui.components.WorkflowRunPreparationFields.cle_json_dupliquee", {
+          p0: duplicatePath,
+        }),
       };
     }
     return { value: parsed as Record<string, unknown> };
@@ -997,17 +1126,37 @@ export function WorkflowRunPreparationFields({
           className="control-button"
           onPress={() => {
             if (!expert) {
-              const guidedSnapshot: Record<string, string> = {
-                workflow: workflow?.workflowId ?? "",
-                version: workflow ? String(workflow.version) : "",
-                definition: workflow?.digest ?? "",
-                mission: mission?.value ?? "",
-                scope: scope ?? "",
-                predecessor: linkedRun?.value ?? "",
-                reason,
-              };
+              const canSyncWorkflow =
+                Boolean(automationSource) || workflow !== null || workflows.state === "ready";
+              const canSyncMission = mission !== null || missions.state === "ready";
+              const canSyncScope =
+                scope !== null ||
+                (canSyncMission && (mission === null || scopeRead.state === "ready"));
+              const canSyncPredecessor =
+                linkedRun !== null ||
+                (canSyncMission &&
+                  (mission === null || !choosePredecessor || runs.state === "ready"));
+              const canSyncReason = reasonDraft !== null || (canSyncWorkflow && canSyncMission);
+
               setExpertValues((prev) => {
-                const merged: Record<string, string> = { ...guidedSnapshot };
+                const merged: Record<string, string> = { ...prev };
+                if (canSyncWorkflow) {
+                  merged.workflow = workflow?.workflowId ?? "";
+                  merged.version = workflow ? String(workflow.version) : "";
+                  merged.definition = workflow?.digest ?? "";
+                }
+                if (canSyncMission) {
+                  merged.mission = mission?.value ?? "";
+                }
+                if (canSyncScope) {
+                  merged.scope = scope ?? "";
+                }
+                if (canSyncPredecessor) {
+                  merged.predecessor = linkedRun?.value ?? "";
+                }
+                if (canSyncReason) {
+                  merged.reason = reason;
+                }
                 for (const key of expertEditedFields) {
                   if (Object.hasOwn(prev, key)) {
                     merged[key] = prev[key] ?? "";

@@ -248,6 +248,43 @@ def parse_cargo_lock(path: Path) -> list[dict[str, Any]]:
     return parse_cargo_lock_text(path.read_text(encoding="utf-8"))
 
 
+def _extract_toml_array_strings(fragment: str) -> tuple[list[str], bool]:
+    """Extract basic/literal TOML strings from an array fragment until unquoted `]`."""
+    items: list[str] = []
+    n = len(fragment)
+    i = 0
+    while i < n:
+        ch = fragment[i]
+        if ch == "]":
+            return items, True
+        if ch == '"':
+            start = i
+            i += 1
+            escaped = False
+            while i < n:
+                c = fragment[i]
+                if escaped:
+                    escaped = False
+                elif c == "\\":
+                    escaped = True
+                elif c == '"':
+                    i += 1
+                    items.append(_unquote_toml_string(fragment[start:i]))
+                    break
+                i += 1
+            continue
+        if ch == "'":
+            start = i
+            end = fragment.find("'", i + 1)
+            if end == -1:
+                break
+            items.append(fragment[start + 1 : end])
+            i = end + 1
+            continue
+        i += 1
+    return items, False
+
+
 def _parse_workspace_manifest_text(raw: str) -> dict[str, Any]:
     """Extract workspace version, license, members, and excludes from root Cargo.toml."""
     if tomllib is not None:
@@ -263,8 +300,10 @@ def _parse_workspace_manifest_text(raw: str) -> dict[str, Any]:
         }
 
     section = ""
-    version = "0.0.0"
-    license_id = "Apache-2.0"
+    ws_version: str | None = None
+    ws_license: str | None = None
+    pkg_version: str | None = None
+    pkg_license: str | None = None
     members: list[str] = []
     exclude: list[str] = []
     active_list: list[str] | None = None
@@ -277,9 +316,9 @@ def _parse_workspace_manifest_text(raw: str) -> dict[str, Any]:
         if not line:
             continue
         if active_list is not None:
-            for item in re.findall(r'"([^"]+)"', line):
-                active_list.append(item)
-            if "]" in line:
+            found, closed = _extract_toml_array_strings(line)
+            active_list.extend(found)
+            if closed:
                 active_list = None
             continue
         if line.startswith("["):
@@ -289,22 +328,28 @@ def _parse_workspace_manifest_text(raw: str) -> dict[str, Any]:
             m_list = list_re.match(line)
             if m_list:
                 target = members if m_list.group(1) == "members" else exclude
-                rest = m_list.group(2)
-                for item in re.findall(r'"([^"]+)"', rest):
-                    target.append(item)
-                if "]" not in rest:
+                found, closed = _extract_toml_array_strings(m_list.group(2))
+                target.extend(found)
+                if not closed:
                     active_list = target
-        elif section in {"[workspace.package]", "[package]"}:
+        elif section == "[workspace.package]":
             m_ver = version_re.match(line)
             if m_ver:
-                version = _unquote_toml_string(m_ver.group(1))
+                ws_version = _unquote_toml_string(m_ver.group(1))
             m_lic = license_re.match(line)
             if m_lic:
-                license_id = _unquote_toml_string(m_lic.group(1))
+                ws_license = _unquote_toml_string(m_lic.group(1))
+        elif section == "[package]":
+            m_ver = version_re.match(line)
+            if m_ver:
+                pkg_version = _unquote_toml_string(m_ver.group(1))
+            m_lic = license_re.match(line)
+            if m_lic:
+                pkg_license = _unquote_toml_string(m_lic.group(1))
 
     return {
-        "version": version,
-        "license": license_id,
+        "version": ws_version or pkg_version or "0.0.0",
+        "license": ws_license or pkg_license or "Apache-2.0",
         "members": members,
         "exclude": exclude,
     }
@@ -376,15 +421,14 @@ def _parse_deny_license_allowlist_text(raw: str) -> list[str]:
         if not in_allow:
             m = allow_re.match(line)
             if m:
-                rest = m.group(1)
-                for item in re.findall(r'"([^"]+)"', rest):
-                    allowed.append(item)
-                if "]" not in rest:
+                found, closed = _extract_toml_array_strings(m.group(1))
+                allowed.extend(found)
+                if not closed:
                     in_allow = True
             continue
-        for item in re.findall(r'"([^"]+)"', line):
-            allowed.append(item)
-        if "]" in line:
+        found, closed = _extract_toml_array_strings(line)
+        allowed.extend(found)
+        if closed:
             in_allow = False
     return allowed
 
@@ -417,7 +461,64 @@ def _split_pnpm_package_key(key: str) -> tuple[str, str]:
     at_idx = key.rfind("@")
     if at_idx <= 0:
         raise ValueError(f"cannot split pnpm package key {key!r}")
-    return key[:at_idx], key[at_idx + 1 :]
+    name = key[:at_idx].strip()
+    version = key[at_idx + 1 :].strip()
+    if not name or not version:
+        raise ValueError(f"cannot split pnpm package key {key!r}")
+    return name, version
+
+
+def _strip_yaml_comment(line: str) -> str:
+    in_double = False
+    in_single = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch == "#" and (idx == 0 or line[idx - 1] in (" ", "\t")):
+                return line[:idx]
+    return line
+
+
+def _split_yaml_mapping_line(stripped: str) -> tuple[str, str] | None:
+    in_double = False
+    in_single = False
+    escaped = False
+    n = len(stripped)
+    for idx, ch in enumerate(stripped):
+        if escaped:
+            escaped = False
+            continue
+        if in_double:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch == ":" and (idx + 1 == n or stripped[idx + 1] in (" ", "\t")):
+                return stripped[:idx].strip(), stripped[idx + 1 :].strip()
+    return None
 
 
 def parse_pnpm_lock_text(raw: str) -> list[dict[str, Any]]:
@@ -425,25 +526,44 @@ def parse_pnpm_lock_text(raw: str) -> list[dict[str, Any]]:
     packages: list[dict[str, Any]] = []
     in_packages = False
     in_resolution = False
+    pkg_indent: int | None = None
+    field_indent: int | None = None
     current: dict[str, Any] | None = None
 
     for raw_line in raw.splitlines():
         if not in_packages:
-            if raw_line == "packages:":
-                in_packages = True
+            if raw_line and not raw_line.startswith((" ", "\t", "#")):
+                top = _strip_yaml_comment(raw_line).strip()
+                if top == "packages:":
+                    in_packages = True
+                elif top.startswith("packages:"):
+                    rem = top[len("packages:") :].strip()
+                    if rem == "{}":
+                        return []
             continue
 
-        if raw_line and not raw_line.startswith(" ") and not raw_line.startswith("#"):
+        if raw_line and not raw_line.startswith((" ", "\t", "#")):
             break
 
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
+        cleaned = _strip_yaml_comment(raw_line)
+        stripped = cleaned.strip()
+        if not stripped:
             continue
 
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent == 2 and stripped.endswith(":"):
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        if pkg_indent is None:
+            if indent <= 0:
+                break
+            pkg_indent = indent
+
+        if indent == pkg_indent:
             in_resolution = False
-            name, version = _split_pnpm_package_key(stripped[:-1])
+            field_indent = None
+            pair = _split_yaml_mapping_line(stripped)
+            if pair is None:
+                raise ValueError(f"unsupported pnpm-lock.yaml packages entry: {raw_line!r}")
+            key_part, val_part = pair
+            name, version = _split_pnpm_package_key(key_part)
             current = {
                 "ecosystem": "npm",
                 "name": name,
@@ -453,23 +573,36 @@ def parse_pnpm_lock_text(raw: str) -> list[dict[str, Any]]:
                 "hashes": [],
             }
             packages.append(current)
+            if val_part:
+                m = re.search(r"integrity:\s*([^\s,}]+)", val_part)
+                if m:
+                    current["hashes"].append(_decode_sri(m.group(1)))
             continue
+
+        if indent < pkg_indent:
+            break
 
         if current is None:
             continue
 
-        if indent == 4 and stripped.startswith("resolution:"):
-            res_val = stripped[len("resolution:") :].strip()
-            if res_val:
-                in_resolution = False
-                m = re.search(r"integrity:\s*([^\s,}]+)", res_val)
-                if m:
-                    current["hashes"].append(_decode_sri(m.group(1)))
+        if field_indent is None:
+            field_indent = indent
+
+        if indent == field_indent:
+            if stripped.startswith("resolution:"):
+                res_val = stripped[len("resolution:") :].strip()
+                if res_val:
+                    in_resolution = False
+                    m = re.search(r"integrity:\s*([^\s,}]+)", res_val)
+                    if m:
+                        current["hashes"].append(_decode_sri(m.group(1)))
+                else:
+                    in_resolution = True
             else:
-                in_resolution = True
+                in_resolution = False
             continue
 
-        if indent <= 4:
+        if indent < field_indent:
             in_resolution = False
             continue
 

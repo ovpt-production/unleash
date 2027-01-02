@@ -522,19 +522,39 @@ function extractForEachInputPaths(doc: WorkflowDocument | null): string[] {
   return [...found];
 }
 
-function setNestedPointer(target: Record<string, unknown>, pointer: string, value: unknown) {
-  const segments = pointer
-    .replace(/^\//, "")
-    .split("/")
-    .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"))
-    .filter((part) => part.length > 0);
-  if (segments.length === 0) return;
+const FORBIDDEN_POINTER_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
+function setNestedPointer(
+  target: Record<string, unknown>,
+  pointer: string,
+  value: unknown,
+): string | null {
+  if (!pointer.startsWith("/")) {
+    return t("ui.spaces.WorkflowDraftsSection.chemin_collection_incompatible", { p0: pointer });
+  }
+  const rawSegments = pointer.slice(1).split("/");
+  if (rawSegments.length === 0) {
+    return t("ui.spaces.WorkflowDraftsSection.chemin_collection_incompatible", { p0: pointer });
+  }
+  const segments: string[] = [];
+  for (const part of rawSegments) {
+    if (/~(?![01])/u.test(part)) {
+      return t("ui.spaces.WorkflowDraftsSection.chemin_collection_incompatible", { p0: pointer });
+    }
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (FORBIDDEN_POINTER_SEGMENTS.has(decoded)) {
+      return t("ui.spaces.WorkflowDraftsSection.chemin_collection_incompatible", { p0: pointer });
+    }
+    segments.push(decoded);
+  }
   let current: Record<string, unknown> = target;
   for (let i = 0; i < segments.length - 1; i += 1) {
-    const key = segments[i];
-    if (!key) continue;
-    const existing = asOptionalRecord(current[key]);
-    if (existing) {
+    const key = segments[i] ?? "";
+    if (Object.prototype.hasOwnProperty.call(current, key)) {
+      const existing = asOptionalRecord(current[key]);
+      if (!existing) {
+        return t("ui.spaces.WorkflowDraftsSection.chemin_collection_incompatible", { p0: pointer });
+      }
       current = existing;
     } else {
       const next: Record<string, unknown> = {};
@@ -542,10 +562,12 @@ function setNestedPointer(target: Record<string, unknown>, pointer: string, valu
       current = next;
     }
   }
-  const leaf = segments[segments.length - 1];
-  if (leaf) {
-    current[leaf] = value;
+  const leaf = segments[segments.length - 1] ?? "";
+  if (Object.prototype.hasOwnProperty.call(current, leaf)) {
+    return t("ui.spaces.WorkflowDraftsSection.chemin_collection_incompatible", { p0: pointer });
   }
+  current[leaf] = value;
+  return null;
 }
 
 function computeLoopFixturesSignature(
@@ -569,11 +591,31 @@ function buildSimulationFixtures(
     const entry = overrides.get(path);
     if (!entry || entry.mode === "absent") continue;
     if (entry.mode === "empty") {
-      setNestedPointer(fixtures, path, []);
+      const pointerError = setNestedPointer(fixtures, path, []);
+      if (pointerError) {
+        return { fixtures, error: pointerError };
+      }
       continue;
     }
     try {
-      const parsed: unknown = JSON.parse(entry.jsonText);
+      const check = { unsafeNumber: false };
+      const parsed: unknown = JSON.parse(entry.jsonText, (_key: string, value: unknown) => {
+        if (
+          typeof value === "number" &&
+          (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))
+        ) {
+          check.unsafeNumber = true;
+        }
+        return value;
+      });
+      if (check.unsafeNumber) {
+        return {
+          fixtures,
+          error: t(
+            "ui.components.WorkflowRunPreparationFields.nombre_json_non_representabl_890f8b",
+          ),
+        };
+      }
       if (!Array.isArray(parsed)) {
         return {
           fixtures,
@@ -582,7 +624,10 @@ function buildSimulationFixtures(
           }),
         };
       }
-      setNestedPointer(fixtures, path, parsed);
+      const pointerError = setNestedPointer(fixtures, path, parsed);
+      if (pointerError) {
+        return { fixtures, error: pointerError };
+      }
     } catch {
       return {
         fixtures,
@@ -605,15 +650,15 @@ function classifyDraftRunReceipt(
     return { verdict: "inconclusive", rawState: lineageStatus };
   }
   const rec = asOptionalRecord(outer.receipt) ?? outer;
-  const receiptCommandId = readString(rec, "command_id");
-  if (receiptCommandId && receiptCommandId !== expectedCommandId) {
+  const receiptCommandId = readString(rec, "command_id").trim();
+  if (!expectedCommandId || !receiptCommandId || receiptCommandId !== expectedCommandId) {
     return {
       verdict: "inconclusive",
       rawState: t("ui.spaces.WorkflowDraftsSection.commande_differente_1f71b6"),
     };
   }
-  const receiptAggregateId = readString(rec, "aggregate_id");
-  if (receiptAggregateId && expectedRunId && receiptAggregateId !== expectedRunId) {
+  const receiptAggregateId = readString(rec, "aggregate_id").trim();
+  if (!expectedRunId || !receiptAggregateId || receiptAggregateId !== expectedRunId) {
     return {
       verdict: "inconclusive",
       rawState: t("ui.spaces.WorkflowDraftsSection.execution_differente_d351c2"),

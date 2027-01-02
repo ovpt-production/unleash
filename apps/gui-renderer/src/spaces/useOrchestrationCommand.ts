@@ -20,13 +20,22 @@ export function readCurrentCommandReceipt(
     inspection?.lineage_status !== "current" ||
     !receipt ||
     receipt.command_id !== state.command.command_id ||
+    typeof receipt.aggregate_id !== "string" ||
+    receipt.aggregate_id.trim().length === 0 ||
     receipt.aggregate_id !== state.command.aggregate_id ||
     typeof receipt.receipt_id !== "string" ||
+    receipt.receipt_id.trim().length === 0 ||
     typeof receipt.accepted_at !== "string" ||
+    receipt.accepted_at.trim().length === 0 ||
     typeof receipt.new_revision !== "number" ||
+    !Number.isSafeInteger(receipt.new_revision) ||
+    receipt.new_revision < 0 ||
     (receipt.operation_id !== null && typeof receipt.operation_id !== "string") ||
     typeof cursor?.stream_id !== "string" ||
-    typeof cursor.sequence !== "number"
+    cursor.stream_id.trim().length === 0 ||
+    typeof cursor.sequence !== "number" ||
+    !Number.isSafeInteger(cursor.sequence) ||
+    cursor.sequence < 0
   )
     return null;
   const status = receipt.state;

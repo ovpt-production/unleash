@@ -180,8 +180,13 @@ def debian_version(tag: str) -> str:
 
     ver = tag[1:] if len(tag) >= 2 and tag[0] == "v" and tag[1].isdigit() else tag
     if prerelease := RELEASE_PRERELEASE_RE.fullmatch(ver):
+        pre = prerelease["prerelease"]
+        # In dpkg version sorting, '~' sorts before every character (including letters),
+        # so '~~dev' sorts strictly below '~alpha < ~beta < ~rc < final', matching Apple builds.
+        if pre == "dev" or pre.startswith("dev."):
+            return f"{prerelease['core']}~~{pre}"
         # A Debian revision after "-" would sort above the corresponding final release.
-        return f"{prerelease['core']}~{prerelease['prerelease']}"
+        return f"{prerelease['core']}~{pre}"
     ver = DEB_INVALID_CHAR_RE.sub(".", ver).strip(".-")
     if not ver:
         raise ValueError(f"tag {tag!r} normalizes to an empty Debian version")

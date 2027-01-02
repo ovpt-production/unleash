@@ -319,7 +319,7 @@ pub(crate) fn resolve(
     ) {
         return Err(invalid("unsupported published workflow definition"));
     }
-    let sources = resolve_node_inputs(&workflow, &scopes)?;
+    let sources = resolve_and_validate_create_inputs(conn, &workflow, &scopes, source)?;
     let resolve_version = |kind: &str, reference: &VersionRef| match &catalogue {
         Some(catalogue) => catalogue.resolve_version(conn, source.project_id, kind, reference),
         None => registry_version(conn, source.project_id, kind, reference),
@@ -2709,6 +2709,36 @@ pub(crate) fn invalid(message: &str) -> StoreError {
         reason: None,
         message: message.to_owned(),
     }
+}
+
+fn resolve_and_validate_create_inputs(
+    conn: &Connection,
+    workflow: &Definition,
+    scopes: &MissionScopes,
+    source: &PlanSource<'_>,
+) -> Result<BTreeMap<String, String>, StoreError> {
+    let sources = resolve_node_inputs(workflow, scopes)?;
+    let top_loops = collect_top_level_for_each_specs(&workflow.body);
+    if !top_loops.is_empty() {
+        let auto_data = if let Some(auto) = source.automation {
+            let row_count: i64 = conn.query_row(
+                "SELECT row_count FROM automation_data_revisions WHERE data_revision_id = ?1",
+                [&auto.data_revision_id],
+                |row| row.get(0),
+            )?;
+            Some((
+                auto.data_revision_id.clone(),
+                auto.data_content_hash.as_prefixed_str(),
+                row_count,
+            ))
+        } else {
+            None
+        };
+        for spec in &top_loops {
+            let _ = resolve_for_each_cursor_seed(spec, auto_data.as_ref(), source.inputs)?;
+        }
+    }
+    Ok(sources)
 }
 
 #[cfg(test)]

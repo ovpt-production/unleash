@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { StructuredDataView } from "../ui/StructuredDetailModal";
 import { SmartField, type SmartFieldOption } from "../SmartField";
@@ -12,6 +12,19 @@ const STEP_ID_MAX_LENGTH = 128;
 const STEP_ID_REGEX = new RegExp(`^${STEP_ID_PATTERN}$`, "u");
 const STEP_ID_FORMAT_HINT =
   "1 à 128 caractères ASCII : lettres minuscules, chiffres et séparateurs . _ - uniquement (ex. : etape.1)";
+
+function isExactRepresentableNumber(trimmed: string, parsed: number): boolean {
+  if (!Number.isFinite(parsed)) return false;
+  if (Number.isInteger(parsed) && !Number.isSafeInteger(parsed)) return false;
+  if (/^[+-]?\d+$/u.test(trimmed)) {
+    try {
+      return Number.isSafeInteger(parsed) && BigInt(trimmed) === BigInt(parsed);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
 
 function validateNumericBound(
   raw: string,
@@ -38,10 +51,16 @@ function validateNumericBound(
   if (!Number.isFinite(parsed)) {
     return { valid: false, error: "Saisissez un nombre valide." };
   }
-  if (integer && !Number.isInteger(parsed)) {
+  if (integer && (!Number.isInteger(parsed) || !/^[+-]?\d+$/u.test(trimmed))) {
     return {
       valid: false,
       error: t("ui.components.workflows.WorkflowNodeFields.saisissez_un_nombre_entier_s_226f6d"),
+    };
+  }
+  if (!isExactRepresentableNumber(trimmed, parsed)) {
+    return {
+      valid: false,
+      error: t("ui.components.workflows.WorkflowNodeFields.entier_non_representable"),
     };
   }
   if (min !== undefined && parsed < min) {
@@ -88,10 +107,19 @@ export function WorkflowTextField({
   const inputId = useId();
   const errorId = useId();
   const hintId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const isBoundedNumber = type === "number";
   const [draft, setDraft] = useState<{ source: string | number; value: string } | null>(null);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<{
+    source: string | number;
+    message: string;
+  } | null>(null);
   const activeDraft = draft?.source === value ? draft : null;
+  const activeValidationError = validationError?.source === value ? validationError.message : null;
+
+  useLayoutEffect(() => {
+    inputRef.current?.setCustomValidity("");
+  }, [value]);
 
   function validateStepId(candidate: string): string | null {
     if (!candidate)
@@ -112,7 +140,7 @@ export function WorkflowTextField({
     const customError = validateStepId(activeDraft.value);
     if (customError !== null) {
       input.setCustomValidity(customError);
-      setValidationError(customError);
+      setValidationError({ source: value, message: customError });
       input.reportValidity();
       return;
     }
@@ -132,7 +160,7 @@ export function WorkflowTextField({
           return checked.valid ? null : checked.error;
         })()
       : null;
-  const displayedError = isBoundedNumber ? numericError : validationError;
+  const displayedError = isBoundedNumber ? numericError : activeValidationError;
   const describedBy =
     [commitOnBlur ? hintId : null, displayedError ? errorId : null].filter(Boolean).join(" ") ||
     undefined;
@@ -141,6 +169,7 @@ export function WorkflowTextField({
     <div className="space-field">
       <label htmlFor={inputId}>{label}</label>
       <input
+        ref={inputRef}
         id={inputId}
         className="control-input"
         type={type}
@@ -159,8 +188,9 @@ export function WorkflowTextField({
           event.currentTarget.setCustomValidity("");
           if (commitOnBlur) {
             setDraft({ source: value, value: nextValue });
-            if (validationError !== null) {
-              setValidationError(validateStepId(nextValue));
+            if (activeValidationError !== null) {
+              const nextErr = validateStepId(nextValue);
+              setValidationError(nextErr !== null ? { source: value, message: nextErr } : null);
             }
             return;
           }
@@ -351,10 +381,12 @@ function WorkflowScalarField({
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
   const type = value === null ? "null" : typeof value;
   const scalar = ["string", "number", "boolean", "null", "undefined"].includes(type);
+  const trimmedDraft = numericDraft?.trim() ?? "";
+  const parsedDraft = trimmedDraft ? Number(trimmedDraft) : Number.NaN;
   const isInvalidNumeric =
     typeof value === "number" &&
     numericDraft !== null &&
-    (!numericDraft.trim() || !Number.isFinite(Number(numericDraft)));
+    (!trimmedDraft || !isExactRepresentableNumber(trimmedDraft, parsedDraft));
   if (!scalar)
     return (
       <details className="ovpt-disclosure q20-tech-details">
@@ -413,9 +445,11 @@ function WorkflowScalarField({
                 onChange(text);
                 return;
               }
-              // A partial number such as "-" must never enter the JSON as NaN (null).
+              // A partial or unrepresentable number must never enter the JSON as NaN or rounded.
               setNumericDraft(text);
-              if (text.trim() && Number.isFinite(Number(text))) onChange(Number(text));
+              const trimmed = text.trim();
+              const parsed = Number(trimmed);
+              if (trimmed && isExactRepresentableNumber(trimmed, parsed)) onChange(parsed);
             }}
             data-testid="workflow-node-fields-input-label"
           />
@@ -452,7 +486,7 @@ function WorkflowScalarField({
           <option value="string">
             {t("ui.components.workflows.WorkflowNodeFields.texte_ff9afe")}
           </option>
-          <option value="number">Nombre</option>
+          <option value="number">{t("ui.components.workflows.WorkflowNodeFields.nombre")}</option>
           <option value="boolean">
             {t("ui.components.workflows.WorkflowNodeFields.booleen_76d7ac")}
           </option>

@@ -51,7 +51,7 @@ function computeDiffHunks(originalText: string, modifiedText: string): readonly 
   let inHunk = false;
   let start = 1;
   for (let i = 0; i < maxLen; i += 1) {
-    const changed = (left[i] ?? "") !== (right[i] ?? "");
+    const changed = left[i] !== right[i];
     if (changed && !inHunk) {
       inHunk = true;
       start = i + 1;
@@ -66,10 +66,13 @@ function computeDiffHunks(originalText: string, modifiedText: string): readonly 
   return hunks;
 }
 
+const MAX_UNIFIED_HUNKS = 40;
+
 function buildUnifiedDiffPreview(
   originalText: string,
   modifiedText: string,
   hunks: readonly DiffHunk[],
+  activeHunkIndex: number | null,
 ): readonly UnifiedDiffEntry[] {
   const left = originalText.split("\n");
   const right = modifiedText.split("\n");
@@ -84,9 +87,29 @@ function buildUnifiedDiffPreview(
   }
   const entries: UnifiedDiffEntry[] = [];
   const contextRadius = 2;
-  const maxHunks = Math.min(hunks.length, 40);
+  const windowCount = Math.min(hunks.length, MAX_UNIFIED_HUNKS);
+  const windowStart =
+    activeHunkIndex === null || hunks.length <= MAX_UNIFIED_HUNKS
+      ? 0
+      : Math.max(
+          0,
+          Math.min(activeHunkIndex - Math.floor(MAX_UNIFIED_HUNKS / 2), hunks.length - windowCount),
+        );
+  const windowEnd = windowStart + windowCount;
+  const lineToHunkIndex = new Map<number, number>();
+  for (
+    let idx = Math.max(0, windowStart - 1);
+    idx < Math.min(hunks.length, windowEnd + 1);
+    idx += 1
+  ) {
+    const hunk = hunks[idx];
+    if (!hunk) continue;
+    for (let lineNum = hunk.startLine; lineNum <= hunk.endLine; lineNum += 1) {
+      lineToHunkIndex.set(lineNum, idx);
+    }
+  }
   let lastLineEmitted = 0;
-  for (let hIdx = 0; hIdx < maxHunks; hIdx += 1) {
+  for (let hIdx = windowStart; hIdx < windowEnd; hIdx += 1) {
     const hunk = hunks[hIdx];
     if (!hunk) continue;
     const fromLine = Math.max(1, hunk.startLine - contextRadius);
@@ -116,27 +139,28 @@ function buildUnifiedDiffPreview(
           hunkIndex: null,
         });
       } else {
+        const ownerHunkIndex = lineToHunkIndex.get(lineNum) ?? hIdx;
         if (a !== undefined) {
           entries.push({
-            key: `rem-${String(hIdx)}-${String(lineNum)}`,
+            key: `rem-${String(ownerHunkIndex)}-${String(lineNum)}`,
             lineNumber: lineNum,
             kind: "removed",
             text: a,
-            hunkIndex: hIdx,
+            hunkIndex: ownerHunkIndex,
           });
         }
         if (b !== undefined) {
           entries.push({
-            key: `add-${String(hIdx)}-${String(lineNum)}`,
+            key: `add-${String(ownerHunkIndex)}-${String(lineNum)}`,
             lineNumber: lineNum,
             kind: "added",
             text: b,
-            hunkIndex: hIdx,
+            hunkIndex: ownerHunkIndex,
           });
         }
       }
     }
-    lastLineEmitted = toLine;
+    lastLineEmitted = Math.max(lastLineEmitted, toLine);
   }
   return entries;
 }
@@ -371,9 +395,9 @@ export function DiffAndReportPanel({
   const unifiedEntries = useMemo(
     () =>
       diff && diffLayoutMode === "unified"
-        ? buildUnifiedDiffPreview(diff.originalText, diff.modifiedText, diffHunks)
+        ? buildUnifiedDiffPreview(diff.originalText, diff.modifiedText, diffHunks, activeHunkIndex)
         : [],
-    [diff, diffHunks, diffLayoutMode],
+    [activeHunkIndex, diff, diffHunks, diffLayoutMode],
   );
 
   useEffect(() => {
@@ -530,6 +554,18 @@ export function DiffAndReportPanel({
     },
     [diffHunks],
   );
+
+  useEffect(() => {
+    if (diffLayoutMode !== "unified" || activeHunkIndex === null || !unifiedHostRef.current) {
+      return;
+    }
+    const el = unifiedHostRef.current.querySelector<HTMLElement>(
+      `[data-hunk-index="${String(activeHunkIndex)}"]`,
+    );
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "center" });
+    }
+  }, [activeHunkIndex, diffLayoutMode, unifiedEntries]);
 
   const updateReportOverflow = useCallback(() => {
     const el = reportScrollRef.current;

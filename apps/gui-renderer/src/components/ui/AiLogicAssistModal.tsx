@@ -957,9 +957,11 @@ export function AiLogicAssistModal({
     setInvokeNotice(null);
     try {
       const safePrompt = [
-        `Contexte (${domain}) : explique en français simple cette erreur de logique (en 2 ou 3 phrases courtes) et propose une correction minimale.`,
-        `Erreur : ${redactedError.redacted}`,
-        `Extrait expurgé :\n${redactedSource.redacted.slice(0, 2000)}`,
+        t("ui.components.ui.AiLogicAssistModal.prompt_instruction", { p0: domain }),
+        t("ui.components.ui.AiLogicAssistModal.prompt_error_line", { p0: redactedError.redacted }),
+        t("ui.components.ui.AiLogicAssistModal.prompt_snippet_line", {
+          p0: redactedSource.redacted.slice(0, 2000),
+        }),
       ].join("\n\n");
 
       const convId = newUuid();
@@ -994,7 +996,9 @@ export function AiLogicAssistModal({
       }
 
       let modelExplanation: string | null = null;
-      let pollOutcome: "received" | "read_error" | "turn_failed" | "timeout" = "timeout";
+      let allowStructuredProposal = false;
+      let pollOutcome: "received" | "read_error" | "turn_failed" | "mismatch" | "timeout" =
+        "timeout";
       for (let attempt = 0; attempt < 45; attempt += 1) {
         if (isStale()) return;
         let queryResult: unknown = null;
@@ -1011,6 +1015,7 @@ export function AiLogicAssistModal({
         if (isStale()) return;
         if (queryResult !== null && queryResult !== undefined) {
           const detail = conversationDetail(queryResult);
+          const conversationMatches = detail.conversation.id === convId;
           const turn = detail.turns[0] ?? null;
           if (turn && (turn.state === "failed" || turn.state === "blocked")) {
             pollOutcome = "turn_failed";
@@ -1022,16 +1027,33 @@ export function AiLogicAssistModal({
             );
             break;
           }
-          const replyMsg =
-            (turn?.responseMessageId
-              ? detail.messages.find(
-                  (m) => m.id === turn.responseMessageId && m.author === "assistant",
-                )
-              : undefined) ??
-            (!turn || turn.state === "completed"
-              ? detail.messages.find((m) => m.author === "assistant")
-              : undefined);
+          let replyMsg: (typeof detail.messages)[number] | undefined;
+          if (turn?.responseMessageId) {
+            replyMsg = detail.messages.find(
+              (m) => m.id === turn.responseMessageId && m.author === "assistant",
+            );
+            if (!replyMsg && turn.state === "completed") {
+              pollOutcome = "mismatch";
+              setInvokeNotice(
+                t("ui.components.ui.AiLogicAssistModal.reponse_conversation_discordante"),
+              );
+              break;
+            }
+          } else if (!turn || turn.state === "completed") {
+            replyMsg = detail.messages.find((m) => m.author === "assistant");
+          }
           if (replyMsg && replyMsg.body.trim().length > 0) {
+            const turnVerified =
+              turn !== null &&
+              turn.state === "completed" &&
+              (!turn.responseMessageId || replyMsg.id === turn.responseMessageId) &&
+              (!turn.profileId || turn.profileId === effectiveProfileId);
+            allowStructuredProposal = conversationMatches && turnVerified;
+            if (!conversationMatches) {
+              setInvokeNotice(
+                t("ui.components.ui.AiLogicAssistModal.reponse_conversation_discordante"),
+              );
+            }
             modelExplanation = replyMsg.body.trim();
             pollOutcome = "received";
             break;
@@ -1047,7 +1069,7 @@ export function AiLogicAssistModal({
       // AUI-0742 : n’attribuer « ai_model » QUE lorsqu’un message assistant non vide est effectivement reçu.
       if (pollOutcome === "received" && modelExplanation !== null) {
         const structuredAiPatch =
-          domain === "workflow"
+          domain === "workflow" && allowStructuredProposal
             ? extractStructuredWorkflowProposal(modelExplanation, redactedSource.redacted)
             : null;
         setProposal({
@@ -1389,8 +1411,8 @@ export function AiLogicAssistModal({
                   beforeLabel: "Configuration actuelle",
                   afterLabel:
                     displayedProposal.proposalSource === "ai_model"
-                      ? "Proposition IA (forme JSON contrôlée, à valider)"
-                      : "Correction locale proposée",
+                      ? t("ui.components.ui.AiLogicAssistModal.proposition_ia_diff_label")
+                      : t("ui.components.ui.AiLogicAssistModal.correction_locale_diff_label"),
                 }}
               />
             </div>
@@ -1416,10 +1438,10 @@ export function AiLogicAssistModal({
                 }}
               >
                 {analyzing
-                  ? "Recalcul en cours…"
+                  ? t("ui.components.ui.AiLogicAssistModal.recalcul_en_cours")
                   : displayedProposal.proposalSource === "ai_model"
-                    ? "Appliquer la proposition IA"
-                    : "Appliquer la correction locale"}
+                    ? t("ui.components.ui.AiLogicAssistModal.appliquer_la_proposition_ia")
+                    : t("ui.components.ui.AiLogicAssistModal.appliquer_la_correction_locale")}
               </Button>
             ) : null}
           </div>

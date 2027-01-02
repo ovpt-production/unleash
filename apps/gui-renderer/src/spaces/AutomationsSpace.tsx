@@ -598,6 +598,8 @@ export function AutomationsSpace({
   const [draftId, setDraftId] = useState(() => initialUrlDraftId ?? newUuid());
   const activeDraftIdRef = useRef(draftId);
   activeDraftIdRef.current = draftId;
+  const hydrationSeqRef = useRef(0);
+  const activeHydrationTargetRef = useRef<string | null>(null);
   const [setupDraftRevision, setSetupDraftRevision] = useState<number>(0);
   const setupDraftRevisionRef = useRef(setupDraftRevision);
   setupDraftRevisionRef.current = setupDraftRevision;
@@ -823,8 +825,10 @@ export function AutomationsSpace({
         readonly preserveLocalOnError?: boolean;
       },
     ) => {
+      const requestSeq = ++hydrationSeqRef.current;
+      const isCurrentRequest = (): boolean => hydrationSeqRef.current === requestSeq;
       const switchingDraft = activeDraftIdRef.current !== targetDraftId;
-      activeDraftIdRef.current = targetDraftId;
+      activeHydrationTargetRef.current = targetDraftId;
       const cached = loadGuidedDraftSnapshot(transport, targetDraftId);
       setHydrationStatus({ kind: "loading", draftId: targetDraftId });
       if (switchingDraft) {
@@ -874,12 +878,13 @@ export function AutomationsSpace({
           project_id: projectId,
           payload: { draft_id: targetDraftId },
         });
-        if (activeDraftIdRef.current !== targetDraftId) {
+        if (!isCurrentRequest()) {
           return;
         }
         const rec = asRecord(resp.result);
         const rawServerRev = readOptionalNumber(rec, "revision");
         if (!fallbackMeta && (rawServerRev === null || rawServerRev <= 0)) {
+          activeHydrationTargetRef.current = null;
           setHydrationStatus({ kind: "idle" });
           return;
         }
@@ -890,6 +895,7 @@ export function AutomationsSpace({
         if (!fallbackMeta && nextState === "applied" && !options?.explicitRequest) {
           clearLastGuidedDraftId(transport, projectId);
           const freshId = newUuid();
+          activeHydrationTargetRef.current = null;
           activeDraftIdRef.current = freshId;
           setDraftId(freshId);
           setDraftState("uncreated");
@@ -986,7 +992,7 @@ export function AutomationsSpace({
                 draft_revision: rev,
               },
             });
-            if (activeDraftIdRef.current !== targetDraftId) {
+            if (!isCurrentRequest()) {
               return;
             }
             const decodedVal = decodeGuidedValidationResult(valResp.result);
@@ -1043,6 +1049,7 @@ export function AutomationsSpace({
         };
         saveGuidedDraftSnapshot(transport, nextSnapshot);
         applySnapshotToForm(nextSnapshot, resolvedValidationReport);
+        activeHydrationTargetRef.current = null;
         setHydrationStatus({ kind: "idle" });
         if (options?.preserveLocalOnError && pendingReloadBackupRef.current) {
           setDiscardedLocalEdits(pendingReloadBackupRef.current);
@@ -1065,7 +1072,8 @@ export function AutomationsSpace({
         }
         return rev;
       } catch (error) {
-        if (activeDraftIdRef.current === targetDraftId) {
+        if (isCurrentRequest()) {
+          activeHydrationTargetRef.current = null;
           const details = extractErrorDetails(error);
           if (cached && fallbackMeta && !options?.preserveLocalOnError) {
             applySnapshotToForm({ ...cached, validationId: null, previewDigest: null }, null);
@@ -1096,7 +1104,16 @@ export function AutomationsSpace({
       const urlDraftId = rawDraft && isValidUuid(rawDraft) ? rawDraft.trim() : null;
       setStep(targetStep);
       if (urlDraftId && urlDraftId !== activeDraftIdRef.current) {
-        void hydrateDraftFromDaemon(urlDraftId, null, { explicitRequest: true });
+        if (activeHydrationTargetRef.current !== urlDraftId) {
+          void hydrateDraftFromDaemon(urlDraftId, null, { explicitRequest: true });
+        }
+      } else if (
+        activeHydrationTargetRef.current !== null &&
+        (!urlDraftId || urlDraftId === activeDraftIdRef.current)
+      ) {
+        hydrationSeqRef.current += 1;
+        activeHydrationTargetRef.current = null;
+        setHydrationStatus({ kind: "idle" });
       }
     };
     window.addEventListener("popstate", handlePopState);
@@ -1185,6 +1202,8 @@ export function AutomationsSpace({
 
     previousProjectIdRef.current = projectId;
     hydratedNonceRef.current = null;
+    hydrationSeqRef.current += 1;
+    activeHydrationTargetRef.current = null;
     ++proofVersion.current;
     setSetupPreview({ status: "idle" });
     setAppliedReceipt(null);
@@ -2107,6 +2126,8 @@ export function AutomationsSpace({
 
   // AUI-1159 : Nouvelle préparation réinitialise TOUS les champs (objectif, sources, budget, politique, options)
   const handleResetNewDraft = useCallback(() => {
+    hydrationSeqRef.current += 1;
+    activeHydrationTargetRef.current = null;
     ++proofVersion.current;
     clearLastGuidedDraftId(transport, projectId);
     const defaultTplId = defaultTemplate?.id ?? "template.reconcile-csv";
@@ -2156,6 +2177,8 @@ export function AutomationsSpace({
 
   // AUI-1159 : action distincte et explicite de duplication d'une préparation
   const handleDuplicateDraft = useCallback(() => {
+    hydrationSeqRef.current += 1;
+    activeHydrationTargetRef.current = null;
     ++proofVersion.current;
     const freshId = newUuid();
     activeDraftIdRef.current = freshId;

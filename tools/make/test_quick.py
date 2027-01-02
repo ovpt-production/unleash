@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -17,10 +18,14 @@ if str(SCRIPT_DIR) not in sys.path:
 from demo import build_workflow_for_level  # noqa: E402
 from unleash_ipc import (  # noqa: E402
     DaemonSession,
+    _check_validation_identity,
     _is_validation_report_valid,
     check_web_status,
     resolve_socket_path,
 )
+
+MAX_SIMULATION_PATHS = 8
+SMOKE_SCENARIO_NAME = "smoke-dry-run"
 
 
 def main() -> int:
@@ -71,6 +76,13 @@ def main() -> int:
         val = cli.query("GetWorkflowValidation", {"validation_report_id": val_id}, project_id=proj_id)
         if not _is_validation_report_valid(val):
             raise RuntimeError(f"Validation échouée: {val}")
+        _check_validation_identity(
+            val,
+            project_id=proj_id,
+            draft_id=draft_id,
+            draft_revision=1,
+            validation_report_id=val_id,
+        )
         sim_rcpt = cli.command(
             "SimulateWorkflow",
             draft_id,
@@ -78,9 +90,9 @@ def main() -> int:
             {
                 "draft_id": draft_id,
                 "validation_report_id": val_id,
-                "scenario_name": "smoke-dry-run",
+                "scenario_name": SMOKE_SCENARIO_NAME,
                 "seed": 42,
-                "max_paths": 8,
+                "max_paths": MAX_SIMULATION_PATHS,
                 "fixtures": {},
             },
             project_id=proj_id,
@@ -90,14 +102,38 @@ def main() -> int:
         if not sim_id:
             raise RuntimeError(f"SimulateWorkflow n'a retourné aucun simulation_id : {sim_rcpt}")
         sim_proj = cli.query("GetWorkflowSimulation", {"simulation_id": sim_id}, project_id=proj_id)
+        if not isinstance(sim_proj, dict):
+            raise RuntimeError(f"CDX-UNL-027: projection de simulation invalide : {sim_proj!r}")
+        for field, expected in (
+            ("simulation_id", sim_id),
+            ("project_id", proj_id),
+            ("draft_id", draft_id),
+            ("validation_report_id", val_id),
+            ("scenario_name", SMOKE_SCENARIO_NAME),
+        ):
+            if field in sim_proj and sim_proj[field] != expected:
+                raise RuntimeError(
+                    f"CDX-UNL-027: simulation incohérente ({field}={sim_proj[field]!r}, attendu {expected!r}): {sim_proj}"
+                )
         sim_status = sim_proj.get("result_status")
         sim_paths = sim_proj.get("explored_paths_count")
         sim_trace = sim_proj.get("trace")
-        if sim_status not in ("completed", "succeeded") or not isinstance(sim_paths, int) or sim_paths < 1:
+        if (
+            sim_status not in ("completed", "succeeded")
+            or isinstance(sim_paths, bool)
+            or not isinstance(sim_paths, int)
+            or sim_paths < 1
+            or sim_paths > MAX_SIMULATION_PATHS
+        ):
             raise RuntimeError(
                 f"CDX-UNL-027: simulation invalide ou incomplète : status={sim_status!r}, paths={sim_paths!r}, proj={sim_proj}"
             )
-        if not isinstance(sim_trace, dict) or not sim_trace.get("steps"):
+        steps = sim_trace.get("steps") if isinstance(sim_trace, dict) else None
+        if (
+            not isinstance(steps, list)
+            or not steps
+            or not all(isinstance(step, dict) and bool(step) for step in steps)
+        ):
             raise RuntimeError(f"CDX-UNL-027: trace de simulation absente ou vide : {sim_proj}")
         print(
             f"[test-quick] 4/5 Workflow validé + dry-run OK (simulation={sim_id}, status={sim_status}, paths={sim_paths})"
@@ -116,9 +152,13 @@ def main() -> int:
         print(f"[test-quick] 5/5 Sauvegarde RequestBackup -> completed ({backup_id})")
 
     dt = time.monotonic() - t0
-    print(f"\n[OK] test-quick validé en {dt:.2f}s (< 30s).")
     if dt >= 30.0:
         raise RuntimeError(f"test-quick a dépassé 30s ({dt:.2f}s)")
+    if float(f"{dt:.2f}") >= 30.0:
+        dt_label = f"{dt:.3f}" if float(f"{dt:.3f}") < 30.0 else f"{math.floor(dt * 1000) / 1000:.3f}"
+    else:
+        dt_label = f"{dt:.2f}"
+    print(f"\n[OK] test-quick validé en {dt_label}s (< 30s).")
     return 0
 
 

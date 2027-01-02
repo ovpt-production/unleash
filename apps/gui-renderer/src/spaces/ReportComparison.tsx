@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { SmartField } from "../components/SmartField";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
@@ -146,6 +146,79 @@ function deltaTone(key: string, delta: number): "neutral" | "success" | "danger"
   return "neutral";
 }
 
+type ComparisonSelection = {
+  readonly leftId: string;
+  readonly rightId: string;
+  readonly cursor: string | null;
+  readonly cursorHistory: readonly (string | null)[];
+};
+
+function comparisonPairKey(leftId: string, rightId: string): string {
+  return `${leftId}:${rightId}`;
+}
+
+function readComparisonSelectionFromUrl(reportId: string): ComparisonSelection {
+  const urlRightId = readUrlSearchParam("compareReport") ?? "";
+  const validRight = urlRightId.trim().length > 0 && urlRightId !== reportId;
+  const urlPair = readUrlSearchParam("comparePair");
+  const pairMatches =
+    validRight && (urlPair === null || urlPair === comparisonPairKey(reportId, urlRightId));
+  const urlCursor = pairMatches ? readUrlSearchParam("compareCursor") : null;
+  return {
+    leftId: reportId,
+    rightId: validRight ? urlRightId : "",
+    cursor: urlCursor,
+    cursorHistory: [],
+  };
+}
+
+function selectPreviousCandidate(
+  reports: readonly ReportChoice[],
+  reportId: string,
+  left: ReportSnapshot | null,
+): ReportChoice | null {
+  const currentIndex = reports.findIndex((report) => report.reportId === reportId);
+  const currentReport = currentIndex >= 0 ? (reports[currentIndex] ?? null) : null;
+  const currentScope = left?.scope ?? currentReport?.scope ?? null;
+  const currentCapturedAt = left?.capturedAt ?? currentReport?.capturedAt ?? null;
+  const candidates = reports.filter((report) => report.reportId !== reportId);
+  const scoped = currentScope
+    ? candidates.filter((report) => report.scope === currentScope)
+    : candidates;
+  if (scoped.length === 0) {
+    return null;
+  }
+  if (currentCapturedAt !== null) {
+    let bestEarlier: ReportChoice | null = null;
+    for (const candidate of scoped) {
+      if (candidate.capturedAt !== null && candidate.capturedAt < currentCapturedAt) {
+        if (
+          bestEarlier === null ||
+          (bestEarlier.capturedAt !== null && candidate.capturedAt > bestEarlier.capturedAt)
+        ) {
+          bestEarlier = candidate;
+        }
+      }
+    }
+    if (bestEarlier !== null) {
+      return bestEarlier;
+    }
+    if (currentIndex >= 0) {
+      return (
+        scoped.find(
+          (candidate) =>
+            candidate.capturedAt === currentCapturedAt && reports.indexOf(candidate) > currentIndex,
+        ) ?? null
+      );
+    }
+    return null;
+  }
+  if (currentIndex >= 0) {
+    return scoped.find((candidate) => reports.indexOf(candidate) > currentIndex) ?? null;
+  }
+  return scoped[0] ?? null;
+}
+
 export function ReportComparison({
   transport,
   reports,
@@ -164,16 +237,13 @@ export function ReportComparison({
   attempt: number;
 }) {
   useI18n();
-  const [selection, setSelection] = useState<{
-    rightId: string;
-    cursor: string | null;
-    cursorHistory: readonly (string | null)[];
-  }>(() => {
-    const initialRightId = readUrlSearchParam("compareReport") ?? "";
-    const initialCursor = initialRightId ? readUrlSearchParam("compareCursor") : null;
-    return { rightId: initialRightId, cursor: initialCursor, cursorHistory: [] };
-  });
-  const { rightId, cursor, cursorHistory } = selection;
+  const [selection, setSelection] = useState<ComparisonSelection>(() =>
+    readComparisonSelectionFromUrl(reportId),
+  );
+  const sameLeft = selection.leftId === reportId;
+  const rightId = selection.rightId === reportId ? "" : selection.rightId;
+  const cursor = sameLeft && rightId ? selection.cursor : null;
+  const cursorHistory = sameLeft && rightId ? selection.cursorHistory : [];
   const [detailsOpen, setDetailsOpen] = useState(() => {
     const initialRightId = readUrlSearchParam("compareReport");
     return Boolean(
@@ -182,12 +252,39 @@ export function ReportComparison({
   });
   const [retry, setRetry] = useState(0);
   const [snapshotRetry, setSnapshotRetry] = useState(0);
+  useEffect(() => {
+    setSelection((prev) =>
+      prev.leftId === reportId
+        ? prev
+        : {
+            leftId: reportId,
+            rightId: prev.rightId === reportId ? "" : prev.rightId,
+            cursor: null,
+            cursorHistory: [],
+          },
+    );
+  }, [reportId]);
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handlePopState = () => {
+      const next = readComparisonSelectionFromUrl(reportId);
+      setSelection(next);
+      setDetailsOpen(Boolean(next.rightId));
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [reportId]);
   const candidates = reports.filter((report) => report.reportId !== reportId);
   // AUI-1073 : résoudre le second rapport par identifiant même s'il n'est pas encore dans la page courante.
   const rightSelected = rightId.trim().length > 0 && rightId !== reportId;
   useUrlSearchParamSync({
     compareReport: rightSelected ? rightId : null,
     compareCursor: rightSelected ? cursor : null,
+    comparePair: rightSelected && cursor ? comparisonPairKey(reportId, rightId) : null,
   });
   const request = useMemo<GuiQueryInput | null>(
     () =>
@@ -227,17 +324,20 @@ export function ReportComparison({
       : null;
   const left = leftSnapshot?.id === reportId ? leftSnapshot : null;
 
-  const previousCandidate = candidates[0] ?? null;
+  const previousCandidate = selectPreviousCandidate(reports, reportId, left);
 
   return (
     <div className="catalog-stack">
-      {previousCandidate ? (
+      {candidates.length > 0 ? (
         <div className="space-actions">
           <Button
             className="control-button"
             data-testid="report-compare-previous"
+            isDisabled={!previousCandidate}
             onPress={() => {
+              if (!previousCandidate) return;
               setSelection({
+                leftId: reportId,
                 rightId: previousCandidate.reportId,
                 cursor: null,
                 cursorHistory: [],
@@ -291,7 +391,7 @@ export function ReportComparison({
             ]}
             value={rightSelected ? rightId : ""}
             onValueChange={(id) => {
-              setSelection({ rightId: id, cursor: null, cursorHistory: [] });
+              setSelection({ leftId: reportId, rightId: id, cursor: null, cursorHistory: [] });
             }}
             testId="report-comparison-field-rapport-de-comparaison"
           />
@@ -451,7 +551,12 @@ export function ReportComparison({
                         <Button
                           className="control-button"
                           onPress={() => {
-                            setSelection({ rightId, cursor: null, cursorHistory: [] });
+                            setSelection({
+                              leftId: reportId,
+                              rightId,
+                              cursor: null,
+                              cursorHistory: [],
+                            });
                           }}
                           data-testid="report-comparison-btn-premiere-page"
                         >
@@ -464,6 +569,7 @@ export function ReportComparison({
                           onPress={() => {
                             const previousCursor = cursorHistory.at(-1) ?? null;
                             setSelection({
+                              leftId: reportId,
                               rightId,
                               cursor: previousCursor,
                               cursorHistory: cursorHistory.slice(0, -1),
@@ -479,6 +585,7 @@ export function ReportComparison({
                           className="control-button"
                           onPress={() => {
                             setSelection({
+                              leftId: reportId,
                               rightId,
                               cursor: page.nextCursor,
                               cursorHistory: [...cursorHistory, cursor],
@@ -531,7 +638,7 @@ export function ReportComparison({
                 <Button
                   className="control-button"
                   onPress={() => {
-                    setSelection({ rightId, cursor: null, cursorHistory: [] });
+                    setSelection({ leftId: reportId, rightId, cursor: null, cursorHistory: [] });
                   }}
                   data-testid="report-comparison-btn-premiere-page-2"
                 >
@@ -544,6 +651,7 @@ export function ReportComparison({
                   onPress={() => {
                     const previousCursor = cursorHistory.at(-1) ?? null;
                     setSelection({
+                      leftId: reportId,
                       rightId,
                       cursor: previousCursor,
                       cursorHistory: cursorHistory.slice(0, -1),

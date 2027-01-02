@@ -138,7 +138,7 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
       {objective ? <p>{objective}</p> : null}
       {responsibilities.length > 0 ? (
         <>
-          <h4>Consignes</h4>
+          <h4>{t("ui.spaces.RegistryPreview.consignes")}</h4>
           <ul>
             {responsibilities.map((item) => (
               <li key={item}>{item}</li>
@@ -148,7 +148,7 @@ export function RegistryDocumentPreview({ document }: { document: Record<string,
       ) : null}
       {instructions ? (
         <>
-          <h4>Consignes</h4>
+          <h4>{t("ui.spaces.RegistryPreview.consignes")}</h4>
           <pre>{instructions}</pre>
         </>
       ) : null}

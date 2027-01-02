@@ -1533,18 +1533,153 @@ export async function inspectRunControlReceipt(
  */
 const SERVER_ASSIGNED_AGGREGATE_OPS = new Set<OperationName>([
   "ExportBundle",
-  "ImportAutomationData",
-  "ValidateAutomationData",
   "EvaluateAutomationDraft",
   "RequestBackup",
   "ValidateWorkflowDraft",
   "SimulateWorkflow",
 ]);
 
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function deterministicAggregateUuid(raw: string): string {
+  const trimmed = raw.trim();
+  if (isValidUuid(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  const bytes = new TextEncoder().encode(trimmed);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  const rotr = (n: number, bits: number) => (n >>> bits) | (n << (32 - bits));
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const w15 = w[i - 15] ?? 0;
+      const w2 = w[i - 2] ?? 0;
+      const w16 = w[i - 16] ?? 0;
+      const w7 = w[i - 7] ?? 0;
+      const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3);
+      const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10);
+      w[i] = (w16 + s0 + w7 + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + s1 + ch + (SHA256_K[i] ?? 0) + (w[i] ?? 0)) >>> 0;
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (s0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  const hex = [h0, h1, h2, h3].map((part) => part.toString(16).padStart(8, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join("-");
+}
+
+function doesReceiptMatchCommand(
+  operation: OperationName,
+  command: GuiCommandInput,
+  receipt: {
+    readonly command_id: string;
+    readonly receipt_id: string;
+    readonly aggregate_id: string;
+    readonly result_ref?: string | null | undefined;
+  },
+): boolean {
+  if (
+    receipt.command_id !== command.command_id ||
+    typeof receipt.receipt_id !== "string" ||
+    receipt.receipt_id.trim().length === 0 ||
+    typeof receipt.aggregate_id !== "string" ||
+    receipt.aggregate_id.trim().length === 0
+  ) {
+    return false;
+  }
+  if (receipt.aggregate_id === command.aggregate_id) {
+    return true;
+  }
+  if (operation === "ValidateAutomationData") {
+    const dataRevisionId =
+      typeof command.payload.data_revision_id === "string"
+        ? command.payload.data_revision_id.trim()
+        : "";
+    const resultRef = typeof receipt.result_ref === "string" ? receipt.result_ref.trim() : "";
+    const hasServerReportRef =
+      resultRef.startsWith("evaluation-report:") &&
+      resultRef.slice("evaluation-report:".length).trim().length > 0;
+    return (
+      dataRevisionId.length > 0 &&
+      hasServerReportRef &&
+      receipt.aggregate_id.toLowerCase() === deterministicAggregateUuid(dataRevisionId)
+    );
+  }
+  if (operation === "ImportAutomationData") {
+    return !isValidNonNilUuid(command.aggregate_id);
+  }
+  return SERVER_ASSIGNED_AGGREGATE_OPS.has(operation);
+}
+
 function extractCurrentTerminalReceipt(
   inspectedResult: unknown,
-  expectedCommandId: string,
-  expectedAggregateId?: string,
+  operation: OperationName,
+  command: GuiCommandInput,
 ): CommandReceipt | null {
   const inspection = asOptionalRecord(inspectedResult);
   if (!inspection || inspection.lineage_status !== "current") {
@@ -1554,11 +1689,15 @@ function extractCurrentTerminalReceipt(
   const cursor = asOptionalRecord(receipt?.event_cursor);
   if (
     !receipt ||
-    receipt.command_id !== expectedCommandId ||
+    typeof receipt.command_id !== "string" ||
     typeof receipt.receipt_id !== "string" ||
-    receipt.receipt_id.trim().length === 0 ||
     typeof receipt.aggregate_id !== "string" ||
-    (expectedAggregateId !== undefined && receipt.aggregate_id !== expectedAggregateId) ||
+    !doesReceiptMatchCommand(operation, command, {
+      command_id: receipt.command_id,
+      receipt_id: receipt.receipt_id,
+      aggregate_id: receipt.aggregate_id,
+      result_ref: typeof receipt.result_ref === "string" ? receipt.result_ref : null,
+    }) ||
     typeof receipt.accepted_at !== "string" ||
     receipt.accepted_at.trim().length === 0 ||
     typeof receipt.new_revision !== "number" ||
@@ -1620,6 +1759,7 @@ export type SpaceCommandHandle = {
   ) => Promise<CommandReceipt | null>;
   readonly retryPreserved: () => Promise<boolean>;
   readonly inspectReceipt: () => Promise<void>;
+  readonly reset?: () => void;
   readonly clearStaleLineage?: () => void;
   readonly refreshStaleLineage?: () => Promise<boolean>;
 };
@@ -1714,11 +1854,7 @@ export function useSpaceCommand(
         if (!mountedRef.current) {
           return null;
         }
-        if (
-          receipt.command_id !== command.command_id ||
-          (!SERVER_ASSIGNED_AGGREGATE_OPS.has(operation) &&
-            receipt.aggregate_id !== command.aggregate_id)
-        ) {
+        if (!doesReceiptMatchCommand(operation, command, receipt)) {
           setState({
             kind: "outcome_unknown",
             operation,
@@ -1847,8 +1983,8 @@ export function useSpaceCommand(
       if (request !== inspection.current || !mountedRef.current) return;
       const reconciled = extractCurrentTerminalReceipt(
         response.result,
-        currentCommand.command_id,
-        currentCommand.aggregate_id,
+        currentOperation,
+        currentCommand,
       );
       if (reconciled !== null) {
         const stillMatches =
@@ -1899,12 +2035,21 @@ export function useSpaceCommand(
     }
   }, [state, transport]);
 
+  const reset = useCallback((): void => {
+    if (inFlight.current) {
+      return;
+    }
+    inspection.current += 1;
+    setState({ kind: "idle" });
+  }, []);
+
   return {
     state,
     submit,
     submitReceipt,
     retryPreserved,
     inspectReceipt,
+    reset,
     clearStaleLineage,
     refreshStaleLineage,
   };
@@ -2767,27 +2912,37 @@ function isValidNonNilUuid(value: string): boolean {
   return isValidUuid(trimmed) && trimmed.toLowerCase() !== NIL_UUID;
 }
 
-function extractNotificationSequence(
+function extractNotificationForStream(
   notification: GuiStreamNotification,
-  sub: StreamSubscription | null,
-): number | null {
-  let latest: number | null = null;
-  if ("cursor" in notification) {
-    latest = notification.cursor.sequence;
+  expectedStreamId: string | null,
+): {
+  readonly matched: boolean;
+  readonly sequence: number | null;
+  readonly streamId: string | null;
+} {
+  if (notification.kind === "disconnected") {
+    return { matched: true, sequence: null, streamId: null };
   }
+  const notificationStreamId =
+    notification.kind === "events"
+      ? notification.cursor.stream_id
+      : notification.watermark.stream_id;
+  if (expectedStreamId !== null && notificationStreamId !== expectedStreamId) {
+    return { matched: false, sequence: null, streamId: notificationStreamId };
+  }
+  let latest: number =
+    notification.kind === "events" ? notification.cursor.sequence : notification.watermark.sequence;
   if (notification.kind === "events" && notification.events.length > 0) {
     for (const ev of notification.events) {
-      if (latest === null || ev.sequence > latest) {
+      if (expectedStreamId !== null && ev.stream_id && ev.stream_id !== expectedStreamId) {
+        continue;
+      }
+      if (ev.sequence > latest) {
         latest = ev.sequence;
       }
     }
   }
-  if (sub && typeof sub.cursor.sequence === "number") {
-    if (latest === null || sub.cursor.sequence > latest) {
-      latest = sub.cursor.sequence;
-    }
-  }
-  return latest;
+  return { matched: true, sequence: latest, streamId: notificationStreamId };
 }
 
 type ParityFieldErrors = {
@@ -2876,8 +3031,10 @@ export function ParityOperationDrawer({
   const streamSubRef = useRef<StreamSubscription | null>(null);
   const streamAttemptRef = useRef(0);
   const querySeqRef = useRef(0);
+  const prevProjectIdRef = useRef(projectId);
   const mountedRef = useRef(true);
   const cmd = useSpaceCommand(transport);
+  const resetCmd = cmd.reset;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2889,6 +3046,25 @@ export function ParityOperationDrawer({
       streamSubRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (prevProjectIdRef.current === projectId) {
+      return;
+    }
+    prevProjectIdRef.current = projectId;
+    querySeqRef.current += 1;
+    setGuidedRunningId(null);
+    setQueryPreview(null);
+    setValidationError(null);
+    streamAttemptRef.current += 1;
+    streamSubRef.current?.close();
+    streamSubRef.current = null;
+    setStreamConnecting(false);
+    setStreamState(null);
+    setStreamEvents([]);
+    setStreamNotice(null);
+    resetCmd?.();
+  }, [projectId, resetCmd]);
 
   useEffect(() => {
     if (!projectInputTouched) {
@@ -2962,6 +3138,7 @@ export function ParityOperationDrawer({
     setValidationError(null);
     setFieldErrors({});
     setQueryPreview(null);
+    resetCmd?.();
   };
 
   const closeEditor = (): void => {
@@ -2972,6 +3149,7 @@ export function ParityOperationDrawer({
     setValidationError(null);
     setFieldErrors({});
     setQueryPreview(null);
+    resetCmd?.();
   };
 
   const isSensitive =
@@ -3072,7 +3250,11 @@ export function ParityOperationDrawer({
         return;
       }
       try {
-        const observedSeq = { value: null as number | null };
+        const earlyNotifications: Array<{
+          readonly streamId: string | null;
+          readonly sequence: number | null;
+          readonly notification: GuiStreamNotification;
+        }> = [];
         const sub = await transport.subscribeEvents(
           {
             project_id: effectiveProject,
@@ -3083,19 +3265,37 @@ export function ParityOperationDrawer({
             if (!mountedRef.current || attempt !== streamAttemptRef.current) {
               return;
             }
-            setStreamEvents((prev) => [...prev, notification].slice(-20));
             if (notification.kind === "disconnected") {
               streamSubRef.current = null;
               setStreamState(null);
+              setStreamEvents((prev) => [...prev, notification].slice(-20));
               setStreamNotice(notification.reason || null);
               return;
             }
-            const nextSeq = extractNotificationSequence(notification, streamSubRef.current);
+            const activeSub = streamSubRef.current;
+            const parsed = extractNotificationForStream(
+              notification,
+              activeSub ? activeSub.cursor.stream_id : null,
+            );
+            if (!activeSub) {
+              earlyNotifications.push({
+                streamId: parsed.streamId,
+                sequence: parsed.sequence,
+                notification,
+              });
+              return;
+            }
+            if (!parsed.matched) {
+              setStreamNotice(t("parity.streamMismatchResync"));
+              return;
+            }
+            setStreamEvents((prev) => [...prev, notification].slice(-20));
+            const nextSeq = parsed.sequence;
             if (nextSeq !== null) {
-              observedSeq.value =
-                observedSeq.value === null ? nextSeq : Math.max(observedSeq.value, nextSeq);
               setStreamState((prev) =>
-                prev && nextSeq > prev.currentSequence
+                prev &&
+                prev.streamId === activeSub.cursor.stream_id &&
+                nextSeq > prev.currentSequence
                   ? { ...prev, currentSequence: nextSeq }
                   : prev,
               );
@@ -3108,8 +3308,22 @@ export function ParityOperationDrawer({
         }
         streamSubRef.current = sub;
         const startSeq = sub.cursor.sequence;
-        const initialCurrent =
-          observedSeq.value !== null ? Math.max(startSeq, observedSeq.value) : startSeq;
+        let initialCurrent = startSeq;
+        const matchingEarlyEvents: GuiStreamNotification[] = [];
+        let sawForeignEarlyNotification = false;
+        for (const item of earlyNotifications) {
+          if (item.streamId !== null && item.streamId !== sub.cursor.stream_id) {
+            sawForeignEarlyNotification = true;
+            continue;
+          }
+          matchingEarlyEvents.push(item.notification);
+          if (item.sequence !== null && item.sequence > initialCurrent) {
+            initialCurrent = item.sequence;
+          }
+        }
+        if (matchingEarlyEvents.length > 0) {
+          setStreamEvents((prev) => [...prev, ...matchingEarlyEvents].slice(-20));
+        }
         setStreamState({
           sub,
           streamId: sub.cursor.stream_id,
@@ -3117,7 +3331,9 @@ export function ParityOperationDrawer({
           currentSequence: initialCurrent,
         });
         setStreamNotice(
-          t("ui.spaces.shared.abonnement_en_direct_actif_d_f1ef0e", { p0: String(startSeq) }),
+          sawForeignEarlyNotification
+            ? t("parity.streamMismatchResync")
+            : t("ui.spaces.shared.abonnement_en_direct_actif_d_f1ef0e", { p0: String(startSeq) }),
         );
       } catch (error) {
         if (!mountedRef.current || attempt !== streamAttemptRef.current) {
@@ -3187,7 +3403,7 @@ export function ParityOperationDrawer({
       const details = extractErrorDetails(error);
       setValidationError(`${action.label} → erreur : ${details.message}`);
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && reqSeq === querySeqRef.current) {
         setGuidedRunningId(null);
       }
     }
@@ -3200,6 +3416,11 @@ export function ParityOperationDrawer({
         if (!event.currentTarget.open) {
           stopStream();
           querySeqRef.current += 1;
+          setGuidedRunningId(null);
+          setQueryPreview(null);
+          setValidationError(null);
+          setStreamEvents([]);
+          resetCmd?.();
         }
       }}
     >

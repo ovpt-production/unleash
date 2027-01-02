@@ -263,6 +263,7 @@ export function SettingsSpace({
     () => initialResolved.category === "security" && initialResolved.security === "connectors",
   );
   const [connectorsDraft, setConnectorsDraft] = useState<string>(() => readConnectorsDraft());
+  const [connectorsDraftClearNonce, setConnectorsDraftClearNonce] = useState(0);
   const targetNonceRef = useRef(target?.nonce ?? null);
   targetNonceRef.current = target?.nonce ?? null;
   const lastSyncedRef = useRef<{
@@ -606,6 +607,7 @@ export function SettingsSpace({
                         onPress={() => {
                           setConnectorsDraft("");
                           writeConnectorsDraft("");
+                          setConnectorsDraftClearNonce((count) => count + 1);
                         }}
                         data-testid="settings-btn-effacer-le-brouillon"
                       >
@@ -625,7 +627,10 @@ export function SettingsSpace({
                         />
                       }
                     >
-                      <ConnectorsSpace transport={transport} />
+                      <ConnectorsSpace
+                        transport={transport}
+                        draftClearNonce={connectorsDraftClearNonce}
+                      />
                     </Suspense>
                   </SpaceErrorBoundary>
                 </div>
