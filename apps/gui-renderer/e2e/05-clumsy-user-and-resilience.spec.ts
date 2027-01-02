@@ -89,6 +89,83 @@ test.describe("05 — Utilisateur maladroit, résilience SSE, Back/Forward et re
     await navigateToSpace(page, "activity");
     await waitForDaemonConnected(page, 25_000);
 
+    // Vérifie qu'au moins une nouvelle trame SSE réelle (`snapshot_loaded` ou `events`) est bien
+    // livrée par `/api/v1/events` après la reprise réseau (ne jamais certifier SSE sans trame).
+    const sseFrame = await page.evaluate(async () => {
+      const authResp = await fetch("/api/v1/auth/status", {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      if (!authResp.ok) {
+        return { ok: false, status: authResp.status, contentType: "", frame: "" };
+      }
+      const auth = (await authResp.json()) as { csrf_token?: string | null };
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => {
+        controller.abort();
+      }, 10_000);
+      try {
+        const headers: Record<string, string> = {
+          Accept: "text/event-stream",
+          "Cache-Control": "no-cache",
+        };
+        if (typeof auth.csrf_token === "string" && auth.csrf_token.length > 0) {
+          headers["X-Unleash-CSRF"] = auth.csrf_token;
+        }
+        const resp = await fetch("/api/v1/events", {
+          method: "GET",
+          credentials: "same-origin",
+          headers,
+          signal: controller.signal,
+        });
+        const contentType = resp.headers.get("content-type") ?? "";
+        if (!resp.ok || !contentType.includes("text/event-stream") || resp.body === null) {
+          return { ok: false, status: resp.status, contentType, frame: "" };
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        try {
+          for (;;) {
+            const chunk = await reader.read();
+            if (chunk.done) {
+              break;
+            }
+            buffer += decoder.decode(chunk.value, { stream: true });
+            const blocks = buffer.replace(/\r\n/g, "\n").split("\n\n");
+            buffer = blocks.pop() ?? "";
+            for (const block of blocks) {
+              const dataLines = block
+                .split("\n")
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => line.slice(5).trim());
+              if (dataLines.length > 0) {
+                return {
+                  ok: true,
+                  status: resp.status,
+                  contentType,
+                  frame: dataLines.join("\n"),
+                };
+              }
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+        return { ok: false, status: resp.status, contentType, frame: "" };
+      } finally {
+        window.clearTimeout(timer);
+        controller.abort();
+      }
+    });
+    expect(sseFrame.ok).toBe(true);
+    expect(sseFrame.status).toBe(200);
+    expect(sseFrame.contentType).toContain("text/event-stream");
+    expect(sseFrame.frame.length).toBeGreaterThan(0);
+    const parsedFrame = JSON.parse(sseFrame.frame) as { kind?: string };
+    expect(["snapshot_loaded", "events"]).toContain(parsedFrame.kind ?? "");
+
     await strictGuard.assertSurfaceClean({
       forbiddenSub: user.id,
       checkUuids: true,

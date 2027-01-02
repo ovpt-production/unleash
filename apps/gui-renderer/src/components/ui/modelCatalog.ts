@@ -63,7 +63,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "lmstudio",
     providerKind: "lmstudio",
     name: "LM Studio",
-    subtitle: "Serveur local compatible OpenAI avec interface bureau",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.lmstudio_subtitle");
+    },
     family: "local",
     dialect: "openai_chat_completions",
     defaultEndpoint: "http://127.0.0.1:1234/v1",
@@ -165,7 +167,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "tgi",
     providerKind: "tgi",
     name: "Hugging Face TGI",
-    subtitle: "Text Generation Inference sur votre infrastructure",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.tgi_subtitle");
+    },
     family: "self_hosted",
     dialect: "openai_chat_completions",
     defaultEndpoint: "https://tgi.internal/v1",
@@ -312,6 +316,12 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
         outputUsdPerMillion: 10.0,
       },
       {
+        id: "gpt-6-luna",
+        capabilities: ["tools", "vision"],
+        inputUsdPerMillion: 0.1,
+        outputUsdPerMillion: 0.5,
+      },
+      {
         id: "gpt-5.4",
         capabilities: ["tools", "vision", "reasoning"],
         inputUsdPerMillion: 2.0,
@@ -329,7 +339,9 @@ export const PROVIDER_WIZARD_PRESETS: readonly [ProviderWizardPreset, ...Provide
     presetId: "anthropic",
     providerKind: "anthropic",
     name: "Anthropic",
-    subtitle: "Famille Claude 5 (Fable, Sonnet, Haiku)",
+    get subtitle() {
+      return t("ui.components.ui.modelCatalog.anthropic_subtitle");
+    },
     family: "cloud",
     dialect: "anthropic_messages",
     defaultEndpoint: "https://api.anthropic.com/v1",
@@ -508,7 +520,9 @@ export const CAPABILITY_LABELS: Readonly<Record<ModelCapability, string>> = {
     return t("ui.components.ui.modelCatalog.outils_e1fe47");
   },
   vision: "Vision",
-  reasoning: "Raisonnement",
+  get reasoning() {
+    return t("ui.components.ui.modelCatalog.raisonnement");
+  },
 };
 
 export const SOVEREIGNTY_LABELS: Readonly<Record<SovereigntyTier, string>> = {
@@ -521,12 +535,29 @@ export const SOVEREIGNTY_LABELS: Readonly<Record<SovereigntyTier, string>> = {
   cloud: "Cloud",
 };
 
+const STRICT_KEBAB_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HASHED_SLUG_SUFFIX_RE = /-h[0-9a-f]{8}$/;
+
+function fnv1aHex32(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
 export function modelOptionSlug(id: string): string {
-  return id
-    .trim()
+  const trimmed = id.trim();
+  if (STRICT_KEBAB_SLUG_RE.test(trimmed) && !HASHED_SLUG_SUFFIX_RE.test(trimmed)) {
+    return trimmed;
+  }
+  const base = trimmed
     .toLowerCase()
-    .replace(/[^a-z0-9._:-]+/g, "-")
+    .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+  const digest = fnv1aHex32(trimmed);
+  return base.length > 0 ? `${base}-h${digest}` : `model-h${digest}`;
 }
 
 export function inferModelCapabilities(

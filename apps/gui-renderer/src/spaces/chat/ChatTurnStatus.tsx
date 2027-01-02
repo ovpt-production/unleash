@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Button } from "react-aria-components";
-import type { ReasonCode } from "../../generated/ReasonCode";
 import { t, useI18n, createLocalizedMap } from "../../i18n";
 import { formatLocalizedNumber } from "../../i18n/formatters";
 import { number, record } from "../../ipc/projections";
@@ -15,6 +14,7 @@ import {
   inferAiGuardBlockKind,
 } from "../../components/suite/AiGuardBlockCta";
 import type { AssistantTurn } from "./chatViews";
+import { UiDisclosure, UiDisclosureSummary } from "../../components/ui/UiDisclosure";
 
 const TURN_LABELS = createLocalizedMap([
   ["queued", "ui.spaces.chat.ChatTurnStatus.en_attente_d_une_place_de_ge_fdb837"],
@@ -24,33 +24,20 @@ const TURN_LABELS = createLocalizedMap([
   ["outcome_unknown", "ui.spaces.chat.ChatTurnStatus.resultat_de_generation_incon_387bdb"],
 ]);
 
-const PROTOCOL_TURN_REASONS: Partial<Record<ReasonCode, string>> = {
-  get BUDGET_EXHAUSTED() {
-    return t("ui.spaces.chat.ChatTurnStatus.le_budget_configure_pour_ce__4eab06");
-  },
-  get MODEL_CALLS_FORBIDDEN() {
-    return t("ui.spaces.chat.ChatTurnStatus.la_politique_interdit_les_ap_9797dc");
-  },
-  get PRICING_UNKNOWN() {
-    return t("ui.spaces.chat.ChatTurnStatus.ce_modele_n_a_pas_de_tarif_c_a9ee4f");
-  },
-};
-
-const TURN_REASONS = new Map<string, string>([
-  ...Object.entries(PROTOCOL_TURN_REASONS),
-  [
-    "inference_locality_unknown",
-    "Le serveur n’a pas pu être attesté comme local. La génération a été bloquée.",
-  ],
+const TURN_REASONS: ReadonlyMap<string, string> = createLocalizedMap([
+  ["BUDGET_EXHAUSTED", "ui.spaces.chat.ChatTurnStatus.le_budget_configure_pour_ce__4eab06"],
+  ["MODEL_CALLS_FORBIDDEN", "ui.spaces.chat.ChatTurnStatus.la_politique_interdit_les_ap_9797dc"],
+  ["PRICING_UNKNOWN", "ui.spaces.chat.ChatTurnStatus.ce_modele_n_a_pas_de_tarif_c_a9ee4f"],
+  ["inference_locality_unknown", "ui.spaces.chat.ChatTurnStatus.inference_locality_unknown"],
   [
     "conversation_cancelled_in_flight",
-    "L’arrêt a été demandé après le départ de l’appel. Son résultat reste inconnu.",
+    "ui.spaces.chat.ChatTurnStatus.conversation_cancelled_in_flight",
   ],
   [
     "conversation_cancelled_before_dispatch",
-    "La génération a été arrêtée avant l’envoi au modèle.",
+    "ui.spaces.chat.ChatTurnStatus.conversation_cancelled_before_dispatch",
   ],
-  ["conversation_output_truncated", "La réponse a atteint la limite de jetons."],
+  ["conversation_output_truncated", "ui.spaces.chat.ChatTurnStatus.conversation_output_truncated"],
 ]);
 
 export function ChatProvenance({ turn }: { turn: AssistantTurn }) {
@@ -188,12 +175,12 @@ export function ChatTurnStatus({
                 ? t("ui.spaces.chat.ChatTurnStatus.le_service_unleash_n_a_pas_t_6fab4b")
                 : t("ui.spaces.chat.ChatTurnStatus.le_service_local_n_a_pas_ter_290a82"))}
           </p>
-          <details className="chat-technical">
-            <summary data-testid="chat-turn-status-disclosure-motif-technique">
+          <UiDisclosure className="chat-technical">
+            <UiDisclosureSummary data-testid="chat-turn-status-disclosure-motif-technique">
               {t("ui.components.ProviderProbeOutcome.motif_technique_aaa96b")}
-            </summary>
+            </UiDisclosureSummary>
             <code>{turn.reason}</code>
-          </details>
+          </UiDisclosure>
         </>
       ) : null}
       {requested && active ? (

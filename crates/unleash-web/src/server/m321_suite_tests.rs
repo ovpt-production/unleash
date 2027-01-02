@@ -804,3 +804,74 @@ async fn persistent_confined_ui_is_exempt_from_multi_tenant_instance_admin_block
         "PersistentConfinedUi must allow SetSettings without multi-tenant 403"
     );
 }
+
+#[tokio::test]
+async fn m338_unl_028_suite_bridge_propagates_upstream_409_conflict_without_fallback() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock suite bridge");
+    let addr = listener.local_addr().expect("local addr");
+    let server = tokio::spawn(async move {
+        for status_body in [
+            (
+                "409 Conflict",
+                r#"{"detail":"Conflit de version cible : rechargement requis."}"#,
+            ),
+            (
+                "503 Service Unavailable",
+                r#"{"detail":"temporarily down"}"#,
+            ),
+        ] {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buf = [0_u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                status_body.0,
+                status_body.1.len(),
+                status_body.1
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    let url = reqwest::Url::parse(&format!("http://{addr}/v1/workspaces/ws/artifacts/ingest"))
+        .expect("valid loopback url");
+    let conflict = super::post_suite_bridge_to_url(
+        url.clone(),
+        "test-bridge-token",
+        b"{}".to_vec(),
+        "m338-owner",
+        "corr-409",
+    )
+    .await
+    .expect_err("HTTP 409 from upstream must return Err(HttpApiError::conflict), never Ok(None)");
+    assert_eq!(conflict.status, StatusCode::CONFLICT);
+    assert!(
+        conflict
+            .payload
+            .message
+            .contains("Conflit de version cible"),
+        "detail={}",
+        conflict.payload.message
+    );
+
+    // Control: upstream 503 still falls back cleanly to Ok(None) (structured deep_link_fallback).
+    let unavailable = super::post_suite_bridge_to_url(
+        url,
+        "test-bridge-token",
+        b"{}".to_vec(),
+        "m338-owner",
+        "corr-503",
+    )
+    .await
+    .expect("HTTP 503 falls back cleanly");
+    assert!(unavailable.is_none());
+
+    let _ = server.await;
+}

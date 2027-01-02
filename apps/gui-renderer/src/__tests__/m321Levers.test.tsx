@@ -456,31 +456,37 @@ describe("M321 LEV-11 — Rail, TopBar inline creation, Mobile 390px, Empty CTAs
 
   it("TerminalsSpace acquiert automatiquement le bail à la 1re commande et expose le raccourci Sauvegardes", async () => {
     const user = userEvent.setup();
+    let acquired = false;
     const transport = new FixtureTransport({
       queries: {
         ListProjects: okQuery([{ project_id: PROJ_A, name: "Atelier", revision: 2 }]),
-        ListProcesses: okQuery({
-          items: [
-            {
-              terminal_id: TERMINAL_1,
-              process_run_uuid: PROC_1,
-              cwd_canonical: "/workspace/atlas",
-              state: "live",
-              revision: 2,
-              control_revision: 0,
-              resource_fence: 1,
-            },
-          ],
-        }),
+        ListProcesses: () =>
+          okQuery({
+            items: [
+              {
+                terminal_id: TERMINAL_1,
+                process_run_uuid: PROC_1,
+                cwd_canonical: "/workspace/atlas",
+                state: "live",
+                revision: 2,
+                control_revision: acquired ? 1 : 0,
+                resource_fence: acquired ? 2 : 1,
+                lease_id: acquired ? LEASE_1 : null,
+              },
+            ],
+          }),
         InspectRecovery: okQuery({ items: [] }),
         SearchEvents: okQuery({ items: [] }),
         ReadTerminalLog: okQuery({ text: "ready\n", next_offset: null }),
       },
       commands: {
-        AcquireTerminal: ({ command_id, aggregate_id }) => ({
-          ...okReceipt(command_id, aggregate_id, 1),
-          result_ref: LEASE_1,
-        }),
+        AcquireTerminal: ({ command_id, aggregate_id }) => {
+          acquired = true;
+          return {
+            ...okReceipt(command_id, aggregate_id, 1),
+            result_ref: `terminal-control:${LEASE_1}`,
+          };
+        },
         SendTerminalInput: ({ command_id, aggregate_id }) => okReceipt(command_id, aggregate_id, 2),
       },
     });
@@ -978,6 +984,8 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
   it("WorkflowDraftsSection enchaîne Enregistrer → Valider → Publier → Lancer en 1 clic et affiche le fil d'Ariane retour Chat", async () => {
     const user = userEvent.setup();
     const onNavigateRuns = vi.fn();
+    const expectedDigest = `sha256:${"a".repeat(64)}`;
+    let reportId = "";
     const transport = new FixtureTransport({
       queries: {
         ListWorkflows: okQuery({ items: [], next_cursor: null }),
@@ -987,16 +995,28 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
           items: [],
           next_cursor: null,
         }),
-        GetWorkflowValidation: okQuery({
-          status: "valid",
-          normalized_digest: `sha256:${"a".repeat(64)}`,
-        }),
+        GetWorkflowValidation: (req) => {
+          expect(req.payload.validation_report_id).toBe(reportId);
+          return okQuery({
+            project_id: PROJ_A,
+            draft_id: DRAFT_1,
+            draft_revision: 1,
+            validation_report_id: reportId,
+            status: "valid",
+            normalized_digest: expectedDigest,
+          });
+        },
       },
       commands: {
         CreateWorkflowDraft: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, 1),
-        ValidateWorkflowDraft: ({ command_id, aggregate_id }) =>
-          okReceipt(command_id, aggregate_id, 1),
+        ValidateWorkflowDraft: ({ command_id, aggregate_id }) => {
+          reportId = aggregate_id;
+          return {
+            ...okReceipt(command_id, aggregate_id, 1),
+            result_ref: `workflow-validation:${aggregate_id}`,
+          };
+        },
         PublishWorkflowVersion: ({ command_id, aggregate_id }) =>
           okReceipt(command_id, aggregate_id, 1),
       },
@@ -1047,6 +1067,10 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
     await waitFor(() => {
       expect(transport.commands("ValidateWorkflowDraft")).toHaveLength(1);
       expect(transport.commands("PublishWorkflowVersion")).toHaveLength(1);
+      expect(transport.commands("PublishWorkflowVersion")[0]?.request.payload).toMatchObject({
+        validation_report_id: reportId,
+        normalized_digest: expectedDigest,
+      });
       expect(onNavigateRuns).toHaveBeenCalledTimes(1);
     });
   });
@@ -1282,7 +1306,8 @@ describe("M321 LEV-13, LEV-18, LEV-09, LEV-07, LEV-01 — Workflows unifiés, St
             {
               report_id: REPORT_1,
               title: "Rapport Q4",
-              scope: "project",
+              scope: "mission",
+              mission_id: "mission-q4-1",
               status: "ready",
               revision: 1,
             },

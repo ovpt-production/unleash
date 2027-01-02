@@ -15,7 +15,12 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from demo import build_workflow_for_level  # noqa: E402
-from unleash_ipc import DaemonSession, check_web_status, resolve_socket_path  # noqa: E402
+from unleash_ipc import (  # noqa: E402
+    DaemonSession,
+    _is_validation_report_valid,
+    check_web_status,
+    resolve_socket_path,
+)
 
 
 def main() -> int:
@@ -64,7 +69,7 @@ def main() -> int:
             project_id=proj_id,
         )
         val = cli.query("GetWorkflowValidation", {"validation_report_id": val_id}, project_id=proj_id)
-        if val.get("status") != "valid" and val.get("valid") is not True:
+        if not _is_validation_report_valid(val):
             raise RuntimeError(f"Validation échouée: {val}")
         sim_rcpt = cli.command(
             "SimulateWorkflow",

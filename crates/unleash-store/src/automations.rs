@@ -1599,9 +1599,9 @@ impl UnleashStore {
                 }),
             )?;
             let cfg = self.config().clone();
-            let handles = staged.clone();
+            let h = staged.clone();
             self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
-                import_automation_data_tx(tx, &cfg, now, &req, content_hash, &handles, digest)
+                import_automation_data_tx(tx, &cfg, now, &req, content_hash, &h, (digest, None))
             })
         })();
         if outcome.is_err() {
@@ -2724,7 +2724,7 @@ fn verify_publishable_workflow_version_tx(
         )
         .optional()?;
     match visibility.as_deref() {
-        Some("published" | "deprecated") => Ok(()),
+        Some("published") => Ok(()),
         Some("revoked") => Err(StoreError::CapabilityDenied {
             reason: ReasonCode::DefinitionRevoked,
             message: format!(
@@ -2732,11 +2732,11 @@ fn verify_publishable_workflow_version_tx(
                 mode.as_str()
             ),
         }),
-        Some("qualification_only") => Err(contract_err(
+        Some(v @ ("deprecated" | "qualification_only")) => Err(contract_err(
             ReasonCode::ContractRejected,
-            format!(
-                "workflow_version '{workflow_version_id}' est qualification_only et non publiable"
-            ),
+            // M338-SQL-UNL-D006: keep line count unchanged for subsequent SQL anchors.
+            // Deprecated or qualification-only workflow versions cannot be newly published.
+            format!("workflow_version '{workflow_version_id}' est {v} et non publiable"),
         )),
         Some(other) => Err(StoreError::InvariantViolation(format!(
             "visibilité workflow_versions inconnue : '{other}'"
@@ -3089,7 +3089,7 @@ fn import_automation_data_tx(
     req: &ImportAutomationDataRequest,
     content_hash: Sha256Digest,
     staged: &[(&str, PreparedObjectHandle)],
-    digest: Sha256Digest,
+    (digest, receipt_agg): (Sha256Digest, Option<Uuid>),
 ) -> Result<AutomationDataRevisionCommit, StoreError> {
     let daemon = read_daemon_state_tx(tx)?;
     if let Some(receipt) = check_lineage_and_idempotency_tx(
@@ -3153,7 +3153,7 @@ fn import_automation_data_tx(
             command_type: "ImportAutomationData",
             command_digest: digest,
             aggregate_kind: AggregateKind::AutomationDataRevision,
-            aggregate_id: &req.data_revision_id,
+            aggregate_id: &receipt_agg_key(req, receipt_agg),
             new_revision: Revision::new(1),
             project_id,
             event_type: "AutomationDataImported",
@@ -4328,4 +4328,102 @@ fn resolve_run_data_workspace_id_tx(
         .optional()?
         .flatten();
     Ok(from_run.or_else(|| fallback.map(str::to_owned)))
+}
+
+fn receipt_agg_key(req: &ImportAutomationDataRequest, receipt_agg: Option<Uuid>) -> String {
+    receipt_agg
+        .filter(|id| !id.is_nil())
+        .map_or_else(|| req.data_revision_id.clone(), |id| id.to_string())
+}
+
+impl UnleashStore {
+    /// Variante IPC de [`Self::import_automation_data_with_schema`] qui émet le reçu de commande
+    /// avec `cmd_aggregate_id` (s'il est non nul) afin de préserver la corrélation client
+    /// `receipt.aggregate_id == envelope.aggregate_id` (`M338-UNL-R015`).
+    ///
+    /// # Errors
+    /// Mêmes erreurs que [`Self::import_automation_data_with_schema`].
+    pub fn import_automation_data_with_schema_and_agg(
+        &self,
+        req: ImportAutomationDataRequest,
+        schema_and_agg: (Option<Vec<u8>>, Uuid),
+    ) -> Result<AutomationDataRevisionCommit, StoreError> {
+        let (schema, cmd_agg) = schema_and_agg;
+        let receipt_agg = (!cmd_agg.is_nil()).then_some(cmd_agg);
+        require_non_empty(&req.data_revision_id, "data_revision_id")?;
+        require_non_empty(&req.source_binding_id, "source_binding_id")?;
+        if req.parent_data_revision_id.as_deref() == Some(req.data_revision_id.as_str()) {
+            return Err(StoreError::InvalidArgument {
+                reason: None,
+                message: "parent_data_revision_id ne peut pas référencer la même révision"
+                    .to_owned(),
+            });
+        }
+        let mut staged = Vec::new();
+        let outcome = (|| {
+            let content_hash = prepare_automation_data_content(
+                self,
+                &req,
+                &req.content,
+                "content_hash",
+                &mut staged,
+            )?;
+            let inline_schema = schema.is_some();
+            if let Some(bytes) = schema {
+                if Sha256Digest::from_bytes(&bytes) != req.schema_hash {
+                    return Err(StoreError::InvalidArgument {
+                        reason: Some(ReasonCode::AutomationInputInvalid),
+                        message: "empreinte du schéma CSV divergente".into(),
+                    });
+                }
+                prepare_automation_data_content(
+                    self,
+                    &req,
+                    &AutomationDataContent::RawBytes {
+                        bytes,
+                        media_type: "application/json".into(),
+                    },
+                    "schema_hash",
+                    &mut staged,
+                )?;
+            }
+            let digest = compute_idempotent_command_digest(
+                "ImportAutomationData",
+                req.authority_generation,
+                &json!({
+                    "command_id": req.command_id,
+                    "authority_generation": req.authority_generation,
+                    "actor_id": req.actor_id,
+                    "data_revision_id": req.data_revision_id,
+                    "source_binding_id": req.source_binding_id,
+                    "parent_data_revision_id": req.parent_data_revision_id,
+                    "correction_provenance_ref": req.correction_provenance_ref,
+                    "schema_hash": req.schema_hash,
+                    "inline_schema": inline_schema,
+                    "parser_profile_hash": req.parser_profile_hash,
+                    "content_hash": content_hash,
+                    "row_count": req.row_count,
+                }),
+            )?;
+            let cfg = self.config().clone();
+            let h = staged.clone();
+            self.execute_in_writer_tx(WriteCriticality::Normal, move |tx, now| {
+                import_automation_data_tx(
+                    tx,
+                    &cfg,
+                    now,
+                    &req,
+                    content_hash,
+                    &h,
+                    (digest, receipt_agg),
+                )
+            })
+        })();
+        if outcome.is_err() {
+            for (_, handle) in staged {
+                let _ = self.release_pin(&handle.pin_id);
+            }
+        }
+        outcome
+    }
 }

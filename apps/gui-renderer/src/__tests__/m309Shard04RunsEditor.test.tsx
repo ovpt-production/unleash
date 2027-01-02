@@ -472,10 +472,14 @@ describe("M309 Shard 04 — WorkflowRunPanel (AUI-0751 P1, AUI-0752 P1, AUI-0750
             steps: [],
             steps_coverage: { status: "complete", limit: 100 },
           }),
-        GetCommandReceipt: () =>
+        GetCommandReceipt: ({ payload }) =>
           queryResp({
             lineage_status: "current",
-            receipt: { state: "accepted", command_id: "cmd-1" },
+            receipt: {
+              state: "accepted",
+              command_id: String(payload.command_id),
+              aggregate_id: RUN_1,
+            },
           }),
       },
       commands: {

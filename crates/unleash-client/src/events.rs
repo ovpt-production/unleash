@@ -388,15 +388,42 @@ impl EventSynchronizer {
             });
         }
 
+        let batch_seq = batch_cursor.sequence.as_u64();
+        let mut prev_seq: Option<u64> = None;
+        for ev in &events {
+            if ev.stream_id != batch_cursor.stream_id {
+                return Err(ClientError::UnexpectedResponse {
+                    expected: "Events (membre sur le même stream_id que le lot)",
+                    detail: format!(
+                        "événement du flux {:?} reçu dans un lot du flux {:?}",
+                        ev.stream_id, batch_cursor.stream_id
+                    ),
+                });
+            }
+            let seq = ev.sequence.as_u64();
+            if seq > batch_seq {
+                return Err(ClientError::UnexpectedResponse {
+                    expected: "Events (séquence <= borne du lot)",
+                    detail: format!(
+                        "séquence d'événement {seq} supérieure à la borne du lot {batch_seq}"
+                    ),
+                });
+            }
+            if let Some(prev) = prev_seq
+                && seq < prev
+            {
+                return Err(ClientError::UnexpectedResponse {
+                    expected: "Events (séquences ordonnées croissantes)",
+                    detail: format!("séquence décroissante détectée dans le lot ({seq} < {prev})"),
+                });
+            }
+            prev_seq = Some(seq);
+        }
+
         let mut accepted = Vec::with_capacity(events.len());
         let mut highest_seq = self.cursor.map_or(0, |c| c.sequence.as_u64());
 
         for ev in events {
-            if let Some(stream) = active_stream
-                && ev.stream_id != stream
-            {
-                continue;
-            }
             if ev.sequence.as_u64() <= highest_seq {
                 continue;
             }
@@ -407,7 +434,7 @@ impl EventSynchronizer {
             accepted.push(ev);
         }
 
-        let new_seq = batch_cursor.sequence.as_u64().max(highest_seq);
+        let new_seq = batch_seq.max(highest_seq);
         self.cursor = Some(EventCursor::new(
             batch_cursor.stream_id,
             unleash_domain::Sequence::new(new_seq),
@@ -932,5 +959,204 @@ mod tests {
             cursor_before_failure,
             "le curseur interne ne doit pas changer si open_stream_at échoue"
         );
+    }
+
+    fn test_sync_at(stream: u128, seq: u64) -> EventSynchronizer {
+        let mut sync = EventSynchronizer::new(
+            ClientConfig::new(
+                PathBuf::from("/tmp/unleash-m338c-events.sock"),
+                ClientKind::Cli,
+                "26.12.29",
+            ),
+            EventFollowerConfig::default(),
+        );
+        sync.reset_cursor_atomically(EventCursor::new(
+            StreamId::from_u128(stream),
+            Sequence::new(seq),
+        ));
+        sync
+    }
+
+    #[test]
+    fn m338c_events_control_atomic_reset_and_replay() {
+        let mut sync = test_sync_at(1, 5);
+        let s1 = StreamId::from_u128(1);
+        let s2 = StreamId::from_u128(2);
+
+        let b1 = sync
+            .filter_and_advance(
+                vec![sample_event(s1, 6, 9), sample_event(s1, 7, 10)],
+                EventCursor::new(s1, Sequence::new(7)),
+            )
+            .expect("first coherent batch");
+        assert_eq!(
+            b1.iter().map(|e| e.event_id.as_u128()).collect::<Vec<_>>(),
+            vec![9, 10]
+        );
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s1, Sequence::new(7)))
+        );
+        assert_eq!((sync.seen_ids.len(), sync.seen_order.len()), (2, 2));
+
+        let b2 = sync
+            .filter_and_advance(
+                vec![sample_event(s1, 7, 10)],
+                EventCursor::new(s1, Sequence::new(7)),
+            )
+            .expect("duplicate replay");
+        assert!(b2.is_empty());
+
+        sync.reset_cursor_atomically(EventCursor::new(s2, Sequence::new(3)));
+        let b3 = sync
+            .filter_and_advance(
+                vec![sample_event(s2, 4, 9)],
+                EventCursor::new(s2, Sequence::new(4)),
+            )
+            .expect("post-reset batch");
+        assert_eq!(
+            b3.iter().map(|e| e.event_id.as_u128()).collect::<Vec<_>>(),
+            vec![9]
+        );
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s2, Sequence::new(4)))
+        );
+        assert_eq!((sync.seen_ids.len(), sync.seen_order.len()), (1, 1));
+    }
+
+    #[test]
+    fn m338c_events_control_window_eviction_once_only() {
+        let mut sync = test_sync_at(1, 5);
+        let s1 = StreamId::from_u128(1);
+        let first: Vec<_> = (6_u64..=2053)
+            .map(|n| sample_event(s1, n, u128::from(n)))
+            .collect();
+        let second: Vec<_> = (2054_u64..=4102)
+            .map(|n| sample_event(s1, n, u128::from(n)))
+            .collect();
+        let _ = sync
+            .filter_and_advance(first, EventCursor::new(s1, Sequence::new(2053)))
+            .expect("first window chunk");
+        let _ = sync
+            .filter_and_advance(second, EventCursor::new(s1, Sequence::new(4102)))
+            .expect("second window chunk");
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s1, Sequence::new(4102)))
+        );
+        assert_eq!((sync.seen_ids.len(), sync.seen_order.len()), (4096, 4096));
+
+        let delivered = sync
+            .filter_and_advance(
+                vec![sample_event(s1, 4103, 6)],
+                EventCursor::new(s1, Sequence::new(4103)),
+            )
+            .expect("evicted id accepted on newer seq");
+        assert_eq!(
+            delivered
+                .iter()
+                .map(|e| e.event_id.as_u128())
+                .collect::<Vec<_>>(),
+            vec![6]
+        );
+        assert_eq!((sync.seen_ids.len(), sync.seen_order.len()), (4096, 4096));
+    }
+
+    #[test]
+    fn m338c_r008_member_from_another_stream_must_not_consume_expected_sequence() {
+        let mut sync = test_sync_at(1, 5);
+        let s1 = StreamId::from_u128(1);
+        let s2 = StreamId::from_u128(2);
+
+        let err = sync
+            .filter_and_advance(
+                vec![sample_event(s2, 6, 9)],
+                EventCursor::new(s1, Sequence::new(6)),
+            )
+            .expect_err("foreign member stream_id must reject batch");
+        assert!(matches!(err, ClientError::UnexpectedResponse { .. }));
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s1, Sequence::new(5)))
+        );
+        assert!(sync.seen_ids.is_empty());
+
+        let delivered = sync
+            .filter_and_advance(
+                vec![sample_event(s1, 6, 10)],
+                EventCursor::new(s1, Sequence::new(6)),
+            )
+            .expect("subsequent valid event 6 must still be delivered");
+        assert_eq!(
+            delivered
+                .iter()
+                .map(|e| e.event_id.as_u128())
+                .collect::<Vec<_>>(),
+            vec![10]
+        );
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s1, Sequence::new(6)))
+        );
+        assert_eq!((sync.seen_ids.len(), sync.seen_order.len()), (1, 1));
+    }
+
+    #[test]
+    fn m338c_r007_descending_order_must_not_silently_discard_unseen_event() {
+        let mut sync = test_sync_at(1, 5);
+        let s1 = StreamId::from_u128(1);
+
+        let err = sync
+            .filter_and_advance(
+                vec![sample_event(s1, 7, 7), sample_event(s1, 6, 6)],
+                EventCursor::new(s1, Sequence::new(7)),
+            )
+            .expect_err("out-of-order descending batch must be rejected without mutating cursor");
+        assert!(matches!(err, ClientError::UnexpectedResponse { .. }));
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s1, Sequence::new(5)))
+        );
+        assert!(sync.seen_ids.is_empty());
+        assert!(sync.seen_order.is_empty());
+    }
+
+    #[test]
+    fn m338c_r009_uncommitted_future_event_must_not_move_beyond_batch_watermark() {
+        let mut sync = test_sync_at(1, 5);
+        let s1 = StreamId::from_u128(1);
+
+        let err = sync
+            .filter_and_advance(
+                vec![sample_event(s1, 100, 100)],
+                EventCursor::new(s1, Sequence::new(6)),
+            )
+            .expect_err("event beyond batch watermark must be rejected");
+        assert!(matches!(err, ClientError::UnexpectedResponse { .. }));
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s1, Sequence::new(5)))
+        );
+        assert!(sync.seen_ids.is_empty());
+
+        let delivered = sync
+            .filter_and_advance(
+                vec![sample_event(s1, 7, 7)],
+                EventCursor::new(s1, Sequence::new(7)),
+            )
+            .expect("valid sequence 7 must be delivered");
+        assert_eq!(
+            delivered
+                .iter()
+                .map(|e| e.event_id.as_u128())
+                .collect::<Vec<_>>(),
+            vec![7]
+        );
+        assert_eq!(
+            sync.current_cursor(),
+            Some(EventCursor::new(s1, Sequence::new(7)))
+        );
+        assert_eq!((sync.seen_ids.len(), sync.seen_order.len()), (1, 1));
     }
 }

@@ -155,6 +155,16 @@ impl HttpApiError {
         )
     }
 
+    pub(crate) fn conflict(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            ErrorCode::RevisionConflict,
+            None,
+            RetryClass::AfterRefresh,
+            message,
+        )
+    }
+
     pub(crate) fn method_not_allowed_with_allow(allow: &'static str) -> Self {
         Self::new(
             StatusCode::METHOD_NOT_ALLOWED,

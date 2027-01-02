@@ -213,6 +213,35 @@ export function workflowAccessibleName(
     : `${baseTitle} v${String(version)}`;
 }
 
+export function disambiguateWorkflowAccessibleNames(
+  rows: readonly {
+    readonly id: string;
+    readonly version: number;
+    readonly versionId?: string | null;
+  }[],
+): readonly string[] {
+  const baseNames = rows.map((row) => workflowAccessibleName(row.id, row.version, row.versionId));
+  const counts = new Map<string, number>();
+  for (const name of baseNames) {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const idCounts = new Map<string, number>();
+  for (const row of rows) {
+    const key = `${row.id}\0${String(row.version)}`;
+    idCounts.set(key, (idCounts.get(key) ?? 0) + 1);
+  }
+  return rows.map((row, index) => {
+    const base = baseNames[index] ?? `${row.id} v${String(row.version)}`;
+    if ((counts.get(base) ?? 0) <= 1) {
+      return base;
+    }
+    const idKey = `${row.id}\0${String(row.version)}`;
+    const qualifier =
+      (idCounts.get(idKey) ?? 0) > 1 && row.versionId ? `${row.id} · ${row.versionId}` : row.id;
+    return `${base} (${qualifier})`;
+  });
+}
+
 export function workflowStateLabel(state: string): string {
   return stateLabels.get(state) ?? workflowLabel(state);
 }

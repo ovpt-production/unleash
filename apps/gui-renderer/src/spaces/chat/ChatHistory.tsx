@@ -10,6 +10,7 @@ import { isRemoteRuntimeSession, QueryStateView } from "../shared";
 import { CHAT_DATE, conversationLabel, conversationPage, relativeChatDate } from "./chatViews";
 import { useSearchTerm } from "./useSearchTerm";
 import { t, useI18n } from "../../i18n";
+import { UiCheckbox } from "../../components/ui/UiCheckbox";
 
 type ConversationPageData = ReturnType<typeof conversationPage>;
 
@@ -189,8 +190,7 @@ export function ChatHistory({
       />
       {enabled ? (
         <label className="space-checkbox chat-history-all-projects">
-          <input
-            type="checkbox"
+          <UiCheckbox
             data-testid="chat-history-all-projects-toggle"
             aria-label={t("m321.chat.historyAllProjectsAria")}
             checked={allProjectsMode}

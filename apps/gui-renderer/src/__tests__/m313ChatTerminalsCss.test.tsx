@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RemoteAuthGate, SSO_SILENT_TRIED_STORAGE_KEY } from "../components/RemoteAuthGate";
 import { SmartField } from "../components/SmartField";
 import { computeInitials } from "../components/ui/humanIdentity";
+import { modelOptionSlug } from "../components/ui/modelCatalog";
 import { buildCanonicalUrl, parseUnleashRoute } from "../ipc/router";
 import { RuntimeContext, type RuntimeContextValue } from "../ipc/runtimeContext";
 import type {
@@ -35,6 +36,7 @@ const PROFILE_REMOTE_ID = "44444444-4444-4444-8444-444444444444";
 const ACTION_ID = "55555555-5555-4555-8555-555555555555";
 const DISPATCH_ID = "66666666-6666-4666-8666-666666666666";
 const STREAM_ID = "77777777-7777-4777-8777-777777777777";
+const EVIDENCE_ID = "88888888-8888-4888-8888-888888888888";
 const SHA_EVIDENCE = `sha256:${"a".repeat(64)}`;
 const EPOCH = 1_767_221_280_000;
 
@@ -236,12 +238,26 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
             },
           ],
         }),
-        SearchEvents: okQuery({ items: [], next_cursor: null }),
+        SearchEvents: okQuery({
+          items: [
+            {
+              payload: {
+                action_id: ACTION_ID,
+                evidence_id: EVIDENCE_ID,
+                digest: SHA_EVIDENCE,
+                summary: "Observation horodatée",
+              },
+            },
+          ],
+          next_cursor: null,
+        }),
         ReadEvidence: ({ payload }) => {
           seenReadEvidencePayloads.push(payload);
           return okQuery({
             evidence: {
-              evidence_id: (payload as { evidence_id?: string }).evidence_id ?? SHA_EVIDENCE,
+              evidence_id: (payload as { evidence_id?: string }).evidence_id ?? EVIDENCE_ID,
+              action_id: ACTION_ID,
+              digest: SHA_EVIDENCE,
               availability: "available",
             },
           });
@@ -261,7 +277,7 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
     await waitFor(() => {
       expect(seenReadEvidencePayloads.length).toBeGreaterThanOrEqual(1);
     });
-    expect(seenReadEvidencePayloads.at(-1)).toEqual({ evidence_id: SHA_EVIDENCE });
+    expect(seenReadEvidencePayloads.at(-1)).toEqual({ evidence_id: EVIDENCE_ID });
     expect(seenReadEvidencePayloads.at(-1)).not.toHaveProperty("digest");
 
     await user.selectOptions(
@@ -275,7 +291,7 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
     await waitFor(() => {
       expect(seenReadEvidencePayloads.length).toBeGreaterThanOrEqual(2);
     });
-    expect(seenReadEvidencePayloads.at(-1)).toEqual({ evidence_id: SHA_EVIDENCE });
+    expect(seenReadEvidencePayloads.at(-1)).toEqual({ evidence_id: EVIDENCE_ID });
     expect(seenReadEvidencePayloads.at(-1)).not.toHaveProperty("digest");
   });
 
@@ -423,7 +439,7 @@ describe("M313 Phase 1 — Chat, Terminals, CSS, A11y, Identity & Router (16 ano
     );
     await user.click(trigger);
     const nemotronOpt = await screen.findByTestId(
-      "model-combobox-option-nvidia-nvidia-nemotron-3.5-bolt-e2b-2gb",
+      `model-combobox-option-${modelOptionSlug("nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB")}`,
     );
     expect(nemotronOpt).toHaveTextContent("Nemotron 3.5 Bolt 2B");
     expect(nemotronOpt).toHaveAttribute("title", "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB");

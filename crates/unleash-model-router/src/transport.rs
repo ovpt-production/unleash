@@ -1005,6 +1005,9 @@ pub(crate) fn output_value(outcome: &OpenAiOutcome) -> Value {
         } => {
             json!({"kind":"complete","text":text,"tools":tools.iter().map(|t| json!({"id":t.id,"name":t.name,"arguments":t.arguments})).collect::<Vec<_>>(),"usage":usage(u.as_ref())})
         }
+        OpenAiOutcome::Empty { usage: u } => {
+            json!({"kind":"empty","usage":usage(u.as_ref())})
+        }
         OpenAiOutcome::Refusal { reason, usage: u } => {
             json!({"kind":"refusal","reason":reason,"usage":usage(u.as_ref())})
         }

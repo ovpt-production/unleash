@@ -18,6 +18,7 @@ import {
   useSpaceCommand,
 } from "./shared";
 import { t, useI18n, createLocalizedMap } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 // AUI-0918 : seul `technical_resource` est accepté par `crates/unleash-store/src/discovery/query.rs:350-362`.
 const supportedCategories = [{ value: "technical_resource", label: "Ressource technique" }];
@@ -335,16 +336,16 @@ export function KnowledgeDiscovery({
   return (
     <>
       {activeProject ? (
-        <details
+        <UiDisclosure
           className="catalog-details"
           open={panelOpen}
           onToggle={(event) => {
             setPanelOpen(event.currentTarget.open);
           }}
         >
-          <summary data-testid="knowledge-discovery-disclosure-decouvrir-une-ressource">
+          <UiDisclosureSummary data-testid="knowledge-discovery-disclosure-decouvrir-une-ressource">
             {t("ui.spaces.KnowledgeDiscovery.decouvrir_une_ressource_cf8ee1")}
-          </summary>
+          </UiDisclosureSummary>
           <div className="catalog-details-body">
             <CatalogSteps
               label={t("ui.spaces.KnowledgeDiscovery.etapes_de_recherche_de_resso_74d4c4")}
@@ -668,7 +669,7 @@ export function KnowledgeDiscovery({
               </div>
             ) : null}
           </div>
-        </details>
+        </UiDisclosure>
       ) : null}
       <CommandFeedbackBox
         state={command.state}

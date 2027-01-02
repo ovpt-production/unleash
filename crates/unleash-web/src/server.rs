@@ -4977,6 +4977,23 @@ async fn post_suite_bridge_json(
     let Ok(target_url) = base_url.join(relative_path) else {
         return Ok(None);
     };
+    post_suite_bridge_to_url(
+        target_url,
+        &bridge_token,
+        serialized_body,
+        actor_label,
+        correlation_id,
+    )
+    .await
+}
+
+async fn post_suite_bridge_to_url(
+    target_url: reqwest::Url,
+    bridge_token: &str,
+    serialized_body: Vec<u8>,
+    actor_label: &str,
+    correlation_id: &str,
+) -> Result<Option<Option<serde_json::Value>>, HttpApiError> {
     let Ok(client) = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(2))
         .read_timeout(Duration::from_secs(5))
@@ -4991,7 +5008,7 @@ async fn post_suite_bridge_json(
         client
             .post(target_url)
             .header(CONTENT_TYPE, "application/json")
-            .header(crate::suite::SUITE_BRIDGE_TOKEN_HEADER, &bridge_token)
+            .header(crate::suite::SUITE_BRIDGE_TOKEN_HEADER, bridge_token)
             .header(crate::suite::SUITE_ACTOR_SUB_HEADER, actor_label)
             .header("X-OVPT-Correlation-Id", correlation_id)
             .header("X-OVPT-Source-App", "unleash")
@@ -5000,6 +5017,34 @@ async fn post_suite_bridge_json(
     let Ok(resp) = req_builder.send().await else {
         return Ok(None);
     };
+    if resp.status() == reqwest::StatusCode::CONFLICT {
+        let upstream_detail = resp
+            .bytes()
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|v| {
+                v.get("detail")
+                    .or_else(|| v.get("message"))
+                    .or_else(|| v.get("error"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 300)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| {
+                String::from(
+                    "Conflit de publication détecté côté service cible (HTTP 409) : réconciliation requise.",
+                )
+            });
+        tracing::warn!(
+            actor = %actor_label,
+            correlation_id = %correlation_id,
+            upstream_status = 409,
+            "Bridge Suite a retourné HTTP 409 Conflict (aucun repli deep_link_fallback)"
+        );
+        return Err(HttpApiError::conflict(upstream_detail));
+    }
     if !resp.status().is_success() {
         return Ok(None);
     }

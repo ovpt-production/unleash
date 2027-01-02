@@ -22,6 +22,9 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
+import { UiSelect } from "../components/ui/UiSelect";
+import { UiCheckbox } from "../components/ui/UiCheckbox";
 
 export type OverviewFocusRequest = { readonly target: "create_project"; readonly nonce: number };
 
@@ -218,6 +221,8 @@ export function OverviewProjectControls({
       : target?.projectId === null);
 
   const goalsScopeKey = `${allProjectsGoals ? "all" : (projectsDir.selectedProjectId ?? "")}|${String(activeGoalsOnly)}|${String(effectiveAttempt)}`;
+  const goalsScopeKeyRef = useRef(goalsScopeKey);
+  goalsScopeKeyRef.current = goalsScopeKey;
 
   // AUI-0798 : applique le filtre d’état côté service et conserve la pagination.
   const goalsReq = useMemo<GuiQueryInput | null>(
@@ -289,6 +294,7 @@ export function OverviewProjectControls({
     needsDirectGoalLookup &&
     directGoalRead.state === "ready" &&
     directGoalRead.data &&
+    directGoalRead.data.goalId === selectedGoalId &&
     (allProjectsGoals ||
       !projectsDir.selectedProjectId ||
       !directGoalRead.data.projectId ||
@@ -487,35 +493,48 @@ export function OverviewProjectControls({
       loading: true,
       error: false,
     });
+    const requestScopeKey = goalsScopeKey;
+    const requestedCursor = goalsNextCursor;
     try {
       const response = await transport.executeQuery("ListGoals", {
         project_id: allProjectsGoals ? null : projectsDir.selectedProjectId,
         payload: {
           ...(activeGoalsOnly ? { state: "active" } : {}),
-          opaque_cursor: goalsNextCursor,
+          opaque_cursor: requestedCursor,
         },
       });
+      if (goalsScopeKeyRef.current !== requestScopeKey) {
+        return;
+      }
       const page = decodeGoalsPage(response.result);
+      const repeatedCursor = page.nextCursor !== null && page.nextCursor === requestedCursor;
       setExtraGoals((prev) => {
-        if (prev && prev.scopeKey !== goalsScopeKey) {
+        if (prev && prev.scopeKey !== requestScopeKey) {
           return prev;
         }
         return {
-          scopeKey: goalsScopeKey,
+          scopeKey: requestScopeKey,
           items: [...existing, ...page.items],
-          nextCursor: page.nextCursor,
+          nextCursor: repeatedCursor ? null : page.nextCursor,
           loading: false,
-          error: false,
+          error: repeatedCursor,
         };
       });
     } catch {
-      setExtraGoals({
-        scopeKey: goalsScopeKey,
-        items: existing,
-        nextCursor: goalsNextCursor,
-        loading: false,
-        error: true,
-      });
+      if (goalsScopeKeyRef.current !== requestScopeKey) {
+        return;
+      }
+      setExtraGoals((prev) =>
+        prev && prev.scopeKey !== requestScopeKey
+          ? prev
+          : {
+              scopeKey: requestScopeKey,
+              items: existing,
+              nextCursor: requestedCursor,
+              loading: false,
+              error: true,
+            },
+      );
     }
   }, [
     activeGoalsOnly,
@@ -753,8 +772,7 @@ export function OverviewProjectControls({
           </h3>
           <div className="space-actions">
             <label className="space-checkbox-row">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={activeGoalsOnly}
                 onChange={(event) => {
                   setActiveGoalsOnly(event.currentTarget.checked);
@@ -765,8 +783,7 @@ export function OverviewProjectControls({
             </label>
             {canBrowseAllProjectsGoals ? (
               <label className="space-checkbox-row">
-                <input
-                  type="checkbox"
+                <UiCheckbox
                   checked={allProjectsGoals}
                   onChange={(event) => {
                     setAllProjectsGoalsOverride({
@@ -1436,10 +1453,10 @@ export function OverviewProjectControls({
                       </div>
                     ) : null}
                   </div>
-                  <details className="ovpt-disclosure space-muted">
-                    <summary data-testid="overview-project-controls-disclosure-reference-technique-de-l-obj">
+                  <UiDisclosure className="ovpt-disclosure space-muted">
+                    <UiDisclosureSummary data-testid="overview-project-controls-disclosure-reference-technique-de-l-obj">
                       {t("ui.spaces.OverviewProjectControls.reference_technique_de_l_obj_01a791")}
-                    </summary>
+                    </UiDisclosureSummary>
                     <label className="space-field">
                       <span>
                         {t("ui.spaces.OverviewProjectControls.reference_de_definition_de_l_b0b757")}
@@ -1455,12 +1472,12 @@ export function OverviewProjectControls({
                         data-testid="overview-project-controls-input-item-l1366"
                       />
                     </label>
-                  </details>
+                  </UiDisclosure>
                   <label className="space-field">
                     <span>
                       {t("ui.spaces.OverviewProjectControls.politique_de_cloture_a3545a")}
                     </span>
-                    <select
+                    <UiSelect
                       className="control-input ovpt-select"
                       value={editGoalPolicy}
                       onChange={(e) => {
@@ -1481,7 +1498,7 @@ export function OverviewProjectControls({
                       <option value="owner_agent">
                         {t("ui.spaces.OverviewProjectControls.agent_responsable_304916")}
                       </option>
-                    </select>
+                    </UiSelect>
                   </label>
                   <label className="space-field">
                     <span>

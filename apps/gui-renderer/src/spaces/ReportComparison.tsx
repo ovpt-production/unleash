@@ -27,6 +27,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, useI18n, createLocalizedMap } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 const comparisonLabels = createLocalizedMap([
   ["unchanged", "ui.spaces.ReportComparison.inchangee_9aa81a"],
@@ -248,16 +249,16 @@ export function ReportComparison({
           </Button>
         </div>
       ) : null}
-      <details
+      <UiDisclosure
         className="catalog-details"
         open={detailsOpen}
         onToggle={(event) => {
           setDetailsOpen(event.currentTarget.open);
         }}
       >
-        <summary data-testid="report-comparison-disclosure-comparer-avec-un-autre-rappo">
+        <UiDisclosureSummary data-testid="report-comparison-disclosure-comparer-avec-un-autre-rappo">
           {t("ui.spaces.ReportComparison.comparer_avec_un_autre_rappo_cca251")}
-        </summary>
+        </UiDisclosureSummary>
         <div className="catalog-details-body">
           <SmartField
             label={t("ui.spaces.ReportComparison.rapport_de_comparaison_59d49c")}
@@ -556,7 +557,7 @@ export function ReportComparison({
             </div>
           ) : null}
         </div>
-      </details>
+      </UiDisclosure>
     </div>
   );
 }

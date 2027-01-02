@@ -158,10 +158,14 @@ export function parseProductVersionResponse(
   if (releaseCandidate === null) {
     return null;
   }
-  const product =
+  const rawProduct =
     typeof rec.product === "string" && /^[\w-]{1,40}$/.test(rec.product.trim())
       ? rec.product.trim()
-      : fallback.product;
+      : null;
+  if (rawProduct !== null && rawProduct.toLowerCase() !== fallback.product.toLowerCase()) {
+    return null;
+  }
+  const product = rawProduct ?? fallback.product;
   const parsedRev =
     typeof rec.revision === "string" ? normalizeGitRevision(rec.revision) : UNKNOWN_REVISION;
   return {

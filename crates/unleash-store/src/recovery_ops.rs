@@ -721,21 +721,21 @@ pub(crate) fn tx_reconcile_action(
         ));
     }
 
+    // M338-UNL-R002 : la transition d'état vient de `unleash_domain::transition_action` afin que
+    // `cancel_requested` conserve l'intention d'annulation sur `still_running`, `conflict` et
+    // `unknown` (zéro divergence entre domaine et writer SQLite).
+    //
+    // Les statuts de réconciliation restent corrélés à l'issue observée du sondage :
+    // seul un résultat terminal (`ConfirmedSuccess` / `ConfirmedFailureNoEffect`) résout le run.
+    let next_state = reconcile_next_state(cur_state, outcome)?;
     let (next_state, rec_status, is_terminal_resolved) = match outcome {
-        ReconcileOutcome::ConfirmedSuccess => {
-            (ActionState::ObservedSuccess, "effect_observed", true)
-        }
+        ReconcileOutcome::ConfirmedSuccess => (next_state, "effect_observed", true),
         ReconcileOutcome::ConfirmedFailureNoEffect => {
-            let st = if cur_state == ActionState::CancelRequested {
-                ActionState::Cancelled
-            } else {
-                ActionState::ObservedFailure
-            };
-            (st, "confirmed_failure_no_effect", true)
+            (next_state, "confirmed_failure_no_effect", true)
         }
-        ReconcileOutcome::StillRunning => (ActionState::InFlight, "still_running", false),
-        ReconcileOutcome::Conflict => (ActionState::OutcomeUnknown, "conflict", false),
-        ReconcileOutcome::Unknown => (ActionState::OutcomeUnknown, "outcome_unknown", false),
+        ReconcileOutcome::StillRunning => (next_state, "still_running", false),
+        ReconcileOutcome::Conflict => (next_state, "conflict", false),
+        ReconcileOutcome::Unknown => (next_state, "outcome_unknown", false),
     };
 
     let next_rev = cur_rev.saturating_add(1);
@@ -2254,6 +2254,17 @@ pub(crate) fn lookup_restore_receipt_cfg(
     Ok(None)
 }
 
+fn reconcile_next_state(
+    cur_state: ActionState,
+    outcome: ReconcileOutcome,
+) -> Result<ActionState, StoreError> {
+    unleash_domain::transition_action(
+        cur_state,
+        unleash_domain::ActionEvent::ApplyReconciliation(outcome),
+    )
+    .map_err(|err| StoreError::InvariantViolation(format!("{err:?}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2618,6 +2629,7 @@ mod tests {
 
 #[cfg(test)]
 mod cldb_403_tests;
+
 #[cfg(test)]
 #[path = "cldb_434_tests.rs"]
 mod cldb_434_tests;

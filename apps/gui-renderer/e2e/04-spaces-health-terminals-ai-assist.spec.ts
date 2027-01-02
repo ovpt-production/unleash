@@ -157,10 +157,13 @@ test.describe("04 — Couverture des 12 espaces, Global Health Pill, Graphiques,
     await timelineFilter.fill("project");
     await timelineFilter.fill("");
 
-    // Persistance F5 sur l'espace Activité et terminaux.
+    // Persistance F5 sur l'espace Activité et terminaux (sans réparation silencieuse de route).
     await page.reload({ waitUntil: "domcontentloaded" });
     await waitForDaemonConnected(page);
-    await navigateToSpace(page, "activity");
+    await expect(page.getByTestId("space-panel-activity")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("terminals-btn-actualiser-les-sessions")).toBeVisible({
+      timeout: 10_000,
+    });
     await strictGuard.assertSurfaceClean({
       forbiddenSub: user.id,
       checkUuids: true,

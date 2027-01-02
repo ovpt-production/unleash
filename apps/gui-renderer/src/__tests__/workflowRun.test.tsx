@@ -1464,19 +1464,25 @@ for (const [op, requestLabel] of [
     `T-F014-012 — ${op} distingue le reçu %s de l’état effectif`,
     async (receiptState) => {
       const transport = new FixtureTransport({
-        queries: { GetRun: response({ ...run, state: "running", revision: 5 }) },
+        queries: {
+          GetRun: response({
+            ...run,
+            state: op === "ResumeRun" ? "paused" : "running",
+            revision: 5,
+          }),
+        },
         commands: {
-          [op]: {
+          [op]: (req: { readonly command_id: string; readonly aggregate_id: string }) => ({
             receipt_id: "00000000-0000-4000-8000-000000000030",
-            command_id: "00000000-0000-4000-8000-000000000031",
-            aggregate_id: runId,
+            command_id: req.command_id,
+            aggregate_id: req.aggregate_id,
             accepted_at: "2026-12-05T00:00:00Z",
             new_revision: 6,
             operation_id: null,
             state: receiptState,
             event_cursor: null,
             result_ref: null,
-          },
+          }),
         },
       });
       const feedback: RunControlFeedbackState[] = [];

@@ -21,6 +21,7 @@ import {
   type UiScalePercent,
 } from "../../ipc/uiPreferences";
 import { t, useI18n } from "../../i18n";
+import { UiSelect } from "../../components/ui/UiSelect";
 
 const UI_SCALE_STORAGE_KEY = "unleash.gui.uiScale";
 const SHORTCUT_MODE_STORAGE_KEY = "unleash.gui.shortcutMode";
@@ -267,7 +268,7 @@ export function DisplaySettings() {
       <div className="space-form-grid">
         <label className="space-field">
           <span>{t("ui.spaces.settings.DisplaySettings.theme_de_l_interface_4c88fb")}</span>
-          <select
+          <UiSelect
             aria-label={t("ui.spaces.settings.DisplaySettings.theme_de_l_interface_4c88fb")}
             className="control-input"
             value={themePref}
@@ -294,12 +295,12 @@ export function DisplaySettings() {
             <option value="system">
               {t("ui.spaces.settings.DisplaySettings.systeme_automatique_748d0b")}
             </option>
-          </select>
+          </UiSelect>
         </label>
 
         <label className="space-field">
           <span>{t("ui.spaces.settings.DisplaySettings.taille_du_texte_de_l_interfa_4dd073")}</span>
-          <select
+          <UiSelect
             aria-label={t("ui.spaces.settings.DisplaySettings.taille_du_texte_de_l_interfa_4dd073")}
             className="control-input"
             value={String(uiScale)}
@@ -325,12 +326,12 @@ export function DisplaySettings() {
             <option value="125">125 %</option>
             <option value="150">150 %</option>
             <option value="200">200 %</option>
-          </select>
+          </UiSelect>
         </label>
 
         <label className="space-field">
           <span>{t("ui.spaces.settings.DisplaySettings.raccourcis_clavier_des_espac_819aab")}</span>
-          <select
+          <UiSelect
             aria-label={t("ui.spaces.settings.DisplaySettings.raccourcis_clavier_des_espac_819aab")}
             className="control-input"
             value={shortcutMode}
@@ -359,12 +360,12 @@ export function DisplaySettings() {
             <option value="disabled">
               {t("ui.spaces.settings.DisplaySettings.desactives_998278")}
             </option>
-          </select>
+          </UiSelect>
         </label>
 
         <label className="space-field">
           <span>{t("m321.display.diagnosticModeTitle")}</span>
-          <select
+          <UiSelect
             aria-label={t("m321.display.diagnosticModeTitle")}
             data-testid="display-diagnostic-ipc-toggle"
             className="control-input"
@@ -377,7 +378,7 @@ export function DisplaySettings() {
           >
             <option value="0">{t("m321.display.diagnosticModeDisabled")}</option>
             <option value="1">{t("m321.display.diagnosticModeEnabled")}</option>
-          </select>
+          </UiSelect>
           <span className="space-muted">{t("m321.display.diagnosticModeDesc")}</span>
         </label>
       </div>

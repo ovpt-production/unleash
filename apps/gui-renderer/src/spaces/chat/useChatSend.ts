@@ -173,18 +173,32 @@ export function useChatSend(
         payload: { command_id: command.command_id },
       });
       const inspection = asOptionalRecord(result);
-      const committed =
-        inspection?.lineage_status === "current"
-          ? messageCommit(inspection.receipt, command)
-          : null;
-      if (committed === null) {
-        setState({
-          ...state,
-          check: inspection?.lineage_status === "historical" ? "historical" : "unconfirmed",
-        });
-      } else {
+      const isCurrentLineage = inspection?.lineage_status === "current";
+      const committed = isCurrentLineage ? messageCommit(inspection.receipt, command) : null;
+      if (committed !== null) {
         accept(committed, draftBinding);
+        return;
       }
+      const inspectedReceipt = isCurrentLineage ? asOptionalRecord(inspection.receipt) : null;
+      if (
+        inspectedReceipt &&
+        inspectedReceipt.command_id === command.command_id &&
+        inspectedReceipt.aggregate_id === command.aggregate_id &&
+        (inspectedReceipt.state === "blocked" || inspectedReceipt.state === "rejected")
+      ) {
+        setState({
+          kind: "refused",
+          code: inspectedReceipt.state,
+          details:
+            typeof inspectedReceipt.receipt_id === "string" ? inspectedReceipt.receipt_id : "",
+          reason: extractReceiptRefusalReason(inspectedReceipt),
+        });
+        return;
+      }
+      setState({
+        ...state,
+        check: inspection?.lineage_status === "historical" ? "historical" : "unconfirmed",
+      });
     } catch (error) {
       const { code, reasonCode } = extractErrorDetails(error);
       setState({

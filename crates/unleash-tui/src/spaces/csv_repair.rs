@@ -191,6 +191,7 @@ pub fn parse_rfc4180_csv(raw: &str) -> Result<(Vec<String>, Vec<Vec<String>>), S
 fn detect_csv_separator(raw: &str) -> char {
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let mut quoted = false;
+    let mut comma = false;
     let mut semicolon = false;
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -207,12 +208,20 @@ fn detect_csv_separator(raw: &str) -> char {
         match ch {
             '"' => quoted = true,
             '\r' | '\n' => break,
-            ',' => return ',',
+            ',' => comma = true,
             ';' => semicolon = true,
             _ => {}
         }
     }
-    if semicolon { ';' } else { ',' }
+    match (comma, semicolon) {
+        (false, true) => ';',
+        (true, true) => {
+            let comma_ok = parse_csv_with_separator(raw, ',').is_ok();
+            let semi_ok = parse_csv_with_separator(raw, ';').is_ok();
+            if semi_ok && !comma_ok { ';' } else { ',' }
+        }
+        (_, false) => ',',
+    }
 }
 
 fn parse_csv_with_separator(
@@ -405,23 +414,6 @@ pub fn validate_csv_cells(headers: &[String], rows: &[Vec<String>]) -> Vec<CsvCe
             non_negative_cols.insert(col_idx);
         } else if header_requires_numeric(header) {
             numeric_cols.insert(col_idx);
-        } else {
-            let mut parsed_count = 0usize;
-            let mut non_empty_count = 0usize;
-            for row in rows {
-                if let Some(cell) = row.get(col_idx) {
-                    let trimmed = cell.trim();
-                    if !trimmed.is_empty() {
-                        non_empty_count = non_empty_count.saturating_add(1);
-                        if trimmed.parse::<f64>().is_ok() {
-                            parsed_count = parsed_count.saturating_add(1);
-                        }
-                    }
-                }
-            }
-            if non_empty_count > 1 && parsed_count.saturating_mul(2) > non_empty_count {
-                numeric_cols.insert(col_idx);
-            }
         }
     }
 
@@ -535,7 +527,7 @@ fn serialize_csv_with_separator(
     separator: char,
 ) -> Vec<u8> {
     fn write_cell(out: &mut String, cell: &str, separator: char) {
-        let needs_quote = cell.contains([separator, '"', '\n', '\r']);
+        let needs_quote = cell.contains([separator, ',', ';', '"', '\n', '\r']);
         if !needs_quote {
             out.push_str(cell);
             return;
@@ -666,6 +658,11 @@ impl CsvRepairModalState {
         separator: char,
         parent_data_revision_ref: Option<String>,
     ) -> Result<Self, String> {
+        if !matches!(separator, ',' | ';') {
+            return Err(format!(
+                "Séparateur CSV `{separator}` non pris en charge (seuls `,` et `;` sont supportés)"
+            ));
+        }
         let (headers, rows) = parse_csv_with_separator(raw_csv, separator)?;
         let issues = validate_csv_cells(&headers, &rows);
         let mut st = Self {
@@ -719,9 +716,16 @@ impl CsvRepairModalState {
         self.headers = doc.headers;
         self.rows = doc.rows;
         self.issues = doc.issues;
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+        self.editing = false;
+        self.edit_buf.clear();
+        self.edit_cursor = 0;
         self.path_prompt = false;
         self.dirty = false;
         self.last_error = None;
+        self.last_upload_sha256 = None;
+        self.last_correction_provenance_ref = None;
         self.focus_first_issue();
         Ok(())
     }
@@ -913,8 +917,9 @@ impl CsvRepairModalState {
             (KeyCode::Enter, _) => {
                 if let Some(row) = self.rows.get_mut(self.cursor_row)
                     && let Some(cell) = row.get_mut(self.cursor_col)
+                    && *cell != self.edit_buf
                 {
-                    self.edit_buf.trim().clone_into(cell);
+                    self.edit_buf.clone_into(cell);
                     self.dirty = true;
                 }
                 self.editing = false;

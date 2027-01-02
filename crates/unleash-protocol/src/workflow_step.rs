@@ -140,23 +140,35 @@ impl TryFrom<WireObject<RawWorkflowStepProjection>> for WorkflowStepProjection {
 
 /// Coverage of the durable step instances included in `GetRun`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "WireObject<RawWorkflowStepsCoverage>")]
 pub struct WorkflowStepsCoverage {
     /// Whether every durable activation of this run was included.
     pub status: WorkflowStepsCoverageStatus,
     /// Fixed maximum size of the activation projection.
-    #[serde(deserialize_with = "projection_limit")]
     pub limit: u16,
 }
 
-fn projection_limit<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
-    let limit = u16::deserialize(deserializer)?;
-    if limit != MAX_RUN_STEP_PROJECTIONS {
-        return Err(serde::de::Error::custom(
-            "step projection limit must be 1000",
-        ));
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWorkflowStepsCoverage {
+    status: WorkflowStepsCoverageStatus,
+    limit: u16,
+}
+
+impl TryFrom<WireObject<RawWorkflowStepsCoverage>> for WorkflowStepsCoverage {
+    type Error = &'static str;
+
+    fn try_from(
+        WireObject(raw): WireObject<RawWorkflowStepsCoverage>,
+    ) -> Result<Self, Self::Error> {
+        if raw.limit != MAX_RUN_STEP_PROJECTIONS {
+            return Err("step projection limit must be 1000");
+        }
+        Ok(Self {
+            status: raw.status,
+            limit: raw.limit,
+        })
     }
-    Ok(limit)
 }
 
 /// Completeness of the activation projection.
@@ -223,17 +235,23 @@ struct RawWorkflowTerminalObservation {
     message: Option<String>,
 }
 
+/// Largest exact IEEE 754 integer timestamp representable in JSON / TypeScript `number` (`2^53 - 1`).
+const MAX_WIRE_TIMESTAMP_MS: i64 = 9_007_199_254_740_991;
+
 impl WorkflowTerminalObservation {
-    /// Checks the identity, terminal outcome and exact revision of the retained observation.
+    /// Checks the identity, terminal outcome, exact timestamp and exact revision of the retained observation.
     ///
     /// # Errors
-    /// Refuses a nil event, an empty node identity, a nonterminal outcome or an inexact revision.
+    /// Refuses a nil event, an empty node identity, a nonterminal outcome, an inexact timestamp or an inexact revision.
     pub fn validate_wire(&self) -> Result<(), &'static str> {
         if self.event_id.is_nil() || self.definition_node_id.trim().is_empty() {
             return Err("terminal observation requires a non-nil event and a node identity");
         }
         if !self.state.is_terminal() {
             return Err("terminal observation requires a terminal run state");
+        }
+        if !(-MAX_WIRE_TIMESTAMP_MS..=MAX_WIRE_TIMESTAMP_MS).contains(&self.observed_at_ms) {
+            return Err("observed_at_ms must be within the exact IEEE 754 integer range");
         }
         if self.revision.as_u64() > MAX_WIRE_REVISION {
             return Err("revision must be at most 2^53 - 1");

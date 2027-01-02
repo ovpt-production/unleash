@@ -6953,7 +6953,7 @@ fn evaluate_final_guard_for_run_tx(
         header.pinned_inputs.as_ref(),
         Some(&merged_facts),
         Some(&body_results),
-        Some(&[]),
+        None,
     )
     .map_err(|msg| {
         invalid(&format!(

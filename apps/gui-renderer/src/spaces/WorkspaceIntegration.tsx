@@ -19,6 +19,7 @@ import {
   useSpaceCommand,
 } from "./shared";
 import { t, useI18n } from "../i18n";
+import { UiCheckbox } from "../components/ui/UiCheckbox";
 
 export type GitObjectId = { readonly format: "sha1" | "sha256"; readonly hex: string };
 export type WorktreeRow = {
@@ -593,8 +594,7 @@ export function WorkspaceIntegration({
       <div className="space-stack">
         {source.worktreeId ? (
           <label className="space-checkbox">
-            <input
-              type="checkbox"
+            <UiCheckbox
               data-testid="workspace-integrate-retire-after"
               checked={retireAfterPublish}
               disabled={readOnlySession || busy || oneClickBusy}

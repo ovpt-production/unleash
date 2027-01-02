@@ -60,6 +60,9 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, translate, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
+import { UiSelect } from "../components/ui/UiSelect";
+import { UiFileInput } from "../components/ui/UiFileInput";
 
 export type { GuidedResumeTarget };
 
@@ -139,6 +142,7 @@ function usePaginatedProviderProfiles(
       const merged = new Map<string, ProviderProfileRow>();
       let cursor: string | null = null;
       let pages = 0;
+      let repeatedCursor = false;
       const seenCursors = new Set<string>();
       try {
         while (pages < MAX_PROFILE_PAGES) {
@@ -155,7 +159,12 @@ function usePaginatedProviderProfiles(
             merged.set(item.reference, item);
           }
           pages += 1;
-          if (!decoded.next || seenCursors.has(decoded.next)) {
+          if (!decoded.next) {
+            cursor = null;
+            break;
+          }
+          if (seenCursors.has(decoded.next)) {
+            repeatedCursor = true;
             cursor = null;
             break;
           }
@@ -166,7 +175,7 @@ function usePaginatedProviderProfiles(
         setState({
           state: "ready",
           profiles: Array.from(merged.values()),
-          truncated: cursor !== null,
+          truncated: cursor !== null || repeatedCursor,
           nextCursor: cursor,
           loadingMore: false,
           message: null,
@@ -285,6 +294,115 @@ type StepNumber = 1 | 2 | 3 | 4 | 5;
 function parseStepParam(raw: string | null): StepNumber {
   const num = Number(raw);
   return num === 2 || num === 3 || num === 4 || num === 5 ? num : 1;
+}
+
+type InlineCsvParseResult =
+  | { readonly ok: true; readonly rows: number; readonly cols: number }
+  | {
+      readonly ok: false;
+      readonly reason: "too_short" | "invalid_header" | "unclosed_quote" | "column_mismatch";
+    };
+
+function detectInlineCsvDelimiter(text: string, fileName: string): string {
+  if (fileName.toLowerCase().endsWith(".tsv")) {
+    return "\t";
+  }
+  let inQuotes = false;
+  let commas = 0;
+  let semicolons = 0;
+  let tabs = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+      continue;
+    }
+    if (!inQuotes) {
+      if (ch === "\n" || ch === "\r") break;
+      if (ch === ",") commas += 1;
+      else if (ch === ";") semicolons += 1;
+      else if (ch === "\t") tabs += 1;
+    }
+  }
+  if (tabs > commas && tabs > semicolons) return "\t";
+  if (semicolons > commas) return ";";
+  return ",";
+}
+
+function parseInlineCsvDocument(raw: string, fileName: string): InlineCsvParseResult {
+  const text = raw.replace(/^\uFEFF/, "");
+  const delimiter = detectInlineCsvDelimiter(text, fileName);
+  const records: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && field.length === 0) {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") {
+        i += 1;
+      }
+      row.push(field);
+      records.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+  if (inQuotes) {
+    return { ok: false, reason: "unclosed_quote" };
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    records.push(row);
+  }
+  const nonEmpty = records.filter((r) => !(r.length === 1 && (r[0] ?? "").trim().length === 0));
+  if (nonEmpty.length < 2) {
+    return { ok: false, reason: "too_short" };
+  }
+  const header = nonEmpty[0] ?? [];
+  if (header.length === 0 || header.some((cell) => cell.trim().length === 0)) {
+    return { ok: false, reason: "invalid_header" };
+  }
+  for (let i = 1; i < nonEmpty.length; i += 1) {
+    if ((nonEmpty[i]?.length ?? 0) !== header.length) {
+      return { ok: false, reason: "column_mismatch" };
+    }
+  }
+  return { ok: true, rows: nonEmpty.length - 1, cols: header.length };
+}
+
+function fingerprintInlineCsv(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 function formatBudgetMicrosUsd(micros: number): string {
@@ -462,6 +580,11 @@ export function AutomationsSpace({
   const [sourcesText, setSourcesText] = useState(initialDefaults.sourcesText);
   const [pickedSource, setPickedSource] = useState("");
   const [inlineCsvStatus, setInlineCsvStatus] = useState<string | null>(null);
+  const [inlineCsvWarning, setInlineCsvWarning] = useState<string | null>(null);
+  const inlineCsvReadSeqRef = useRef(0);
+  const inlineCsvContentByNameRef = useRef<Map<string, string>>(new Map());
+  const validationPreviewDigestRef = useRef<string | null>(null);
+  const pendingReloadBackupRef = useRef<LocalFormValues | null>(null);
   const [templateSearch, setTemplateSearch] = useState(
     () => readUrlSearchParam("autoSearch") ?? "",
   );
@@ -476,9 +599,13 @@ export function AutomationsSpace({
   const activeDraftIdRef = useRef(draftId);
   activeDraftIdRef.current = draftId;
   const [setupDraftRevision, setSetupDraftRevision] = useState<number>(0);
+  const setupDraftRevisionRef = useRef(setupDraftRevision);
+  setupDraftRevisionRef.current = setupDraftRevision;
   const [draftState, setDraftState] = useState<GuidedDraftLifecycleState>("uncreated");
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [draftContentHash, setDraftContentHash] = useState<string | null>(null);
+  const draftContentHashRef = useRef(draftContentHash);
+  draftContentHashRef.current = draftContentHash;
   const [validationId, setValidationId] = useState<string | null>(null);
   const [validationReport, setValidationReport] = useState<ValidationReportSummary | null>(null);
   const [validationQueryError, setValidationQueryError] = useState<string | null>(null);
@@ -668,8 +795,10 @@ export function AutomationsSpace({
       setProfileClearedNotice(null);
       setBudgetMicrosText(snap.budgetMicrosText);
       setPolicyRefsText(snap.policyRefsText);
+      setupDraftRevisionRef.current = snap.revision;
       setSetupDraftRevision(snap.revision);
       setDraftState(snap.state);
+      draftContentHashRef.current = snap.contentHash;
       setDraftContentHash(snap.contentHash);
       setValidationId(retainedValidationId);
       setValidationReport(verifiedValidation);
@@ -915,6 +1044,10 @@ export function AutomationsSpace({
         saveGuidedDraftSnapshot(transport, nextSnapshot);
         applySnapshotToForm(nextSnapshot, resolvedValidationReport);
         setHydrationStatus({ kind: "idle" });
+        if (options?.preserveLocalOnError && pendingReloadBackupRef.current) {
+          setDiscardedLocalEdits(pendingReloadBackupRef.current);
+          pendingReloadBackupRef.current = null;
+        }
         if (nextState === "applied" && options?.explicitRequest) {
           setStep(5);
           setResumeNotice(t("ui.spaces.AutomationsSpace.cette_preparation_a_deja_ete_a0d4db"));
@@ -1062,6 +1195,12 @@ export function AutomationsSpace({
     setConfirmReloadOpen(false);
     setConfirmNewDraftOpen(false);
     setDiscardedLocalEdits(null);
+    pendingReloadBackupRef.current = null;
+    validationPreviewDigestRef.current = null;
+    inlineCsvReadSeqRef.current += 1;
+    inlineCsvContentByNameRef.current.clear();
+    setInlineCsvStatus(null);
+    setInlineCsvWarning(null);
     setAutomationId(null);
 
     const restored = savedProjectStatesRef.current.get(nextKey);
@@ -1512,33 +1651,50 @@ export function AutomationsSpace({
       targetDraftId: string,
       adopt = true,
     ): Promise<{ revision: number; state: string } | null> => {
+      const reqProjectId = projectId;
       try {
         const resp = await transport.executeQuery("GetGuidedSetupDraft", {
-          project_id: projectId,
+          project_id: reqProjectId,
           payload: { draft_id: targetDraftId },
         });
+        if (scopeRef.current !== reqProjectId || activeDraftIdRef.current !== targetDraftId) {
+          return null;
+        }
         const rec = asRecord(resp.result);
+        const returnedDraftId = readOptionalString(rec, "draft_id");
+        const returnedProjectId = readOptionalString(rec, "project_id");
+        if (
+          (returnedDraftId !== null && returnedDraftId !== targetDraftId) ||
+          (returnedProjectId !== null && returnedProjectId !== reqProjectId)
+        ) {
+          return null;
+        }
         const rev = readOptionalNumber(rec, "revision");
         const state = readString(rec, "state", "draft");
         const hash = readOptionalString(rec, "content_hash");
+        if (rev === null || rev <= 0) {
+          return null;
+        }
+        if (adopt && rev < setupDraftRevisionRef.current) {
+          return null;
+        }
         if (adopt && hash) {
+          draftContentHashRef.current = hash;
           setDraftContentHash(hash);
           updateGuidedDraftProofs(transport, targetDraftId, { contentHash: hash });
         }
-        if (rev !== null && rev > 0) {
-          if (adopt) {
-            setSetupDraftRevision(rev);
-            if (state === "applied") {
-              setDraftState("applied");
-            }
-            updateGuidedDraftProofs(transport, targetDraftId, {
-              revision: rev,
-              state: state === "applied" ? "applied" : "draft",
-            });
+        if (adopt) {
+          setupDraftRevisionRef.current = rev;
+          setSetupDraftRevision(rev);
+          if (state === "applied") {
+            setDraftState("applied");
           }
-          return { revision: rev, state };
+          updateGuidedDraftProofs(transport, targetDraftId, {
+            revision: rev,
+            state: state === "applied" ? "applied" : "draft",
+          });
         }
-        return null;
+        return { revision: rev, state };
       } catch {
         return null;
       }
@@ -1556,6 +1712,7 @@ export function AutomationsSpace({
         proofRequest === proofVersion.current &&
         scopeRef.current === projectId &&
         activeDraftIdRef.current === targetDraftId;
+      validationPreviewDigestRef.current = null;
       setValidationQueryError(null);
       setReceiptRejection(null);
       const receipt = await cmd.submitReceipt("ValidateGuidedSetup", {
@@ -1588,17 +1745,33 @@ export function AutomationsSpace({
         if (!current()) return null;
         const result = asRecord(valResponse.result);
         const decoded = decodeGuidedValidationResult(result, receiptValId);
-        if (
-          (typeof result.draft_id === "string" && result.draft_id !== targetDraftId) ||
-          (decoded.draftRevision !== null && decoded.draftRevision !== effectiveRev)
-        ) {
+        const returnedDraftId = readOptionalString(result, "draft_id");
+        const returnedValId = readOptionalString(result, "validation_id");
+        const returnedReceiptId = readOptionalString(result, "command_receipt_id");
+        const returnedTemplateVer = readOptionalString(result, "template_version_id");
+        const draftIdentityMismatch =
+          returnedDraftId !== targetDraftId ||
+          decoded.draftRevision === null ||
+          decoded.draftRevision !== effectiveRev;
+        const proofIdentityMismatch =
+          (receiptValId !== null && returnedValId !== null && returnedValId !== receiptValId) ||
+          (returnedReceiptId !== null && returnedReceiptId !== receipt.receipt_id) ||
+          (returnedTemplateVer !== null &&
+            stripTemplateVersion(returnedTemplateVer) !== selectedTemplate) ||
+          (draftContentHashRef.current !== null &&
+            decoded.contentHash !== null &&
+            decoded.contentHash !== draftContentHashRef.current);
+        if (draftIdentityMismatch || proofIdentityMismatch) {
           throw new Error(t("ui.spaces.AutomationsSpace.la_validation_relue_ne_corre_6e1cb6"));
         }
         if (decoded.contentHash) {
+          draftContentHashRef.current = decoded.contentHash;
           setDraftContentHash(decoded.contentHash);
         }
         const resolvedValidationId =
           decoded.report.status === "valid" ? decoded.validationId : null;
+        validationPreviewDigestRef.current =
+          decoded.report.status === "valid" ? decoded.previewDigest : null;
         setValidationId(resolvedValidationId);
         setValidationReport(decoded.report);
         setValidationQueryError(null);
@@ -1615,6 +1788,7 @@ export function AutomationsSpace({
       } catch (error) {
         if (!current()) return null;
         const details = extractErrorDetails(error);
+        validationPreviewDigestRef.current = null;
         setValidationId(null);
         setValidationReport(null);
         setValidationQueryError(
@@ -1661,17 +1835,37 @@ export function AutomationsSpace({
         });
         if (!current()) return null;
         const data = asRecord(response.result);
+        const previewDraftId = readOptionalString(data, "draft_id");
+        const previewTemplateId = readOptionalString(data, "template_id");
         const revFromPreview = extractPreviewRevision(data);
+        const digest = readOptionalString(data, "preview_digest");
+        const inputRefs = Array.isArray(data.input_refs) ? data.input_refs : [];
+        const hasInvalidDraftInputRef = inputRefs.some((entry) => {
+          const rec = asOptionalRecord(entry);
+          if (!rec || readOptionalString(rec, "kind") !== "guided_setup_draft") return false;
+          const refId = readOptionalString(rec, "id");
+          const refVer = readOptionalString(rec, "version");
+          const refDigest = readOptionalString(rec, "digest");
+          return (
+            (refId !== null && refId !== targetDraftId) ||
+            (targetRevision > 0 && refVer !== null && Number(refVer) !== targetRevision) ||
+            (draftContentHashRef.current !== null &&
+              refDigest !== null &&
+              refDigest !== draftContentHashRef.current)
+          );
+        });
+        const expectedDigest = validationPreviewDigestRef.current;
         if (
-          (typeof data.draft_id === "string" && data.draft_id !== targetDraftId) ||
-          (typeof data.template_id === "string" &&
-            stripTemplateVersion(data.template_id) !== selectedTemplate) ||
-          (targetRevision > 0 && revFromPreview !== null && revFromPreview !== targetRevision)
+          previewDraftId !== targetDraftId ||
+          previewTemplateId === null ||
+          stripTemplateVersion(previewTemplateId) !== selectedTemplate ||
+          (targetRevision > 0 && (revFromPreview === null || revFromPreview !== targetRevision)) ||
+          hasInvalidDraftInputRef ||
+          (expectedDigest !== null && digest !== null && digest !== expectedDigest)
         ) {
           throw new Error(t("ui.spaces.AutomationsSpace.l_apercu_relu_ne_correspond__657780"));
         }
         setSetupPreview({ status: "ready", data });
-        const digest = readOptionalString(data, "preview_digest");
         if (
           allowStoreDigest &&
           targetRevision > 0 &&
@@ -1684,11 +1878,14 @@ export function AutomationsSpace({
             previewDigest: digest,
             revision: revFromPreview ?? targetRevision,
           });
+        } else {
+          setPreviewDigest(null);
         }
         return digest;
       } catch (error) {
         if (!current()) return null;
         const details = extractErrorDetails(error);
+        setPreviewDigest(null);
         setSetupPreview({
           status: "error",
           message: t("ui.spaces.AutomationsSpace.apercu_indisponible_p0_f4e3c6", {
@@ -1870,8 +2067,10 @@ export function AutomationsSpace({
           return;
         }
         currentRev = saveReceipt.new_revision > 0 ? saveReceipt.new_revision : currentRev + 1;
+        setupDraftRevisionRef.current = currentRev;
         setSetupDraftRevision(currentRev);
         setHasUnsavedEdits(false);
+        draftContentHashRef.current = null;
         setDraftContentHash(null);
         const savedSnap = buildLocalDraftSnapshot(draftId, currentRev, "draft", null);
         saveGuidedDraftSnapshot(transport, savedSnap);
@@ -1923,6 +2122,12 @@ export function AutomationsSpace({
     setCompletionCriteriaText(defaults.completionCriteriaText);
     setSourcesText(defaults.sourcesText);
     setPickedSource("");
+    inlineCsvReadSeqRef.current += 1;
+    inlineCsvContentByNameRef.current.clear();
+    setInlineCsvStatus(null);
+    setInlineCsvWarning(null);
+    validationPreviewDigestRef.current = null;
+    pendingReloadBackupRef.current = null;
     setParametersJson(defaults.parametersJson);
     setPolicyMode(defaults.policyMode);
     setProviderProfileRef(defaults.providerProfileRef);
@@ -1960,6 +2165,12 @@ export function AutomationsSpace({
     setDraftName((prev) => (prev.trim() ? `${prev.trim()} (copie)` : ""));
     setHasUnsavedEdits(false);
     setDiscardedLocalEdits(null);
+    pendingReloadBackupRef.current = null;
+    validationPreviewDigestRef.current = null;
+    inlineCsvReadSeqRef.current += 1;
+    inlineCsvContentByNameRef.current.clear();
+    setInlineCsvStatus(null);
+    setInlineCsvWarning(null);
     setConfirmReloadOpen(false);
     setConfirmNewDraftOpen(false);
     setHydrationStatus({ kind: "idle" });
@@ -1995,6 +2206,7 @@ export function AutomationsSpace({
       budgetMicrosText,
       policyRefsText,
     };
+    pendingReloadBackupRef.current = backupLocalEdits;
     setConfirmReloadOpen(false);
     void hydrateDraftFromDaemon(
       lastSavedSnapshot.draftId,
@@ -2006,11 +2218,7 @@ export function AutomationsSpace({
         nonce: Date.now(),
       },
       { preserveLocalOnError: true },
-    ).then((loadedRev) => {
-      if (loadedRev !== undefined) {
-        setDiscardedLocalEdits(backupLocalEdits);
-      }
-    });
+    );
   }, [
     budgetMicrosText,
     completionCriteriaText,
@@ -2179,16 +2387,16 @@ export function AutomationsSpace({
     ) : null;
 
   const technicalDetailsBlock = (
-    <details
+    <UiDisclosure
       className="q20-tech-details"
       data-testid="guided-technical-details"
       onToggle={(event) => {
         setTechnicalDetailsOpen(event.currentTarget.open);
       }}
     >
-      <summary data-testid="automations-disclosure-technical-details">
+      <UiDisclosureSummary data-testid="automations-disclosure-technical-details">
         {t("topbar.technicalDetails")}
-      </summary>
+      </UiDisclosureSummary>
 
       <div className="header-meta space-mt-2" data-testid="guided-draft-status-strip">
         <span className="badge mono" data-testid="automations-badge-brouillon-rev">
@@ -2293,7 +2501,7 @@ export function AutomationsSpace({
           />
         </div>
       ) : null}
-    </details>
+    </UiDisclosure>
   );
 
   return (
@@ -2760,8 +2968,7 @@ export function AutomationsSpace({
             >
               <label className="space-field">
                 <span>{t("m321.workflows.inlineCsvLabel")}</span>
-                <input
-                  type="file"
+                <UiFileInput
                   accept=".csv,.tsv,text/csv"
                   className="control-input"
                   data-testid="automation-inline-csv-input"
@@ -2769,6 +2976,9 @@ export function AutomationsSpace({
                   onChange={(event) => {
                     const file = event.currentTarget.files?.[0];
                     if (!file) return;
+                    const readSeq = ++inlineCsvReadSeqRef.current;
+                    const originProjectId = scopeRef.current;
+                    const originDraftId = activeDraftIdRef.current;
                     const readPromise =
                       typeof file.text === "function"
                         ? file.text()
@@ -2783,21 +2993,41 @@ export function AutomationsSpace({
                             reader.readAsText(file);
                           });
                     void readPromise.then((raw) => {
-                      const lines = raw
-                        .split(/\r?\n/)
-                        .map((line) => line.trim())
-                        .filter((line) => line.length > 0);
-                      if (lines.length < 2) {
-                        setInlineCsvStatus(t("m321.workflows.inlineCsvTooShort"));
+                      if (
+                        readSeq !== inlineCsvReadSeqRef.current ||
+                        scopeRef.current !== originProjectId ||
+                        activeDraftIdRef.current !== originDraftId
+                      ) {
                         return;
                       }
-                      const sep = lines[0]?.includes(";") ? ";" : ",";
-                      const headers = (lines[0] ?? "")
-                        .split(sep)
-                        .map((h) => h.trim())
-                        .filter(Boolean);
-                      const dataRows = lines.length - 1;
-                      const ref = `csv://${file.name}`;
+                      const parsed = parseInlineCsvDocument(raw, file.name);
+                      if (!parsed.ok) {
+                        setInlineCsvWarning(null);
+                        const errKey =
+                          parsed.reason === "too_short"
+                            ? "m321.workflows.inlineCsvTooShort"
+                            : parsed.reason === "invalid_header"
+                              ? "m321.workflows.inlineCsvNoHeaders"
+                              : parsed.reason === "unclosed_quote"
+                                ? "m321.workflows.inlineCsvUnclosedQuote"
+                                : "m321.workflows.inlineCsvColumnMismatch";
+                        setInlineCsvStatus(t(errKey));
+                        return;
+                      }
+                      const prevContent = inlineCsvContentByNameRef.current.get(file.name);
+                      let ref = `csv://${file.name}`;
+                      if (prevContent !== undefined && prevContent !== raw) {
+                        ref = `csv://${file.name}#${fingerprintInlineCsv(raw)}`;
+                        setInlineCsvWarning(
+                          t("m321.workflows.inlineCsvDuplicateNameWarning", {
+                            file: file.name,
+                            ref,
+                          }),
+                        );
+                      } else {
+                        inlineCsvContentByNameRef.current.set(file.name, raw);
+                        setInlineCsvWarning(null);
+                      }
                       setSourcesText((prev) => {
                         const existing = splitNonEmptyLines(prev);
                         return existing.includes(ref) ? prev : [...existing, ref].join("\n");
@@ -2806,8 +3036,8 @@ export function AutomationsSpace({
                       setInlineCsvStatus(
                         t("m321.workflows.inlineCsvValid", {
                           file: file.name,
-                          rows: String(dataRows),
-                          cols: String(headers.length),
+                          rows: String(parsed.rows),
+                          cols: String(parsed.cols),
                         }),
                       );
                     });
@@ -2817,6 +3047,15 @@ export function AutomationsSpace({
               {inlineCsvStatus ? (
                 <p className="space-muted" role="status" data-testid="automation-inline-csv-status">
                   {inlineCsvStatus}
+                </p>
+              ) : null}
+              {inlineCsvWarning ? (
+                <p
+                  className="space-warning-box"
+                  role="alert"
+                  data-testid="automation-inline-csv-warning"
+                >
+                  {inlineCsvWarning}
                 </p>
               ) : null}
             </div>
@@ -2888,7 +3127,7 @@ export function AutomationsSpace({
             <div className="space-form-grid">
               <label className="space-field">
                 <span>{t("ui.spaces.AutomationsSpace.mode_politique_modele_d52757")}</span>
-                <select
+                <UiSelect
                   className="control-input"
                   disabled={readOnlySession}
                   value={policyMode}
@@ -2936,7 +3175,7 @@ export function AutomationsSpace({
                   <option value="dev_workflow">
                     {t("ui.spaces.AutomationsSpace.workflow_de_developpement_3935f3")}
                   </option>
-                </select>
+                </UiSelect>
               </label>
               {effectiveModelPolicy === "allowed_bounded" ? (
                 <div className="space-stack">
@@ -3319,10 +3558,10 @@ export function AutomationsSpace({
                   ))}
                 </ul>
               ) : null}
-              <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                <summary data-testid="automations-disclosure-references-techniques-de-val">
+              <UiDisclosure className="ovpt-disclosure q20-tech-details space-mt-1">
+                <UiDisclosureSummary data-testid="automations-disclosure-references-techniques-de-val">
                   {t("ui.spaces.AutomationsSpace.references_techniques_de_val_d6c634")}
-                </summary>
+                </UiDisclosureSummary>
                 <div className="mono space-muted">
                   statut={validationReport.status}
                   {validationReport.missingPrerequisites.length > 0
@@ -3334,7 +3573,7 @@ export function AutomationsSpace({
                     ? ` · codes=${validationReport.diagnostics.map((d) => `[${d.severity}] ${d.code}`).join("; ")}`
                     : ""}
                 </div>
-              </details>
+              </UiDisclosure>
             </div>
           </div>
         ) : null}
@@ -3349,15 +3588,15 @@ export function AutomationsSpace({
               <strong>{t("ui.spaces.AutomationsSpace.apercu_ou_validation_obsolet_b5532d")}</strong>{" "}
               : {staleRecoveryError.message}
               {staleRecoveryError.code || staleRecoveryError.reasonCode ? (
-                <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                  <summary data-testid="automations-disclosure-references-techniques">
+                <UiDisclosure className="ovpt-disclosure q20-tech-details space-mt-1">
+                  <UiDisclosureSummary data-testid="automations-disclosure-references-techniques">
                     {t("ui.spaces.AutomationsSpace.references_techniques_b71cc5")}
-                  </summary>
+                  </UiDisclosureSummary>
                   <code className="mono">
                     {staleRecoveryError.code ?? "Refus"}
                     {staleRecoveryError.reasonCode ? `/${staleRecoveryError.reasonCode}` : ""}
                   </code>
-                </details>
+                </UiDisclosure>
               ) : null}
             </div>
             <Button
@@ -3387,15 +3626,15 @@ export function AutomationsSpace({
                 {t("ui.spaces.AutomationsSpace.non_appliquee_9a79b2")}{" "}
                 {formatEnumLabel(receiptRejection.state)})
               </strong>
-              <details className="ovpt-disclosure q20-tech-details space-mt-1">
-                <summary data-testid="automations-disclosure-references-techniques-du-rec">
+              <UiDisclosure className="ovpt-disclosure q20-tech-details space-mt-1">
+                <UiDisclosureSummary data-testid="automations-disclosure-references-techniques-du-rec">
                   {t("ui.spaces.AutomationsSpace.references_techniques_du_rec_7d6bb7")}
-                </summary>
+                </UiDisclosureSummary>
                 <code className="mono">
                   {receiptRejection.operation} · {receiptRejection.state} ·{" "}
                   {receiptRejection.resultRef ?? receiptRejection.receiptId}
                 </code>
-              </details>
+              </UiDisclosure>
             </div>
           </div>
         ) : null}
@@ -3408,16 +3647,16 @@ export function AutomationsSpace({
           >
             <div>
               <strong>{t("ui.spaces.AutomationsSpace.preparation_appliquee_le_run_2a08e3")}</strong>
-              <details className="ovpt-disclosure q20-tech-details">
-                <summary data-testid="automations-disclosure-recu-d-application">
+              <UiDisclosure className="ovpt-disclosure q20-tech-details">
+                <UiDisclosureSummary data-testid="automations-disclosure-recu-d-application">
                   {t("ui.spaces.AutomationsSpace.recu_d_application_9e6d5a")}
-                </summary>
+                </UiDisclosureSummary>
                 <code>
                   draft={draftId} {t("ui.spaces.AutomationsSpace.rev_d903c3")}
                   {String(appliedReceipt.new_revision)} ·{" "}
                   {appliedReceipt.result_ref ?? appliedReceipt.receipt_id}
                 </code>
-              </details>
+              </UiDisclosure>
             </div>
             {onNavigateWorkflows ? (
               <Button

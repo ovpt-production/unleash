@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   memo,
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -96,6 +98,45 @@ function enterpriseDestinationLabel(id: Destination): string {
   return destinationLabel(id);
 }
 
+function useMobileDrawerDismissFocus(narrow: boolean, expanded: boolean, onClose: () => void) {
+  const restoreTriggerFocusRef = useRef(false);
+
+  const dismissDrawer = useCallback(() => {
+    restoreTriggerFocusRef.current = true;
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!narrow || !expanded) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[role='combobox'][aria-expanded='true'], [role='listbox']")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      dismissDrawer();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dismissDrawer, expanded, narrow]);
+
+  useLayoutEffect(() => {
+    if (!narrow || expanded || !restoreTriggerFocusRef.current) return;
+    restoreTriggerFocusRef.current = false;
+    const trigger = document.querySelector<HTMLElement>('[data-testid="topbar-nav-menu-btn"]');
+    if (trigger && trigger.isConnected) {
+      trigger.focus();
+    }
+  }, [expanded, narrow]);
+
+  return dismissDrawer;
+}
+
 export const ShellNavigation = memo(function ShellNavigation({
   active,
   narrow,
@@ -130,6 +171,7 @@ export const ShellNavigation = memo(function ShellNavigation({
   onAdvancedOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useI18n();
+  const dismissDrawer = useMobileDrawerDismissFocus(narrow, expanded, onClose);
   const isUnifiedNav = enterpriseMode || unifiedNav;
   const resolvedVersion = useMemo(
     () => versionInfo ?? buildFallbackProductVersion(),
@@ -307,7 +349,7 @@ export const ShellNavigation = memo(function ShellNavigation({
             className="drawer-close"
             type="button"
             data-testid="shell-nav-close-btn"
-            onClick={onClose}
+            onClick={dismissDrawer}
           >
             {t("nav.closeMenu")}
           </button>
@@ -470,7 +512,7 @@ export const ShellNavigation = memo(function ShellNavigation({
       isDismissable
       isOpen={expanded}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) dismissDrawer();
       }}
     >
       <Modal className="navigation-modal">

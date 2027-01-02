@@ -1268,8 +1268,8 @@ pub(super) fn prepare_create_project(
         }
         None => ProjectId::from_uuid(cmd.aggregate_id),
     };
-    let payload: CreateProjectPayload =
-        decode_command_payload(&cmd, "Payload CreateProject invalide")?;
+    // M338-UNL-D042 : accepte project_id cohérent et description facultative.
+    let payload: CreateProjectPayload = decode_create_project_payload(&cmd, project_id)?;
     if let Some(ref raw_ws) = payload.workspace_slug {
         let normalized_ws = validate_project_workspace_slug(raw_ws).map_err(|msg| {
             IpcError::new(ErrorCode::InvalidArgument, None, msg, RetryClass::Never)
@@ -7896,6 +7896,44 @@ async fn handle_request_context_compaction_command(
         .await;
     }
     Ok(commit.receipt)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateProjectWirePayload {
+    name: Option<String>,
+    weight: Option<i64>,
+    #[serde(default)]
+    workspace_slug: Option<String>,
+    #[serde(default)]
+    project_id: Option<ProjectId>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+fn decode_create_project_payload(
+    cmd: &CommandEnvelope,
+    project_id: ProjectId,
+) -> Result<CreateProjectPayload, IpcError> {
+    let wire: CreateProjectWirePayload =
+        decode_command_payload(cmd, "Payload CreateProject invalide")?;
+    if let Some(body_pid) = wire.project_id
+        && body_pid != project_id
+    {
+        return Err(IpcError::new(
+            ErrorCode::InvalidArgument,
+            None,
+            "CreateProject : payload.project_id doit correspondre à project_id",
+            RetryClass::Never,
+        )
+        .with_command_id(cmd.command_id));
+    }
+    let _ = &wire.description;
+    Ok(CreateProjectPayload {
+        name: wire.name,
+        weight: wire.weight,
+        workspace_slug: wire.workspace_slug,
+    })
 }
 
 #[cfg(test)]

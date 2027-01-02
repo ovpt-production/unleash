@@ -201,11 +201,59 @@ function sanitizeOverrideUrl(raw?: string): string | null {
   }
 }
 
+function detectLaneFromHostname(hostname: string): OvptDeploymentLane | null {
+  const h = hostname.trim().toLowerCase().replace(/\.$/, "");
+  if (!h || isIpOrLocalhost(h)) return null;
+  const rawParts = h.split(".").filter(Boolean);
+  const parts =
+    rawParts.length >= 4 &&
+    /^w-[0-9a-f]+$/i.test(rawParts[0] ?? "") &&
+    rawParts[1] !== undefined &&
+    (KNOWN_APP_PREFIXES.includes(rawParts[1]) || rawParts[1].startsWith("ws-ai-guard"))
+      ? rawParts.slice(1)
+      : rawParts;
+  const second = parts[1];
+  if (parts.length >= 4 && second !== undefined && KNOWN_LANES.has(second)) {
+    return second as OvptDeploymentLane;
+  }
+  const first = parts[0];
+  if (parts.length >= 3 && first !== undefined) {
+    if (first.endsWith("-standalone")) return "standalone";
+    if (first.endsWith("-airgap") || first.endsWith("-onprem")) return "airgap";
+  }
+  return null;
+}
+
+function sanitizeLaneOverrideUrl(
+  raw: string | undefined,
+  expectedLane: OvptDeploymentLane,
+): string | null {
+  const sanitized = sanitizeOverrideUrl(raw);
+  if (!sanitized) return null;
+  try {
+    const detected = detectLaneFromHostname(new URL(sanitized).hostname);
+    if (detected !== null && detected !== expectedLane) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return sanitized;
+}
+
 function clampParam(raw: string | null | undefined, maxLen: number): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+  if (trimmed.length <= maxLen) return trimmed;
+  let end = maxLen;
+  if (end > 0) {
+    const code = trimmed.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return end > 0 ? trimmed.slice(0, end) : null;
 }
 
 function buildOrigin(protocol: string, host: string, port: string): string {
@@ -255,7 +303,7 @@ export function resolveOvptSuiteContext(options: {
     const apps: OvptSuiteAppLink[] = [];
 
     for (const item of baseList) {
-      const ov = sanitizeOverrideUrl(overrides[item.id]);
+      const ov = sanitizeLaneOverrideUrl(overrides[item.id], lane);
       const url = ov ?? buildOrigin(protocol, `${item.id}.${lane}.${rootDomain}`, port);
       byId[item.id] = url;
       apps.push({
@@ -320,7 +368,7 @@ export function resolveOvptSuiteContext(options: {
               ? "scribe-dam-standalone"
               : `${item.id}-standalone`;
         }
-        const ov = sanitizeOverrideUrl(overrides[item.id]);
+        const ov = sanitizeLaneOverrideUrl(overrides[item.id], lane);
         const url = ov ?? buildOrigin(protocol, `${hostPrefix}.${baseDomain}`, port);
         byId[item.id] = url;
         apps.push({
@@ -501,8 +549,10 @@ export function buildSuiteDeepLink(
   if (toTs) url.searchParams.set("to_ts", toTs);
   const trace = clampParam(params.trace, 128);
   if (trace) url.searchParams.set("trace", trace);
-  const ret = clampParam(params.returnUrl, MAX_RETURN_URL_LENGTH);
-  if (ret) url.searchParams.set("return", ret);
+  const trimmedReturn = params.returnUrl?.trim() ?? "";
+  if (trimmedReturn.length > 0 && trimmedReturn.length <= MAX_RETURN_URL_LENGTH) {
+    url.searchParams.set("return", trimmedReturn);
+  }
   const lang = clampParam(params.lang, 16);
   if (lang) url.searchParams.set("lang", lang);
   return url.toString();
@@ -567,7 +617,8 @@ export function buildAiGuardBlockDeepLink(
   },
 ): string | null {
   const base =
-    sanitizeOverrideUrl(options.aiGuardBaseOverride ?? undefined) ?? suiteCtx.byId["ai-guard"];
+    sanitizeLaneOverrideUrl(options.aiGuardBaseOverride ?? undefined, suiteCtx.lane) ??
+    suiteCtx.byId["ai-guard"];
   if (!base) return null;
 
   const currentHref =
@@ -720,7 +771,9 @@ export function buildUnleashToAifmPromoteSkillLink(
     readonly lang?: string | null;
   },
 ): string | null {
-  const base = sanitizeOverrideUrl(options.aifmBaseOverride ?? undefined) ?? suiteCtx.byId.aifm;
+  const base =
+    sanitizeLaneOverrideUrl(options.aifmBaseOverride ?? undefined, suiteCtx.lane) ??
+    suiteCtx.byId.aifm;
   if (!base) return null;
   const currentHref =
     options.returnUrl ?? (typeof window !== "undefined" ? window.location.href : undefined);

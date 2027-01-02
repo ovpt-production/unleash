@@ -28,6 +28,10 @@ struct CreateProjectPayload {
     weight: Option<i64>,
     #[serde(default, rename = "workspace_slug")]
     _workspace_slug: Option<String>,
+    #[serde(default)]
+    project_id: Option<ProjectId>,
+    #[serde(default, rename = "description")]
+    _description: Option<String>,
 }
 
 pub(super) struct CreateProject<'a> {
@@ -81,6 +85,7 @@ impl<'a> CreateProject<'a> {
             || payload_name != *name
             || payload.weight.unwrap_or(1) != *weight
             || !(1..=10).contains(weight)
+            || payload.project_id.is_some_and(|id| id != *project_id)
         {
             return Err(invalid("payload de projet et mutation divergents"));
         }

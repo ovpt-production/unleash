@@ -18,6 +18,8 @@ import {
   type ProjectSummaryItem,
 } from "./shared";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
+import { UiCheckbox } from "../components/ui/UiCheckbox";
 
 export type DaemonStatusSummary = {
   readonly mode: string;
@@ -85,7 +87,10 @@ export function alertSeverityMeta(
 ): { readonly className: string; readonly label: string } {
   const normalized = severity.toLowerCase();
   if (blocking || normalized === "blocking") {
-    return { className: "badge badge-danger", label: "Bloquant" };
+    return {
+      className: "badge badge-danger",
+      label: t("ui.spaces.OverviewSignals.gravite_bloquant"),
+    };
   }
   if (normalized === "error" || normalized === "danger") {
     return {
@@ -94,7 +99,10 @@ export function alertSeverityMeta(
     };
   }
   if (normalized === "warning" || normalized === "attention") {
-    return { className: "badge badge-attention", label: "Avertissement" };
+    return {
+      className: "badge badge-attention",
+      label: t("ui.spaces.OverviewSignals.gravite_avertissement"),
+    };
   }
   if (normalized === "info") {
     return { className: "badge", label: t("ui.components.TimelinePanel.information_0eb5ed") };
@@ -105,13 +113,13 @@ export function alertSeverityMeta(
 export function alertStateLabel(state: string): string {
   switch (state) {
     case "active":
-      return "Active";
+      return t("ui.spaces.OverviewSignals.etat_active");
     case "acknowledged":
-      return "Acquittée";
+      return t("ui.spaces.OverviewSignals.etat_acquittee");
     case "resolved":
-      return "Résolue";
+      return t("ui.spaces.OverviewSignals.etat_resolue");
     case "superseded":
-      return "Remplacée";
+      return t("ui.spaces.OverviewSignals.etat_remplacee");
     default:
       return formatEnumLabel(state);
   }
@@ -233,17 +241,17 @@ export function OverviewActivity({
                       <div>
                         <strong>{item.reason ?? "Approbation requise"}</strong>
                         {projectName ? <div className="space-muted">{projectName}</div> : null}
-                        <details className="ovpt-disclosure space-muted">
-                          <summary data-testid="overview-signals-disclosure-technical-details">
+                        <UiDisclosure className="ovpt-disclosure space-muted">
+                          <UiDisclosureSummary data-testid="overview-signals-disclosure-technical-details">
                             {t("topbar.technicalDetails")}
-                          </summary>
+                          </UiDisclosureSummary>
                           <div className="mono">
                             {item.classification} ·{" "}
                             {item.scope ??
                               t("ui.spaces.OverviewSignals.portee_non_renseignee_b0d369")}{" "}
                             · {item.id}
                           </div>
-                        </details>
+                        </UiDisclosure>
                       </div>
                       <Button
                         className="control-button control-button-primary"
@@ -292,15 +300,15 @@ export function OverviewActivity({
                         t("ui.spaces.OverviewSignals.brouillon_d_automatisation_fdbcd6")}
                     </strong>
                     <div className="space-muted">{formatEnumLabel(draft.state)}</div>
-                    <details className="space-muted">
-                      <summary data-testid="overview-signals-disclosure-technical-details-2">
+                    <UiDisclosure className="space-muted">
+                      <UiDisclosureSummary data-testid="overview-signals-disclosure-technical-details-2">
                         {t("topbar.technicalDetails")}
-                      </summary>
+                      </UiDisclosureSummary>
                       <span className="mono">
                         {t("ui.components.VersionBadge.revision_d6cbfa")} {draft.revision} ·{" "}
                         {draft.templateVersionId || draft.draftId}
                       </span>
-                    </details>
+                    </UiDisclosure>
                   </div>
                   <Button
                     className="control-button"
@@ -321,11 +329,10 @@ export function OverviewActivity({
           aria-label={t("ui.spaces.OverviewSignals.alertes_systeme_et_metier_031585")}
         >
           <div className="panel-header">
-            <h3>Alertes</h3>
+            <h3>{t("ui.spaces.OverviewSignals.alertes")}</h3>
             {onToggleResolvedAlerts ? (
               <label className="space-checkbox">
-                <input
-                  type="checkbox"
+                <UiCheckbox
                   checked={showResolvedAlerts}
                   onChange={(event) => {
                     onToggleResolvedAlerts(event.currentTarget.checked);
@@ -341,10 +348,10 @@ export function OverviewActivity({
               <div>
                 <strong>{t("ui.spaces.OverviewSignals.reprise_humaine_requise_fbdd40")}</strong>
                 <div>{formatRecoverySummary(blockedRuns.length, unknownActions.length)}</div>
-                <details className="ovpt-disclosure space-muted space-mt-1">
-                  <summary data-testid="overview-signals-disclosure-technical-details-3">
+                <UiDisclosure className="ovpt-disclosure space-muted space-mt-1">
+                  <UiDisclosureSummary data-testid="overview-signals-disclosure-technical-details-3">
                     {t("topbar.technicalDetails")}
-                  </summary>
+                  </UiDisclosureSummary>
                   {blockedRuns.length > 0 ? <p className="mono">{blockedRuns.join(", ")}</p> : null}
                   <ul>
                     {unknownActions.map((item) => (
@@ -353,7 +360,7 @@ export function OverviewActivity({
                       </li>
                     ))}
                   </ul>
-                </details>
+                </UiDisclosure>
               </div>
               <Button
                 className="control-button"
@@ -445,10 +452,10 @@ export function OverviewActivity({
         </section>
       </div>
       {appliedConfigurations.length > 0 ? (
-        <details className="ovpt-disclosure orchestration-disclosure">
-          <summary data-testid="overview-signals-disclosure-configurations-appliquees">
+        <UiDisclosure className="ovpt-disclosure orchestration-disclosure">
+          <UiDisclosureSummary data-testid="overview-signals-disclosure-configurations-appliquees">
             {t("ui.spaces.OverviewSignals.configurations_appliquees_b9c8be")}
-          </summary>
+          </UiDisclosureSummary>
           <p className="space-muted">
             {t("ui.spaces.OverviewSignals.ces_configurations_sont_deja_cb4bda")}{" "}
           </p>
@@ -479,7 +486,7 @@ export function OverviewActivity({
               </li>
             ))}
           </ul>
-        </details>
+        </UiDisclosure>
       ) : null}
     </>
   );
@@ -533,10 +540,10 @@ export function OverviewSystemDetails({
           {() => null}
         </QueryStateView>
       ) : (
-        <details className="ovpt-disclosure orchestration-disclosure">
-          <summary data-testid="overview-signals-disclosure-details-techniques-du-servic">
+        <UiDisclosure className="ovpt-disclosure orchestration-disclosure">
+          <UiDisclosureSummary data-testid="overview-signals-disclosure-details-techniques-du-servic">
             {t("ui.spaces.OverviewSignals.details_techniques_du_servic_2591ab")}
-          </summary>
+          </UiDisclosureSummary>
           <QueryStateView
             reading={daemon}
             emptyCheck={() => false}
@@ -578,7 +585,7 @@ export function OverviewSystemDetails({
               );
             }}
           </QueryStateView>
-        </details>
+        </UiDisclosure>
       )}
     </section>
   );

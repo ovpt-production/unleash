@@ -727,6 +727,13 @@ impl ValidatedExplicitContext {
             });
         }
         let (instructions, input_items) = format_openai_items(&self.items);
+        if input_items.is_empty() {
+            return Err(ContextV2Error::InvalidManifest {
+                reason:
+                    "OpenAI Responses request requires at least one non-blank conversational input item"
+                        .to_owned(),
+            });
+        }
         let mut body = Map::new();
         body.insert("model".to_owned(), Value::String(model.to_owned()));
         if !instructions.is_empty() {
@@ -786,6 +793,13 @@ impl ValidatedExplicitContext {
             });
         }
         let (system_prompt, messages) = format_anthropic_items(&self.items);
+        if messages.is_empty() {
+            return Err(ContextV2Error::InvalidManifest {
+                reason:
+                    "Anthropic Messages request requires at least one non-blank conversational message"
+                        .to_owned(),
+            });
+        }
         let mut body = Map::new();
         body.insert("model".to_owned(), Value::String(model.to_owned()));
         if !system_prompt.is_empty() {
@@ -828,6 +842,9 @@ fn format_openai_items(items: &[SerializedContextItem]) -> (String, Vec<Value>) 
     for item in items {
         match &item.payload {
             SerializedSegmentPayload::Utf8 { text } => {
+                if text.trim().is_empty() {
+                    continue;
+                }
                 if matches!(
                     item.kind,
                     SegmentKind::Instruction | SegmentKind::Role | SegmentKind::Skill
@@ -859,6 +876,9 @@ fn format_anthropic_items(items: &[SerializedContextItem]) -> (String, Vec<Value
     for item in items {
         match &item.payload {
             SerializedSegmentPayload::Utf8 { text } => {
+                if text.trim().is_empty() {
+                    continue;
+                }
                 if matches!(
                     item.kind,
                     SegmentKind::Instruction | SegmentKind::Role | SegmentKind::Skill
@@ -1107,6 +1127,14 @@ pub fn validate_and_serialize_context_v2(
             reason: format!(
                 "manifest provider profile '{}' does not match target '{}'",
                 manifest.provider_profile_ref, target.provider_profile_ref
+            ),
+        });
+    }
+    if manifest.model_id != target.model_id {
+        return Err(ContextV2Error::InvalidManifest {
+            reason: format!(
+                "manifest model '{}' does not match target model '{}'; create a new manifest for the requested model",
+                manifest.model_id, target.model_id
             ),
         });
     }

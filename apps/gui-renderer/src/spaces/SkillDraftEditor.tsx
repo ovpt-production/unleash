@@ -32,6 +32,7 @@ import {
   useSpaceCommand,
 } from "./shared";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 const STUDIO_DRAFT_HANDOFF_KEY = "unleash.studio.pendingDraft.v1";
 
@@ -951,14 +952,16 @@ export function SkillDraftEditor({
     : t("ui.spaces.SkillDraftEditor.nouvelle_competence_14bdb6");
 
   return (
-    <details
+    <UiDisclosure
       className="catalog-details catalog-action"
       open={editorOpen}
       onToggle={(event) => {
         setEditorOpen(event.currentTarget.open);
       }}
     >
-      <summary data-testid="skill-draft-editor-disclosure-item-l956">{summaryTitle}</summary>
+      <UiDisclosureSummary data-testid="skill-draft-editor-disclosure-item-l956">
+        {summaryTitle}
+      </UiDisclosureSummary>
       <div className="catalog-details-body">
         {resumedDraft ? (
           <div className="space-actions">
@@ -1587,6 +1590,6 @@ export function SkillDraftEditor({
           }}
         />
       </div>
-    </details>
+    </UiDisclosure>
   );
 }

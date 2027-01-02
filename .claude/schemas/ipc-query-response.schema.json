@@ -2175,7 +2175,9 @@
               ]
             },
             "observed_at_ms": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             },
             "revision": {
               "type": "integer",

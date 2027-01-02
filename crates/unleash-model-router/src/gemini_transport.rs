@@ -905,6 +905,7 @@ impl GeminiTransport {
 const fn outcome_usage(outcome: &GeminiOutcome) -> &GeminiUsage {
     match outcome {
         GeminiOutcome::Complete { usage, .. }
+        | GeminiOutcome::Empty { usage, .. }
         | GeminiOutcome::Truncated { usage, .. }
         | GeminiOutcome::Refusal { usage, .. }
         | GeminiOutcome::InvalidSchema { usage, .. } => usage,
@@ -944,6 +945,16 @@ pub fn output_value(outcome: &GeminiOutcome) -> Value {
             "kind": "complete",
             "text": text,
             "tool_calls": tool_calls.iter().map(|t| json!({"id": t.id, "name": t.name, "arguments": t.arguments})).collect::<Vec<_>>(),
+            "thought_signatures": sigs_json(thought_signatures),
+            "usage": usage_json(usage),
+            "model_version": model_version,
+        }),
+        GeminiOutcome::Empty {
+            thought_signatures,
+            usage,
+            model_version,
+        } => json!({
+            "kind": "empty",
             "thought_signatures": sigs_json(thought_signatures),
             "usage": usage_json(usage),
             "model_version": model_version,

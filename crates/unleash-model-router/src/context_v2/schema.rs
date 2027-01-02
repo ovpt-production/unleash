@@ -432,6 +432,11 @@ impl ContextManifest {
                 reason: "trigger_refs must contain at least one entry".to_owned(),
             });
         }
+        if self.trigger_refs.len() > MAX_MANIFEST_SEGMENTS {
+            return Err(ContextV2Error::InvalidManifest {
+                reason: format!("trigger_refs count exceeds limit ({MAX_MANIFEST_SEGMENTS})"),
+            });
+        }
         for trigger in &self.trigger_refs {
             check_text_field(trigger, MAX_REF_BYTES, "trigger_refs[]")?;
         }

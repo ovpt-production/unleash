@@ -24,7 +24,14 @@ export function resolveParentCookieDomain(hostname: string): string | null {
     return null;
   }
 
-  const parts = h.split(".").filter(Boolean);
+  const rawParts = h.split(".").filter(Boolean);
+  const parts =
+    rawParts.length >= 4 &&
+    /^w-[0-9a-f]+$/i.test(rawParts[0] ?? "") &&
+    rawParts[1] !== undefined &&
+    (rawParts[1].startsWith("ws-ai-guard") || rawParts[1] === "unleash")
+      ? rawParts.slice(1)
+      : rawParts;
   const second = parts[1];
   // Pattern <app>.<lane>.<rootDomain> (e.g. unleash.cloud.demo.ovpt.ai -> .demo.ovpt.ai)
   if (parts.length >= 4 && second !== undefined && KNOWN_LANES.has(second)) {

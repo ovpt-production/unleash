@@ -248,7 +248,7 @@ async fn query_workflow_validation(
     query: &QueryEnvelope,
 ) -> Result<QueryResponse, IpcError> {
     let project = query.project_id.ok_or_else(invalid_projection)?;
-    let payload: unleash_protocol::GetWorkflowValidationPayload = decode_query_payload(query)?;
+    let payload = decode_workflow_validation_query(query)?;
     let store = Arc::clone(&state.store);
     let allowed = session.allowed_projects.clone();
     let projection = tokio::task::spawn_blocking(move || {
@@ -635,6 +635,25 @@ fn prepare_manual_workflow_draft(
         mutation,
         Vec::new(),
     ))
+}
+
+fn decode_workflow_validation_query(
+    query: &QueryEnvelope,
+) -> Result<unleash_protocol::GetWorkflowValidationPayload, IpcError> {
+    let mut normalized = query.clone();
+    if let Some(raw_ref) = normalized
+        .payload
+        .get("validation_report_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.strip_prefix("workflow-validation:"))
+        .map(str::to_owned)
+    {
+        normalized.payload.insert(
+            String::from("validation_report_id"),
+            serde_json::Value::String(raw_ref),
+        );
+    }
+    decode_query_payload(&normalized)
 }
 
 #[cfg(test)]

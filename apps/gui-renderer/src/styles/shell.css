@@ -883,8 +883,8 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
     align-items: center;
     min-height: 52px;
     max-height: 64px;
-    padding: 4px 10px;
-    column-gap: 8px;
+    padding: 4px 8px;
+    column-gap: 4px;
     row-gap: 0;
     overflow: visible;
   }
@@ -895,7 +895,48 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
     grid-column: 1;
     grid-row: 1;
     min-width: 0;
-    gap: 6px;
+    overflow: hidden;
+    gap: 4px;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-identity
+    > [data-testid="topbar-nav-menu-btn"] {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    flex-shrink: 0;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-identity
+    .brand-title,
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-identity
+    .ovpt-brand-logo,
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-identity
+    .ovpt-brand-logo__media {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    flex-shrink: 1;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-identity
+    .ovpt-brand-logo__img {
+    block-size: 16px;
+    max-block-size: 16px;
+    max-inline-size: 100%;
+    inline-size: auto;
+    object-fit: contain;
   }
 
   .app-shell[data-compact-nav="true"]
@@ -918,14 +959,70 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] > .project-topbar 
     flex-shrink: 0;
     align-items: center;
     justify-content: flex-end;
-    gap: 4px;
+    gap: 3px;
     width: auto;
   }
 
   .app-shell[data-compact-nav="true"]
     > header.top-header.project-topbar[data-single-row-mobile="true"]
     > .shell-tools
+    [data-testid="topbar-action-inbox-trigger"] {
+    width: 32px;
+    min-width: 32px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    [data-testid="global-health-pill"] {
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    [data-testid="ovpt-app-switcher-trigger"] {
+    width: 34px;
+    min-width: 34px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    [data-testid="topbar-language-selector-trigger"] {
+    min-width: 46px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+    gap: 3px;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
+    [data-testid="topbar-language-selector-trigger"]
+    .ovpt-lang-chevron {
+    display: none;
+  }
+
+  .app-shell[data-compact-nav="true"]
+    > header.top-header.project-topbar[data-single-row-mobile="true"]
+    > .shell-tools
     > [data-testid="theme-toggle"] {
+    width: 34px;
+    min-width: 34px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
     margin-inline-start: 0;
   }
 

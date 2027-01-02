@@ -3,11 +3,13 @@
 //! `client_upload` (`F019`, `ipc-and-apis.md`).
 
 use unleash_domain::{CommandId, Sha256Digest};
-use unleash_protocol::{ClientUploadSegment, MAX_CLIENT_UPLOAD_BYTES, MAX_FRAME_BYTES};
+use unleash_protocol::{
+    ClientUploadSegment, MAX_CLIENT_UPLOAD_BYTES, MAX_FRAME_BYTES, ProtocolError,
+};
 
 use crate::errors::ClientError;
 
-const JSON_SEGMENT_OVERHEAD_RESERVE: usize = 4096;
+const JSON_SEGMENT_OVERHEAD_MARGIN: usize = 64;
 
 /// Résumé d'un transfert segmenté prêt ou transmis au daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +32,8 @@ pub struct UploadSummary {
 ///
 /// # Errors
 /// - [`ClientError::UploadTooLarge`] si `bytes.len() > MAX_CLIENT_UPLOAD_BYTES` (10 MiB).
-/// - [`ClientError::Protocol`] si la construction ou validation d'un segment échoue.
+/// - [`ClientError::Protocol`] si la trame négociée est trop courte pour porter l'enveloppe JSON
+///   d'un segment ou si la construction/validation d'un segment échoue.
 pub fn build_upload_segments(
     command_id: CommandId,
     bytes: &[u8],
@@ -48,16 +51,20 @@ pub fn build_upload_segments(
     let capped_frame = usize::try_from(max_frame_bytes)
         .unwrap_or(MAX_FRAME_BYTES)
         .min(MAX_FRAME_BYTES);
-    let max_b64_payload = capped_frame.saturating_sub(JSON_SEGMENT_OVERHEAD_RESERVE);
-    // Base64 RFC 4648 étend 3 octets bruts en 4 caractères ASCII.
-    let max_raw_for_frame = (max_b64_payload / 4) * 3;
-    let suggested = usize::try_from(suggested_segment_bytes).unwrap_or(max_raw_for_frame);
-    let chunk_limit = suggested.min(max_raw_for_frame).max(1);
-
+    let capped_frame_u32 = u32::try_from(capped_frame).unwrap_or(u32::MAX);
     let full_digest = Sha256Digest::from_bytes(bytes);
 
     if bytes.is_empty() {
         let seg = ClientUploadSegment::from_bytes(command_id, 0, 1, 0, b"")?;
+        let wire_len = serde_json::to_vec(&seg)
+            .map_err(|err| ClientError::Protocol(ProtocolError::Validation(err.to_string())))?
+            .len();
+        if wire_len > capped_frame {
+            return Err(ClientError::Protocol(ProtocolError::FrameTooLarge {
+                length: u32::try_from(wire_len).unwrap_or(u32::MAX),
+                max: capped_frame_u32,
+            }));
+        }
         let summary = UploadSummary {
             command_id,
             total_segments: 1,
@@ -66,6 +73,29 @@ pub fn build_upload_segments(
         };
         return Ok((vec![seg], summary));
     }
+
+    let probe =
+        ClientUploadSegment::from_bytes(command_id, u32::MAX - 1, u32::MAX, total_len_u64, b"")?;
+    let probe_overhead = serde_json::to_vec(&probe)
+        .map_err(|err| ClientError::Protocol(ProtocolError::Validation(err.to_string())))?
+        .len()
+        .saturating_add(JSON_SEGMENT_OVERHEAD_MARGIN);
+    let max_b64_payload = capped_frame.saturating_sub(probe_overhead);
+    // Base64 RFC 4648 étend 3 octets bruts en 4 caractères ASCII.
+    let max_raw_for_frame = (max_b64_payload / 4) * 3;
+    if max_raw_for_frame == 0 {
+        let min_needed = probe_overhead.saturating_add(4);
+        return Err(ClientError::Protocol(ProtocolError::FrameTooLarge {
+            length: u32::try_from(min_needed).unwrap_or(u32::MAX),
+            max: capped_frame_u32,
+        }));
+    }
+    let suggested = usize::try_from(suggested_segment_bytes).unwrap_or(max_raw_for_frame);
+    let chunk_limit = if suggested == 0 {
+        max_raw_for_frame
+    } else {
+        suggested.min(max_raw_for_frame)
+    };
 
     let total_chunks = bytes.chunks(chunk_limit).len();
     let total_segments = u32::try_from(total_chunks).map_err(|_| ClientError::UploadTooLarge {
@@ -83,6 +113,15 @@ pub fn build_upload_segments(
         })?;
         let seg =
             ClientUploadSegment::from_bytes(command_id, seg_index, total_segments, offset, chunk)?;
+        let wire_len = serde_json::to_vec(&seg)
+            .map_err(|err| ClientError::Protocol(ProtocolError::Validation(err.to_string())))?
+            .len();
+        if wire_len > capped_frame {
+            return Err(ClientError::Protocol(ProtocolError::FrameTooLarge {
+                length: u32::try_from(wire_len).unwrap_or(u32::MAX),
+                max: capped_frame_u32,
+            }));
+        }
         offset = offset.saturating_add(u64::try_from(chunk.len()).unwrap_or(0));
         segments.push(seg);
     }

@@ -274,8 +274,10 @@ pub struct RecordDiscoveryDecisionPayload {
     pub intent_id: Uuid,
     /// Révision engagée de l'intention.
     pub intent_revision: u64,
-    /// Unique recherche du registre technique de projet.
+    /// Première recherche du registre technique de projet.
     pub query_id: Uuid,
+    /// Ensemble ordonné et sans doublon des recherches du registre technique de projet (`>= 1`).
+    pub query_ids: Vec<Uuid>,
     /// Motif non blanc de la décision du demandeur.
     pub justification: String,
     /// Révision attendue du catalogue observé.
@@ -287,7 +289,7 @@ pub struct RecordDiscoveryDecisionPayload {
 struct RawRecordDiscoveryDecision {
     intent_id: Uuid,
     intent_revision: u64,
-    query_ids: [Uuid; 1],
+    query_ids: Vec<Uuid>,
     purpose: String,
     decision: String,
     strategy: String,
@@ -310,12 +312,17 @@ impl TryFrom<WireObject<RawRecordDiscoveryDecision>> for RecordDiscoveryDecision
     fn try_from(
         WireObject(raw): WireObject<RawRecordDiscoveryDecision>,
     ) -> Result<Self, Self::Error> {
-        let [query_id] = raw.query_ids;
         if raw.intent_id.is_nil() || !(1..=MAX_WIRE_REVISION).contains(&raw.intent_revision) {
             return Err(DiscoveryPayloadError::InvalidIntentRevision);
         }
-        if query_id.is_nil()
-            || query_id == raw.intent_id
+        let Some(&query_id) = raw.query_ids.first() else {
+            return Err(DiscoveryPayloadError::InvalidDecisionCoordinates);
+        };
+        if has_duplicates(&raw.query_ids)
+            || raw
+                .query_ids
+                .iter()
+                .any(|qid| qid.is_nil() || *qid == raw.intent_id)
             || raw.expected_catalog_revision > MAX_WIRE_REVISION
         {
             return Err(DiscoveryPayloadError::InvalidDecisionCoordinates);
@@ -338,6 +345,7 @@ impl TryFrom<WireObject<RawRecordDiscoveryDecision>> for RecordDiscoveryDecision
             intent_id: raw.intent_id,
             intent_revision: raw.intent_revision,
             query_id,
+            query_ids: raw.query_ids,
             justification: raw.justification,
             expected_catalog_revision: raw.expected_catalog_revision,
         })
