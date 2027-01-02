@@ -1,0 +1,19 @@
+# Bugbot lit ce fichier depuis la branche de base de la PR, jamais depuis la tête.
+# autofix.mode peut seulement abaisser le réglage du dashboard : il ne peut pas
+# activer Autofix si le dashboard l'a laissé sur Off.
+version: 1
+
+triggers:
+  drafts: true
+  frequency: oncePerPr
+
+review:
+  effort: high
+  incremental: false
+
+prSummary:
+  mode: comment
+  riskScore: true
+
+autofix:
+  mode: disabled

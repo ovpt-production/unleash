@@ -19,6 +19,8 @@
 !.claude/schemas/skill.schema.json
 .agents
 .codex
+.cursor
+.grok
 .github
 .ruff_cache
 tools
