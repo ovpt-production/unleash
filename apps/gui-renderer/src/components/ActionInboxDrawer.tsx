@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Inbox, RefreshCw, X } from "lucide-react";
 import { useI18n } from "../i18n";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import type { GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
@@ -129,14 +129,16 @@ export function ActionInboxDrawer({
     readonly text: string;
   } | null>(null);
 
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const effectiveRefresh = refreshSignal + localRefresh;
   const req = enabled ? EMPTY_QUERY : null;
+  const recoveryReq = enabled && !workspaceScoped ? EMPTY_QUERY : null;
   const eventsReq = enabled && open ? OBS_EVENTS_QUERY : null;
 
   const recoveryRead = useIpcRead(
     transport,
     "InspectRecovery",
-    req,
+    recoveryReq,
     decodeOverviewRecovery,
     effectiveRefresh,
   );
@@ -163,7 +165,11 @@ export function ActionInboxDrawer({
   );
 
   const recovery =
-    recoveryRead.state === "ready" ? recoveryRead.data : (recoveryRead.previousData ?? null);
+    recoveryReq === null
+      ? null
+      : recoveryRead.state === "ready"
+        ? recoveryRead.data
+        : (recoveryRead.previousData ?? null);
   const approvals = useMemo(
     () => (recovery?.actions ?? []).filter((a) => a.state === "approval_required"),
     [recovery],

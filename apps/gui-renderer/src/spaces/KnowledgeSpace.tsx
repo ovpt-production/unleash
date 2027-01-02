@@ -17,7 +17,7 @@ import type {
   QueryResponse,
   TransportAdapter,
 } from "../ipc/types";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { connectorProviderLabel } from "./ConnectorSetup";
 import { KnowledgeDiscovery } from "./KnowledgeDiscovery";
@@ -563,27 +563,32 @@ export function KnowledgeSpace({
 
   // AUI-0788 : ne charger les comptes connecteurs qu'à l'ouverture de « Documents connectés » (P1-UI-04),
   // en paginant toutes les pages via next_cursor pour ne masquer aucun compte actif.
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const connectorAccountsRead = useIpcRead(
     transport,
     "ListConnectorAccounts",
-    resourcesOpen && daemonReady && activeProject ? EMPTY_ACCOUNTS_REQ : null,
+    resourcesOpen && daemonReady && activeProject && !workspaceScoped ? EMPTY_ACCOUNTS_REQ : null,
     decodeConnectorAccountsGrouped,
     resourcesAttempt,
     loadAllConnectorAccountPages,
   );
   const activeAccounts = useMemo(
     () =>
-      connectorAccountsRead.state === "ready"
-        ? connectorAccountsRead.data.active
-        : (connectorAccountsRead.previousData?.active ?? []),
-    [connectorAccountsRead],
+      workspaceScoped
+        ? []
+        : connectorAccountsRead.state === "ready"
+          ? connectorAccountsRead.data.active
+          : (connectorAccountsRead.previousData?.active ?? []),
+    [connectorAccountsRead, workspaceScoped],
   );
   const expiredAccounts = useMemo(
     () =>
-      connectorAccountsRead.state === "ready"
-        ? connectorAccountsRead.data.expired
-        : (connectorAccountsRead.previousData?.expired ?? []),
-    [connectorAccountsRead],
+      workspaceScoped
+        ? []
+        : connectorAccountsRead.state === "ready"
+          ? connectorAccountsRead.data.expired
+          : (connectorAccountsRead.previousData?.expired ?? []),
+    [connectorAccountsRead, workspaceScoped],
   );
   const effectiveConnectorAccountId = useMemo(() => {
     if (
@@ -600,11 +605,11 @@ export function KnowledgeSpace({
   }, [activeProject, effectiveConnectorAccountId]);
 
   const noActiveConnectorAccounts =
-    connectorAccountsRead.state === "ready" && activeAccounts.length === 0;
+    workspaceScoped || (connectorAccountsRead.state === "ready" && activeAccounts.length === 0);
 
   const resourcesReq = useMemo<GuiQueryInput | null>(() => {
     if (!resourcesOpen || !daemonReady || !activeProject) return null;
-    if (connectorAccountsRead.state === "loading") return null;
+    if (!workspaceScoped && connectorAccountsRead.state === "loading") return null;
     if (noActiveConnectorAccounts) return null;
     return {
       project_id: activeProject,
@@ -623,6 +628,7 @@ export function KnowledgeSpace({
     noActiveConnectorAccounts,
     resourcesOpen,
     resourcesPagination.cursor,
+    workspaceScoped,
   ]);
 
   const worktreesReq = useMemo<GuiQueryInput | null>(

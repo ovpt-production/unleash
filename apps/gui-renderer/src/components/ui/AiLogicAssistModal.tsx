@@ -15,7 +15,7 @@ import {
   profilePage,
   type ProviderProfileRow,
 } from "../../ipc/providerProfileViews";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { GuiQueryInput, QueryResponse, TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
@@ -467,6 +467,7 @@ export function AiLogicAssistModal({
 }) {
   const { t } = useI18n();
   const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
   const readOnlySession = runtime.remoteSession?.read_only === true;
   const isEnterpriseLocked =
     isEnterprisePolicyLocked(runtime.remoteSession) ||
@@ -571,15 +572,17 @@ export function AiLogicAssistModal({
 
   const profileReq = useMemo<GuiQueryInput | null>(
     () =>
-      isOpen ? { project_id: projectId, payload: { limit: 50, after_profile_id: null } } : null,
-    [isOpen, projectId],
+      isOpen && (!workspaceScoped || projectId !== null)
+        ? { project_id: projectId, payload: { limit: 50, after_profile_id: null } }
+        : null,
+    [isOpen, projectId, workspaceScoped],
   );
   const personalProfileReq = useMemo<GuiQueryInput | null>(
     () =>
-      isOpen && projectId !== null
+      isOpen && !workspaceScoped && projectId !== null
         ? { project_id: null, payload: { limit: 50, after_profile_id: null } }
         : null,
-    [isOpen, projectId],
+    [isOpen, projectId, workspaceScoped],
   );
   const profilesRead = useIpcRead(
     transport,

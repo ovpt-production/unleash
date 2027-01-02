@@ -5,6 +5,9 @@ metadata:
   name: unleash-web-sse
   namespace: unleash
 spec:
+  serverName: unleash.prod.k8s.home.arpa
+  rootCAs:
+    - configMap: ovtp-identity-config
   forwardingTimeouts:
     dialTimeout: 5s
     responseHeaderTimeout: 0s
@@ -43,6 +46,7 @@ spec:
       services:
         - name: unleash-web
           port: 7432
+          scheme: https
           serversTransport: unleash-web-sse
           responseForwarding:
             flushInterval: 1ms

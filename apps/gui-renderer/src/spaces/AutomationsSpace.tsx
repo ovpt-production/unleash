@@ -39,7 +39,7 @@ import {
   type GuidedDraftFormSnapshot,
   type GuidedPolicyModeChoice,
 } from "../ipc/guidedSetupSession";
-import { useRuntimeContext } from "../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../ipc/runtimeContext";
 import type { CommandReceipt, GuiQueryInput, TransportAdapter } from "../ipc/types";
 import { useIpcRead } from "../ipc/useIpcRead";
 import { newUuid } from "../ipc/uuid";
@@ -418,8 +418,9 @@ export function AutomationsSpace({
   onDescribeWorkflow?: () => void;
 }) {
   const { t } = useI18n();
-  const { remoteSession } = useRuntimeContext();
-  const readOnlySession = remoteSession?.read_only === true;
+  const runtime = useRuntimeContext();
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
+  const readOnlySession = runtime.remoteSession?.read_only === true;
   const headingId = useId();
   const internalHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const headingElRef = externalHeadingRef ?? internalHeadingRef;
@@ -1313,7 +1314,7 @@ export function AutomationsSpace({
   const personalProfiles = usePaginatedProviderProfiles(
     transport,
     null,
-    profilesEnabled,
+    profilesEnabled && !workspaceScoped,
     profilesAttempt,
   );
   const projectProfiles = usePaginatedProviderProfiles(
@@ -1323,17 +1324,24 @@ export function AutomationsSpace({
     profilesAttempt,
   );
   const personalProfilesError =
-    profilesEnabled && personalProfiles.state === "error"
+    profilesEnabled && !workspaceScoped && personalProfiles.state === "error"
       ? (personalProfiles.message ?? t("ui.spaces.AutomationsSpace.erreur_de_lecture_5dcc9f"))
       : null;
   const projectProfilesError =
     profilesEnabled && Boolean(projectId) && projectProfiles.state === "error"
       ? (projectProfiles.message ?? t("ui.spaces.AutomationsSpace.erreur_de_lecture_5dcc9f"))
       : null;
-  const allProfilesFailed = Boolean(personalProfilesError && (!projectId || projectProfilesError));
+  const allProfilesFailed = Boolean(
+    (personalProfilesError && (!projectId || projectProfilesError)) ||
+    (workspaceScoped && Boolean(projectId) && projectProfilesError),
+  );
   const anyProfilesError = Boolean(personalProfilesError || projectProfilesError);
-  const anyProfilesTruncated = personalProfiles.truncated || projectProfiles.truncated;
-  const rawProfiles = [...projectProfiles.profiles, ...personalProfiles.profiles];
+  const anyProfilesTruncated =
+    (!workspaceScoped && personalProfiles.truncated) || projectProfiles.truncated;
+  const rawProfiles = [
+    ...projectProfiles.profiles,
+    ...(workspaceScoped ? [] : personalProfiles.profiles),
+  ];
   // AUI-1165 : exclut les profils révoqués ou suspendus du sélecteur de supervision
   const eligibleProfiles = rawProfiles.filter(
     (profile) => profile.subjectStatus !== "revoked" && profile.subjectStatus !== "suspended",
@@ -1360,7 +1368,7 @@ export function AutomationsSpace({
   );
   // AUI-1164 : n'inclut que les requêtes réellement demandées dans l'état de chargement
   const profilesLoading =
-    (profilesEnabled && personalProfiles.state === "loading") ||
+    (profilesEnabled && !workspaceScoped && personalProfiles.state === "loading") ||
     (profilesEnabled && Boolean(projectId) && projectProfiles.state === "loading");
 
   const invalidateValidationAndPreview = useCallback(

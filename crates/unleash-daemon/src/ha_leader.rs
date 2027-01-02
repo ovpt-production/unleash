@@ -226,10 +226,10 @@ fn build_active_lease_runtime_config(
     if let Some(ref url) = raw.advertise_web_url {
         let valid = url.len() <= 512
             && !url.chars().any(|c| c.is_control() || c.is_whitespace())
-            && (url.starts_with("http://") || url.starts_with("https://"));
+            && url.starts_with("https://");
         if !valid {
             return Err(crate::DaemonError::InvalidConfiguration(
-                "UNLEASH_HA_ADVERTISE_WEB_URL invalide (http:// ou https:// attendu)".to_owned(),
+                "UNLEASH_HA_ADVERTISE_WEB_URL invalide (https:// attendu)".to_owned(),
             ));
         }
     }

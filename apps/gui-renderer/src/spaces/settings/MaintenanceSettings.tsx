@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "react-aria-components";
 import { isEnterprisePolicyLocked, isK8sManagedWorkspace } from "../../ipc/enterpriseCatalog";
-import { useRuntimeContext } from "../../ipc/runtimeContext";
+import { isWorkspaceScopedMultiTenant, useRuntimeContext } from "../../ipc/runtimeContext";
 import type { TransportAdapter } from "../../ipc/types";
 import { useIpcRead } from "../../ipc/useIpcRead";
 import { newUuid } from "../../ipc/uuid";
@@ -43,6 +43,8 @@ export function MaintenanceSettings({
     isEnterprisePolicyLocked(runtime.remoteSession) ||
     isK8sManagedWorkspace(runtime.remoteSession) ||
     runtime.persistentWorkspace !== null;
+  const workspaceScoped = isWorkspaceScopedMultiTenant(runtime);
+  const instanceAdminRestricted = k8sManaged || workspaceScoped;
   const [attempt, setAttempt] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [confirmPurgeHistory, setConfirmPurgeHistory] = useState(false);
@@ -57,7 +59,7 @@ export function MaintenanceSettings({
   const settingsRead = useIpcRead(
     transport,
     "ReadSettings",
-    k8sManaged ? null : USER_SETTINGS_REQUEST,
+    instanceAdminRestricted ? null : USER_SETTINGS_REQUEST,
     decodeSettings,
     attempt,
   );
@@ -108,8 +110,9 @@ export function MaintenanceSettings({
   const generation = statusRead.state === "ready" ? statusRead.data.authorityGeneration : null;
   const daemonRev = statusRead.state === "ready" ? statusRead.data.revision : null;
   const retentionReady = settingsRead.state === "ready";
-  const activeRetentionPolicy =
-    settingsRead.state === "ready"
+  const activeRetentionPolicy = instanceAdminRestricted
+    ? t("workspaceScope.instanceAdminUnavailable")
+    : settingsRead.state === "ready"
       ? settingsRead.data.retentionVersion
       : settingsRead.state === "loading"
         ? t("ui.spaces.settings.MaintenanceSettings.lecture_de_la_politique_de_r_2f3b2f")
@@ -195,6 +198,14 @@ export function MaintenanceSettings({
           <span>
             {t("ui.spaces.settings.MaintenanceSettings.le_cycle_de_vie_la_retention_d34c03")}{" "}
           </span>
+        </div>
+      ) : workspaceScoped ? (
+        <div
+          className="ui-wizard-info-box space-mt-3"
+          role="note"
+          data-testid="maintenance-workspace-scope-notice"
+        >
+          <span>{t("workspaceScope.instanceAdminUnavailable")} </span>
         </div>
       ) : (
         <details

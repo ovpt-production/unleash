@@ -6,7 +6,15 @@
  * - POST /api/v1/command/PromoteSkillToAifm (LEV-18)
  */
 
-import { readWebBasePath } from "./webBridge";
+import { readPublishedActiveWorkspaceSlug, readWebBasePath } from "./webBridge";
+
+function attachActiveWorkspaceHeader(headers: Record<string, string>): Record<string, string> {
+  const activeWorkspace = readPublishedActiveWorkspaceSlug();
+  if (activeWorkspace !== null && activeWorkspace.length > 0) {
+    headers["X-Unleash-Workspace"] = activeWorkspace;
+  }
+  return headers;
+}
 
 export type SuitePendingBucket = {
   readonly kind: string;
@@ -86,10 +94,11 @@ export async function fetchSuitePendingSummary(
   }
   try {
     const basePath = readWebBasePath();
+    const headers = attachActiveWorkspaceHeader({ Accept: "application/json" });
     const res = await fetchImpl(`${basePath}/api/v1/suite/pending-summary`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers,
     });
     if (!res.ok) return null;
     const parsed = (await res.json()) as SuitePendingSummary;
@@ -127,10 +136,10 @@ export async function publishArtifactToDam(
   }
   try {
     const basePath = readWebBasePath();
-    const headers: Record<string, string> = {
+    const headers = attachActiveWorkspaceHeader({
       "Content-Type": "application/json",
       Accept: "application/json",
-    };
+    });
     if (options?.csrfToken) {
       headers["X-Unleash-CSRF"] = options.csrfToken;
     }
@@ -167,10 +176,10 @@ export async function promoteSkillToAifm(
   }
   try {
     const basePath = readWebBasePath();
-    const headers: Record<string, string> = {
+    const headers = attachActiveWorkspaceHeader({
       "Content-Type": "application/json",
       Accept: "application/json",
-    };
+    });
     if (options?.csrfToken) {
       headers["X-Unleash-CSRF"] = options.csrfToken;
     }
@@ -243,10 +252,10 @@ export async function sendArtifactToHector(
   }
   try {
     const basePath = readWebBasePath();
-    const headers: Record<string, string> = {
+    const headers = attachActiveWorkspaceHeader({
       "Content-Type": "application/json",
       Accept: "application/json",
-    };
+    });
     if (options?.csrfToken) {
       headers["X-Unleash-CSRF"] = options.csrfToken;
     }
