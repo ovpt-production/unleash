@@ -35,6 +35,10 @@ build_gui() {
     fi
 
     if [ -n "${UNLEASH_HOST_GUI_WORK_DIR:-}" ]; then
+        if ! command -v rsync >/dev/null 2>&1; then
+            echo "[build] Erreur : rsync introuvable (requis pour la synchronisation frontend hors dépôt)." >&2
+            exit 1
+        fi
         work_gui="$UNLEASH_HOST_GUI_WORK_DIR/apps/gui-renderer"
         echo "[build] Compilation GUI hors dépôt dans le cache local configuré par tools/bench/env.sh..."
         mkdir -p "$work_gui"

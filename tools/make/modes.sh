@@ -142,7 +142,35 @@ cmd_up_guard() {
     "$REPO_ROOT/examples/08-unleash-with-ai-guard/run.sh"
 }
 
+load_homelab_k8s_env() {
+    if [ -f "$HOME/homelab-k8s/env.sh" ]; then
+        # shellcheck disable=SC1091
+        . "$HOME/homelab-k8s/env.sh"
+    fi
+}
+
+kubeconfig_has_file() {
+    raw_kc="${KUBECONFIG:-}"
+    if [ -z "$raw_kc" ]; then
+        return 1
+    fi
+    old_ifs=$IFS
+    IFS=':'
+    set -f
+    kc_found=1
+    for kc_entry in $raw_kc; do
+        if [ -n "$kc_entry" ] && [ -f "$kc_entry" ]; then
+            kc_found=0
+            break
+        fi
+    done
+    set +f
+    IFS=$old_ifs
+    return "$kc_found"
+}
+
 cmd_k8s_dry_run() {
+    load_homelab_k8s_env
     if ! command -v kubectl >/dev/null 2>&1; then
         echo "[k8s-dry-run] Erreur : kubectl introuvable." >&2
         exit 1
@@ -151,11 +179,7 @@ cmd_k8s_dry_run() {
     kubectl kustomize "$REPO_ROOT/deploy/k8s/overlays/dev" >/dev/null
     kubectl kustomize "$REPO_ROOT/deploy/k8s/overlays/qa" >/dev/null
     echo "  [OK] Overlays dev et qa rendus sans erreur."
-    if [ -f "$HOME/homelab-k8s/env.sh" ]; then
-        # shellcheck disable=SC1091
-        . "$HOME/homelab-k8s/env.sh"
-    fi
-    if [ -n "${KUBECONFIG:-}" ] && [ -f "${KUBECONFIG}" ]; then
+    if kubeconfig_has_file; then
         echo "[k8s-dry-run] Validation serveur (--dry-run=server) DEV..."
         kubectl --context "${KUBE_DEV_CONTEXT:-dev}" apply --dry-run=server -k "$REPO_ROOT/deploy/k8s/overlays/dev"
         echo "[k8s-dry-run] Validation serveur (--dry-run=server) QA..."
@@ -166,15 +190,12 @@ cmd_k8s_dry_run() {
 }
 
 cmd_up_k8s_dev() {
+    load_homelab_k8s_env
     if ! command -v kubectl >/dev/null 2>&1; then
         echo "[up-k8s-dev] Erreur : kubectl introuvable." >&2
         exit 1
     fi
-    if [ -f "$HOME/homelab-k8s/env.sh" ]; then
-        # shellcheck disable=SC1091
-        . "$HOME/homelab-k8s/env.sh"
-    fi
-    if [ -z "${KUBECONFIG:-}" ]; then
+    if ! kubeconfig_has_file; then
         echo "[up-k8s-dev] Erreur : configurez KUBECONFIG (ou ~/homelab-k8s/env.sh) pour déployer sur K8s DEV." >&2
         exit 1
     fi

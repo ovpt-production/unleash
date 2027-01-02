@@ -45,6 +45,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, useI18n, createLocalizedMap } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 // AUI-0785 : seuls les types réellement distincts renvoyés par le service figurent dans le filtre
 // (`relation` et `symbol` sont tous deux projetés comme `symbol` côté daemon).
@@ -1150,16 +1151,16 @@ export function KnowledgeSpace({
                 {reauthNotice}
               </p>
             ) : null}
-            <details
+            <UiDisclosure
               className="ovpt-disclosure catalog-details"
               open={resourcesOpen}
               onToggle={(event) => {
                 setResourcesOpen(event.currentTarget.open);
               }}
             >
-              <summary data-testid="knowledge-disclosure-documents-connectes">
+              <UiDisclosureSummary data-testid="knowledge-disclosure-documents-connectes">
                 {t("ui.spaces.KnowledgeSpace.documents_connectes_93a13d")}
-              </summary>
+              </UiDisclosureSummary>
               {activeAccounts.length > 1 ? (
                 <SmartField
                   label={t("ui.spaces.KnowledgeSpace.compte_connecteur_2bed56")}
@@ -1288,7 +1289,7 @@ export function KnowledgeSpace({
                   ) : null}
                 </>
               )}
-            </details>
+            </UiDisclosure>
             {activeRepoId ? (
               <CatalogDetails
                 title={t("ui.spaces.KnowledgeSpace.depot_git_et_copies_de_trava_a580e6")}

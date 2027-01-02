@@ -283,23 +283,23 @@ function validateCellByType(value: string, columnType: CsvColumnType): string | 
     case "non_negative_integer":
     case "integer_minor_units": {
       if (!/^[+-]?\d+$/.test(trimmed)) {
-        return "Entier décimal attendu.";
+        return t("ui.ipc.csvEditor.entier_decimal_attendu");
       }
       const parsed = BigInt(trimmed);
       if (parsed < -9223372036854775808n || parsed > 9223372036854775807n) {
-        return "Entier hors de la plage signée de 64 bits.";
+        return t("ui.ipc.csvEditor.entier_hors_plage_64");
       }
       if (columnType === "positive_quantity" && parsed <= 0n) {
-        return "Quantité <= 0 interdite, entier strictement positif requis.";
+        return t("ui.ipc.csvEditor.quantite_strictement_positive");
       }
       if (columnType === "non_negative_integer" && parsed < 0n) {
-        return "Entier négatif interdit.";
+        return t("ui.ipc.csvEditor.entier_negatif_interdit");
       }
       return null;
     }
     case "currency_code": {
       if (!/^[A-Z]{3}$/.test(value)) {
-        return `Code devise ISO à 3 majuscules attendu (« ${value} »).`;
+        return t("ui.ipc.csvEditor.code_devise_iso", { p0: value });
       }
       return null;
     }
@@ -370,7 +370,7 @@ export function validateCsvTable(
       colIndex: -1,
       columnName: rowIdColumn,
       value: "",
-      reason: "Colonne identifiant de ligne absente du CSV.",
+      reason: t("ui.ipc.csvEditor.colonne_id_ligne_absente"),
     });
   }
   const checks = table.headers.flatMap((colName, colIndex) => {

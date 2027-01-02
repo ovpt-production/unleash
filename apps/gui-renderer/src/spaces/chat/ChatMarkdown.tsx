@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useState } from "react";
 import { Button } from "react-aria-components";
+import { OvptTable } from "../../components/ovpt-ui/OvptTable";
 import { Skeleton } from "../../components/Skeleton";
-import { buildSafeFallbackMarkdownAst, sanitizeHttpUrl } from "../../ipc/tauriBridge";
+import { sanitizeHttpUrl } from "../../ipc/tauriBridge";
 import type {
   MarkdownBlockNode,
   MarkdownDocumentAst,
@@ -93,8 +94,10 @@ function InlineContent({
             href={href}
             title={
               node.title
-                ? `${node.title} (ouvre dans un nouvel onglet)`
-                : "Ouvre dans un nouvel onglet"
+                ? t("ui.spaces.chat.ChatMarkdown.lien_avec_titre_nouvel_onglet", {
+                    title: node.title,
+                  })
+                : t("ui.spaces.chat.ChatMarkdown.ouvre_dans_un_nouvel_onglet_684535")
             }
             aria-describedby={newTabHintId}
             target="_blank"
@@ -202,28 +205,20 @@ function Blocks({
             role="region"
             aria-label={t("ui.spaces.chat.ChatMarkdown.tableau_de_la_reponse_bf933d")}
           >
-            <table>
-              <thead>
-                <tr>
-                  {block.headers.map((cell, cellIndex) => (
-                    <th key={cellIndex} scope="col">
-                      <InlineContent nodes={cell} newTabHintId={newTabHintId} />
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {block.rows.map((row, rowIndex) => (
-                  <tr key={rowIndex}>
-                    {row.map((cell, cellIndex) => (
-                      <td key={cellIndex}>
-                        <InlineContent nodes={cell} newTabHintId={newTabHintId} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <OvptTable
+              testId={`chat-markdown-table-${String(index)}`}
+              ariaLabel={t("ui.spaces.chat.ChatMarkdown.tableau_de_la_reponse_bf933d")}
+              dense
+              columns={block.headers.map((cell, cellIndex) => ({
+                key: `col-${String(cellIndex)}`,
+                header: <InlineContent nodes={cell} newTabHintId={newTabHintId} />,
+                render: (row: readonly (readonly MarkdownInlineNode[])[]) => (
+                  <InlineContent nodes={row[cellIndex] ?? []} newTabHintId={newTabHintId} />
+                ),
+              }))}
+              rows={block.rows}
+              getRowKey={(_, rowIndex) => String(rowIndex)}
+            />
           </div>
         );
     }
@@ -240,10 +235,13 @@ export function ChatMarkdown({ body, transport }: { body: string; transport: Tra
     void transport.renderMarkdownAst(body).then(
       (ast) => {
         if (!active) return;
-        const safeAst = Array.isArray((ast as Partial<MarkdownDocumentAst> | null)?.blocks)
-          ? ast
-          : buildSafeFallbackMarkdownAst(body);
-        setParsed({ body, ast: safeAst });
+        const blocks = (ast as Partial<MarkdownDocumentAst> | null)?.blocks;
+        if (!Array.isArray(blocks) || (blocks.length === 0 && body.trim().length > 0)) {
+          setFailed(body);
+          return;
+        }
+        setFailed((prev) => (prev === body ? null : prev));
+        setParsed({ body, ast });
       },
       () => {
         if (active) setFailed(body);

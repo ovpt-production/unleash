@@ -663,3 +663,51 @@ fn non_streaming_decode_matches_streaming_semantics() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn empty_stop_response_yields_empty_outcome_and_incoherent_usage_fails_closed() -> TestResult {
+    let empty_body = json!({
+        "modelVersion": "gemini-3.5-flash-lite",
+        "responseId": "resp_empty_1",
+        "candidates": [{
+            "content": { "role": "model", "parts": [{ "text": "   " }] },
+            "finishReason": "STOP"
+        }],
+        "usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 0, "totalTokenCount": 5 }
+    });
+    let (outcome, _, _) =
+        decode_generate_content_response(&serde_json::to_vec(&empty_body)?, BTreeMap::new())?;
+    assert!(matches!(
+        outcome,
+        GeminiOutcome::Empty {
+            usage: GeminiUsage {
+                prompt_tokens: Some(5),
+                candidates_tokens: Some(0),
+                total_tokens: Some(5),
+                ..
+            },
+            model_version: Some(ref mv),
+            ..
+        } if mv == "gemini-3.5-flash-lite"
+    ));
+
+    let cached_gt_prompt = json!({
+        "modelVersion": "gemini-3.5-flash-lite",
+        "responseId": "resp_bad_cache",
+        "candidates": [{
+            "content": { "role": "model", "parts": [{ "text": "ok" }] },
+            "finishReason": "STOP"
+        }],
+        "usageMetadata": {
+            "promptTokenCount": 4,
+            "cachedContentTokenCount": 5,
+            "candidatesTokenCount": 1,
+            "totalTokenCount": 6
+        }
+    });
+    assert_eq!(
+        decode_generate_content_response(&serde_json::to_vec(&cached_gt_prompt)?, BTreeMap::new()),
+        Err(StreamError::InvalidEvent)
+    );
+    Ok(())
+}

@@ -280,6 +280,7 @@ export function decodeReportSnapshot(value: unknown) {
     id: readString(record, "report_id"),
     title: readString(record, "title", "Rapport"),
     scope: readString(record, "scope", "project"),
+    missionId: readOptionalString(record, "mission_id"),
     status: readString(record, "status"),
     capturedAt: readOptionalNumber(record, "created_at_ms"),
     sequence: readOptionalNumber(record, "as_of_sequence"),

@@ -51,7 +51,7 @@ impl DecisionInput {
                 .map_err(|_| invalid_decision())?;
         if envelope.aggregate_id.is_nil()
             || envelope.aggregate_id == payload.intent_id
-            || envelope.aggregate_id == payload.query_id
+            || payload.query_ids.contains(&envelope.aggregate_id)
         {
             return Err(invalid_decision());
         }
@@ -400,7 +400,7 @@ fn read_evidence(
         .optional()?
         .ok_or_else(hidden_scope)?;
     require_current_evidence(conn, actor, payload, &project_key, &evidence)?;
-    Ok(evidence)
+    verify_extra_queries(conn, daemon, actor, input, evidence)
 }
 
 fn require_current_evidence(
@@ -482,7 +482,7 @@ fn receipt_json(
             "control_principal_id": evidence.principal_id,
             "cause": { "kind": "command_receipt", "id": command_receipt_id },
         },
-        "query_ids": [input.payload.query_id],
+        "query_ids": input.payload.query_ids,
         "catalog_revision": evidence.catalog_revision,
         "purpose": "pre_creation",
         "decision": "create",
@@ -614,6 +614,87 @@ fn invalid_decision() -> StoreError {
         reason: None,
         message: "Décision de découverte hors du profil pre_creation/create/new".to_owned(),
     }
+}
+
+fn verify_extra_queries(
+    conn: &Connection,
+    daemon: &DaemonStateRow,
+    actor: &ActorId,
+    input: &DecisionInput,
+    mut primary: Evidence,
+) -> Result<Evidence, StoreError> {
+    let payload = &input.payload;
+    let project_key = input.project.to_string();
+    let intent_revision = i64::try_from(payload.intent_revision).map_err(|_| invalid_decision())?;
+    for &extra_query_id in payload.query_ids.iter().skip(1) {
+        let extra = conn
+            .query_row(
+                "SELECT p.principal_id, q.project_revision, s.revision, q.catalog_revision,
+                        q.coverage_ref, q.observed_at_ms, i.deadline_at_ms,
+                        a.actor_suspensions_json, e.sequence
+                 FROM discovery_queries q
+                 JOIN discovery_query_access_observations a ON a.query_id=q.query_id
+                 JOIN work_intents i ON i.intent_id=q.intent_id AND i.project_id=q.project_id
+                      AND i.revision=q.intent_revision AND i.owner_principal_id=q.owner_principal_id
+                      AND i.authority_generation=q.authority_generation AND i.mission_id IS NULL
+                 JOIN projects s ON s.project_id=q.project_id AND s.state='active'
+                 JOIN principals p ON p.principal_id=q.owner_principal_id AND p.state='active'
+                      AND p.principal_kind='user'
+                 JOIN command_receipts r ON r.receipt_id=q.command_receipt_id AND r.actor_id=p.actor_id
+                      AND r.command_id=q.command_id AND r.aggregate_id=q.query_id
+                      AND r.authority_generation=q.authority_generation
+                      AND r.command_type='DiscoverResources' AND r.state='completed'
+                      AND r.committed_at_ms=q.observed_at_ms
+                 JOIN events e ON e.sequence=r.last_event_seq AND e.stream_id=?7
+                      AND e.project_id=q.project_id AND e.aggregate_type='discovery_query'
+                      AND e.aggregate_id=q.query_id AND e.event_type='DiscoveryQueryRecorded'
+                      AND e.causation_kind='command' AND e.causation_receipt_id=r.receipt_id
+                      AND e.command_id=q.command_id AND e.actor_id=r.actor_id
+                 WHERE q.query_id=?1 AND q.project_id=?2 AND q.intent_id=?3 AND q.intent_revision=?4
+                   AND q.authority_generation=?5 AND p.actor_id=?6 AND q.mission_id IS NULL
+                   AND q.coverage_ref='coverage:' || q.query_id
+                   AND json_extract(q.page_json,'$.query_id')=q.query_id
+                   AND json_extract(q.page_json,'$.coverage_ref')=q.coverage_ref
+                   AND json_extract(q.page_json,'$.catalog_revision')=q.catalog_revision
+                   AND json_extract(q.page_json,'$.coverage.status')='complete'
+                   AND json_type(q.page_json,'$.results')='array'
+                   AND json_array_length(q.page_json,'$.results')=0
+                   AND json_array_length(q.page_json,'$.coverage.registry_observations')=1
+                   AND json_extract(q.page_json,'$.coverage.registry_observations[0].entry_kind')
+                       ='technical_resource'
+                   AND json_extract(q.page_json,'$.coverage.registry_observations[0].scope_kind')
+                       ='project'
+                   AND json_extract(q.page_json,'$.coverage.registry_observations[0].scope_owner_key')
+                       =q.project_id",
+                params![
+                    extra_query_id.to_string(),
+                    project_key,
+                    payload.intent_id.to_string(),
+                    intent_revision,
+                    daemon.authority_generation.to_string(),
+                    actor.as_str(),
+                    daemon.stream_id.to_string(),
+                ],
+                |row| {
+                    Ok(Evidence {
+                        principal_id: row.get(0)?,
+                        scope_revision: row.get(1)?,
+                        current_scope_revision: row.get(2)?,
+                        catalog_revision: row.get(3)?,
+                        coverage_ref: row.get(4)?,
+                        observed_at_ms: row.get(5)?,
+                        deadline_at_ms: row.get(6)?,
+                        actor_suspensions_json: row.get(7)?,
+                        query_sequence: row.get(8)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(hidden_scope)?;
+        require_current_evidence(conn, actor, payload, &project_key, &extra)?;
+        primary.query_sequence = primary.query_sequence.max(extra.query_sequence);
+    }
+    Ok(primary)
 }
 
 #[cfg(test)]

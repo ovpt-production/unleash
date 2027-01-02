@@ -25,6 +25,8 @@ import {
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
 import { t, useI18n } from "../i18n";
+import { UiSelect } from "../components/ui/UiSelect";
+import { UiCheckbox } from "../components/ui/UiCheckbox";
 
 type RoleOption = {
   value: string;
@@ -599,7 +601,7 @@ export function AgentDelegationForm({
       <div className="space-form-grid">
         <label className="space-field">
           <span>{t("ui.spaces.AgentDelegationForm.niveau_de_responsabilite_2df061")}</span>
-          <select
+          <UiSelect
             className="control-select"
             value={level}
             onChange={(event) => {
@@ -613,7 +615,7 @@ export function AgentDelegationForm({
                 {item} · {LEVEL_ROLE[item]}
               </option>
             ))}
-          </select>
+          </UiSelect>
         </label>
         {!bootstrap ? (
           <SmartField
@@ -723,8 +725,7 @@ export function AgentDelegationForm({
       {level === "N+2" ? (
         <label className="space-field">
           <span>
-            <input
-              type="checkbox"
+            <UiCheckbox
               checked={bootstrap}
               onChange={(event) => {
                 updateDraft({ bootstrap: event.currentTarget.checked });

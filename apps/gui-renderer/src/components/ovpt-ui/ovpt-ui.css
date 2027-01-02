@@ -709,3 +709,29 @@
   font-family: var(--ovpt-font-mono);
   font-size: var(--ovpt-text-xs);
 }
+
+.ovpt-ui-select-control {
+  background-color: var(--ovpt-surface);
+  color: var(--ovpt-text-primary);
+  border-color: var(--ovpt-border-strong);
+  border-radius: var(--ovpt-radius-md);
+}
+
+.ovpt-ui-select-control:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ovpt-focus-ring);
+}
+
+.ovpt-ui-checkbox-control {
+  accent-color: var(--ovpt-cta-bg);
+}
+
+.ovpt-ui-checkbox-control:focus-visible {
+  outline: 2px solid var(--ovpt-focus);
+  outline-offset: 2px;
+}
+
+.ovpt-ui-file-input {
+  border-radius: var(--ovpt-radius-md);
+}

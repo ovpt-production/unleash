@@ -58,6 +58,7 @@ enum OpenTag {
         body: String,
     },
     Skipped,
+    Diagnostic,
     Other,
 }
 
@@ -165,6 +166,7 @@ struct JunitParserState {
     total_errored: u32,
     total_skipped: u32,
     root_summary: Option<DeclaredSuiteSummary>,
+    has_suite_failure: bool,
 }
 
 impl JunitParserState {
@@ -324,7 +326,7 @@ impl JunitParserState {
             errored_count: self.total_errored,
             cases: self.cases,
             packages: Vec::new(),
-            has_package_failure: false,
+            has_package_failure: self.has_suite_failure,
             diagnostic: None,
             report_sha256,
         })
@@ -378,9 +380,11 @@ impl JunitParserState {
                         append_bounded(&mut bounded, &combined, MAX_FAILURE_MESSAGE_BYTES);
                         case.message = Some(bounded);
                     }
+                } else {
+                    self.has_suite_failure = true;
                 }
             }
-            OpenTag::Skipped | OpenTag::Other => {}
+            OpenTag::Skipped | OpenTag::Diagnostic | OpenTag::Other => {}
         }
         Ok(())
     }
@@ -521,7 +525,14 @@ fn build_open_tag(
     stack: &[(String, OpenTag)],
     active_case: &mut Option<ActiveTestCase>,
 ) -> Result<OpenTag, (ParseState, String)> {
+    if stack
+        .iter()
+        .any(|(_, open)| matches!(open, OpenTag::Diagnostic))
+    {
+        return Ok(OpenTag::Diagnostic);
+    }
     match tag_name {
+        "system-out" | "system-err" | "properties" => Ok(OpenTag::Diagnostic),
         "testsuites" => {
             if !stack.is_empty() || active_case.is_some() {
                 return Err(unavailable("<testsuites> imbriqué interdit"));
@@ -532,6 +543,12 @@ fn build_open_tag(
             if active_case.is_some() {
                 return Err(unavailable("<testsuite> interdit dans un <testcase>"));
             }
+            if !matches!(
+                stack.last(),
+                None | Some((_, OpenTag::TestSuites(_) | OpenTag::TestSuite(_)))
+            ) {
+                return Err(unavailable("<testsuite> hors parent admissible"));
+            }
             let declared = parse_declared_summary(attrs)?;
             let name =
                 find_attr(attrs, "name").map(|s| truncate_bounded(s, MAX_CASE_IDENTIFIER_BYTES));
@@ -541,30 +558,7 @@ fn build_open_tag(
                 ..SuiteAccumulator::default()
             }))
         }
-        "testcase" => {
-            if active_case.is_some() {
-                return Err(unavailable("<testcase> imbriqué interdit"));
-            }
-            let raw_name = find_attr(attrs, "name")
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| unavailable("attribut name requis sur <testcase>"))?;
-            let name = truncate_bounded(raw_name, MAX_CASE_IDENTIFIER_BYTES);
-            let classname = find_attr(attrs, "classname")
-                .map(|s| truncate_bounded(s, MAX_CASE_IDENTIFIER_BYTES));
-            let suite = stack.iter().rev().find_map(|(_, t)| match t {
-                OpenTag::TestSuite(acc) => acc.name.clone(),
-                _ => None,
-            });
-            *active_case = Some(ActiveTestCase {
-                suite,
-                classname,
-                name,
-                outcome: TestCaseOutcome::Passed,
-                message: None,
-                depth,
-            });
-            Ok(OpenTag::TestCase)
-        }
+        "testcase" => open_testcase_tag(attrs, depth, stack, active_case),
         "failure" | "error" => {
             let is_error = tag_name == "error";
             let attr_msg =
@@ -590,8 +584,62 @@ fn build_open_tag(
             }
             Ok(OpenTag::Skipped)
         }
-        _ => Ok(OpenTag::Other),
+        _ => open_unknown_tag(tag_name, active_case.is_some()),
     }
+}
+
+fn open_testcase_tag(
+    attrs: &[(String, String)],
+    depth: usize,
+    stack: &[(String, OpenTag)],
+    active_case: &mut Option<ActiveTestCase>,
+) -> Result<OpenTag, (ParseState, String)> {
+    if active_case.is_some() {
+        return Err(unavailable("<testcase> imbriqué interdit"));
+    }
+    if !matches!(stack.last(), Some((_, OpenTag::TestSuite(_)))) {
+        return Err(unavailable(
+            "<testcase> doit être enfant direct de <testsuite>",
+        ));
+    }
+    let raw_name = find_attr(attrs, "name")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| unavailable("attribut name requis sur <testcase>"))?;
+    let name = truncate_bounded(raw_name, MAX_CASE_IDENTIFIER_BYTES);
+    let classname =
+        find_attr(attrs, "classname").map(|s| truncate_bounded(s, MAX_CASE_IDENTIFIER_BYTES));
+    let suite = stack.iter().rev().find_map(|(_, t)| match t {
+        OpenTag::TestSuite(acc) => acc.name.clone(),
+        _ => None,
+    });
+    *active_case = Some(ActiveTestCase {
+        suite,
+        classname,
+        name,
+        outcome: TestCaseOutcome::Passed,
+        message: None,
+        depth,
+    });
+    Ok(OpenTag::TestCase)
+}
+
+fn open_unknown_tag(tag_name: &str, in_active_case: bool) -> Result<OpenTag, (ParseState, String)> {
+    if in_active_case && tag_name.contains(':') {
+        return Err(incomplete(&format!(
+            "élément qualifié non pris en charge dans <testcase> : <{tag_name}>"
+        )));
+    }
+    if let Some((_, local)) = tag_name.rsplit_once(':')
+        && matches!(
+            local,
+            "failure" | "error" | "skipped" | "testcase" | "testsuite" | "testsuites"
+        )
+    {
+        return Err(incomplete(&format!(
+            "élément JUnit qualifié non pris en charge : <{tag_name}>"
+        )));
+    }
+    Ok(OpenTag::Other)
 }
 
 fn check_summary_matches(

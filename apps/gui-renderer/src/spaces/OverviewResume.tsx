@@ -167,7 +167,8 @@ async function loadOpenRunsAcrossPages(
   let cursor: string | null = firstPage.nextCursor;
   let scannedCount = firstPage.rawCount;
   let lastResponse = firstResponse;
-  for (let page = 1; page < MAX_RUN_SCAN_PAGES && cursor !== null; page += 1) {
+  const seenCursors = new Set<string>([cursor]);
+  for (let page = 1; page < MAX_RUN_SCAN_PAGES; page += 1) {
     if (!current()) {
       break;
     }
@@ -188,6 +189,14 @@ async function loadOpenRunsAcrossPages(
         },
       };
     }
+    if (!parsed.nextCursor) {
+      cursor = null;
+      break;
+    }
+    if (seenCursors.has(parsed.nextCursor)) {
+      break;
+    }
+    seenCursors.add(parsed.nextCursor);
     cursor = parsed.nextCursor;
   }
 

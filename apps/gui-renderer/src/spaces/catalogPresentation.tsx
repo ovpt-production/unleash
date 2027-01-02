@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { getActiveIntlLocale } from "../i18n/formatters";
 import "./catalogPresentation.css";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 export function CatalogHeader({
   id,
@@ -39,10 +40,12 @@ export function CatalogDetails({
 }) {
   useI18n();
   return (
-    <details className={action ? "catalog-details catalog-action" : "catalog-details"}>
-      <summary data-testid="catalog-presentation-disclosure-item-l43">{title}</summary>
+    <UiDisclosure className={action ? "catalog-details catalog-action" : "catalog-details"}>
+      <UiDisclosureSummary data-testid="catalog-presentation-disclosure-item-l43">
+        {title}
+      </UiDisclosureSummary>
       <div className="catalog-details-body">{children}</div>
-    </details>
+    </UiDisclosure>
   );
 }
 

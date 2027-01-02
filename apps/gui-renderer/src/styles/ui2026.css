@@ -725,8 +725,10 @@ html[data-ui-scale="200"] .app-shell[data-compact-nav="true"] .ui-user-menu {
   }
 
   .app-shell[data-compact-nav="true"] .ovpt-brand-logo--sm .ovpt-brand-logo__img {
-    block-size: 20px;
+    block-size: 16px;
+    max-inline-size: 100%;
     inline-size: auto;
+    object-fit: contain;
   }
 }
 

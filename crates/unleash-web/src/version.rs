@@ -124,7 +124,9 @@ pub fn resolve_product_version(sources: VersionSources<'_>) -> ProductVersionInf
     }
 }
 
-/// Normalise un candidat de version en paire `(release, version)` (`"vYY.MM.DD.FIX"`, `"YY.MM.DD.FIX"`).
+/// Normalise un candidat de version en paire `(release, version)` (`"vYY.MM.DD.FIX[-pre]"`,
+/// `"YY.MM.DD.FIX[-pre]"`), en appliquant exactement les règles calendaires et de borne
+/// partagées avec `tools/release_bundle.py` (`FIAB-049`, `M338-UNL-R010`).
 fn normalize_release_candidate(raw: &str) -> Option<(String, String)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_VERSION_LEN {
@@ -134,7 +136,10 @@ fn normalize_release_candidate(raw: &str) -> Option<(String, String)> {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if matches!(lower.as_str(), "dev" | "unknown" | "none" | "null") || lower.starts_with("sha-") {
+    if matches!(lower.as_str(), "dev" | "unknown" | "none" | "null")
+        || lower.starts_with("sha-")
+        || lower.contains("latest")
+    {
         return None;
     }
 
@@ -142,48 +147,166 @@ fn normalize_release_candidate(raw: &str) -> Option<(String, String)> {
         .strip_prefix('v')
         .or_else(|| trimmed.strip_prefix('V'))
         .unwrap_or(trimmed);
-    if stripped.is_empty() || !stripped.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
-        return None;
-    }
-
-    let normalized = normalize_calver_segments(stripped);
+    let normalized = normalize_and_validate_calver(stripped)?;
     Some((format!("v{normalized}"), normalized))
 }
 
 /// Convertit un manifeste `SemVer` `CalVer` 3 segments (`YY.MM.DD` ou `YY.MM.DD+FIX`) en 4 segments
-/// `YY.MM.DD.FIX` alignés sur les tags `CalVer` OVPT ; laisse intacte toute version déjà en 4 segments.
-fn normalize_calver_segments(version: &str) -> String {
-    if let Some((base, build_meta)) = version.split_once('+')
-        && is_three_numeric_segments(base)
-        && !build_meta.is_empty()
-        && build_meta.bytes().all(|b| b.is_ascii_digit())
+/// `YY.MM.DD.FIX`, ou valide une version déjà en 4 segments (`YY.MM.DD.FIX[-pre]`), en vérifiant
+/// la date grégorienne exacte, le compteur `fix` (`0..=999`, sans zéro initial superflu) et le
+/// suffixe de pré-release autorisé.
+fn normalize_and_validate_calver(version: &str) -> Option<String> {
+    if version.contains("..")
+        || version.ends_with('.')
+        || version.ends_with('-')
+        || version
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lock"))
     {
-        return format!("{base}.{build_meta}");
+        return None;
     }
-    if is_three_numeric_segments(version) {
-        return format!("{version}.0");
+
+    // Forme SemVer build metadata : `YY.MM.DD+FIX` (sans pré-release).
+    if let Some((date_part, build_meta)) = version.split_once('+') {
+        let (yy, mm, dd) = parse_calver_date(date_part)?;
+        let fix = parse_calver_fix(build_meta)?;
+        return Some(format!("{yy:02}.{mm:02}.{dd:02}.{fix}"));
     }
-    version.to_owned()
+
+    let (core, pre) = match version.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (version, None),
+    };
+
+    let mut parts = core.split('.');
+    let yy_s = parts.next()?;
+    let mm_s = parts.next()?;
+    let dd_s = parts.next()?;
+    let fix_s = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+
+    let (yy, mm, dd) = parse_calver_date_parts(yy_s, mm_s, dd_s)?;
+    let fix = if let Some(raw_fix) = fix_s {
+        parse_calver_fix(raw_fix)?
+    } else {
+        if pre.is_some() {
+            return None;
+        }
+        0
+    };
+
+    if let Some(prerelease) = pre {
+        if !is_valid_prerelease(prerelease) {
+            return None;
+        }
+        Some(format!("{yy:02}.{mm:02}.{dd:02}.{fix}-{prerelease}"))
+    } else {
+        Some(format!("{yy:02}.{mm:02}.{dd:02}.{fix}"))
+    }
 }
 
-fn is_three_numeric_segments(s: &str) -> bool {
-    let mut count = 0usize;
-    for part in s.split('.') {
-        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return false;
-        }
-        count += 1;
+fn parse_calver_date(date_part: &str) -> Option<(u16, u8, u8)> {
+    let mut parts = date_part.split('.');
+    let yy_s = parts.next()?;
+    let mm_s = parts.next()?;
+    let dd_s = parts.next()?;
+    if parts.next().is_some() {
+        return None;
     }
-    count == 3
+    parse_calver_date_parts(yy_s, mm_s, dd_s)
+}
+
+fn parse_calver_date_parts(yy_s: &str, mm_s: &str, dd_s: &str) -> Option<(u16, u8, u8)> {
+    if yy_s.len() != 2
+        || mm_s.len() != 2
+        || dd_s.len() != 2
+        || !yy_s.bytes().all(|b| b.is_ascii_digit())
+        || !mm_s.bytes().all(|b| b.is_ascii_digit())
+        || !dd_s.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let yy: u16 = yy_s.parse().ok()?;
+    let mm: u8 = mm_s.parse().ok()?;
+    let dd: u8 = dd_s.parse().ok()?;
+    let year = 2000_u16.saturating_add(yy);
+    let max_day = days_in_gregorian_month(year, mm)?;
+    if dd == 0 || dd > max_day {
+        return None;
+    }
+    Some((yy, mm, dd))
+}
+
+const fn days_in_gregorian_month(year: u16, month: u8) -> Option<u8> {
+    let is_leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
+        4 | 6 | 9 | 11 => Some(30),
+        2 if is_leap => Some(29),
+        2 => Some(28),
+        _ => None,
+    }
+}
+
+fn parse_calver_fix(raw: &str) -> Option<u16> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if raw.len() > 1 && raw.starts_with('0') {
+        return None;
+    }
+    let fix: u16 = raw.parse().ok()?;
+    (fix <= 999).then_some(fix)
+}
+
+fn is_valid_prerelease(prerelease: &str) -> bool {
+    if prerelease.is_empty()
+        || !prerelease.split('.').all(|seg| {
+            !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return false;
+    }
+    let lower = prerelease.to_ascii_lowercase();
+    let rest = ["alpha", "beta", "dev", "rc", "a", "b"]
+        .into_iter()
+        .find_map(|stage| lower.strip_prefix(stage));
+    let Some(rest) = rest else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let digits = rest
+        .strip_prefix('.')
+        .or_else(|| rest.strip_prefix('-'))
+        .or_else(|| rest.strip_prefix('_'))
+        .unwrap_or(rest);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    digits.parse::<u32>().is_ok_and(|num| num <= 9_998)
+}
+
+/// Convertit un manifeste `SemVer` `CalVer` 3 segments (`YY.MM.DD` ou `YY.MM.DD+FIX`) en 4 segments
+/// `YY.MM.DD.FIX` pour le repli ultime sur `CARGO_PKG_VERSION`.
+fn normalize_calver_segments(version: &str) -> String {
+    normalize_and_validate_calver(version).unwrap_or_else(|| version.to_owned())
 }
 
 /// Normalise un SHA Git en 12 caractères hexadécimaux minuscules (ou `None` s'il est invalide).
 fn normalize_git_revision(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    let stripped = trimmed
-        .strip_prefix("sha-")
-        .or_else(|| trimmed.strip_prefix("SHA-"))
-        .unwrap_or(trimmed);
+    let stripped = if trimmed
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sha-"))
+    {
+        trimmed.get(4..).unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
     if stripped.len() < MIN_REVISION_LEN || stripped.len() > 64 {
         return None;
     }

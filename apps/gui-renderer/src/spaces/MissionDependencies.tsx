@@ -17,6 +17,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 type CursorPair = {
   readonly from: string | null;
@@ -361,16 +362,16 @@ export function MissionDependencies({
   }, [failedPeers, mission.id, rows]);
 
   return (
-    <details
+    <UiDisclosure
       className="orchestration-disclosure"
       open={opened}
       onToggle={(event) => {
         setOpened(event.currentTarget.open);
       }}
     >
-      <summary data-testid="mission-dependencies-disclosure-dependances-de-la-mission">
+      <UiDisclosureSummary data-testid="mission-dependencies-disclosure-dependances-de-la-mission">
         {t("ui.spaces.MissionDependencies.dependances_de_la_mission_82022a")}
-      </summary>
+      </UiDisclosureSummary>
       {opened ? (
         <section
           className="space-stack space-mt-2"
@@ -510,10 +511,10 @@ export function MissionDependencies({
                   {otherTitle ?? t("ui.spaces.MissionDependencies.la_mission_liee_9c9c65")}
                 </Button>
               ) : null}
-              <details className="space-muted">
-                <summary data-testid="mission-dependencies-disclosure-details-techniques-de-la-dep">
+              <UiDisclosure className="space-muted">
+                <UiDisclosureSummary data-testid="mission-dependencies-disclosure-details-techniques-de-la-dep">
                   {t("ui.spaces.MissionDependencies.details_techniques_de_la_dep_41189d")}
-                </summary>
+                </UiDisclosureSummary>
                 <dl className="space-kv-list">
                   <div>
                     <dt>{t("auth.username")}</dt>
@@ -540,7 +541,7 @@ export function MissionDependencies({
                     </div>
                   ) : null}
                 </dl>
-              </details>
+              </UiDisclosure>
             </section>
           ) : null}
           {page > 0 || fromData?.nextCursor || toData?.nextCursor ? (
@@ -592,6 +593,6 @@ export function MissionDependencies({
           ) : null}
         </section>
       ) : null}
-    </details>
+    </UiDisclosure>
   );
 }

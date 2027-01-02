@@ -139,15 +139,15 @@ impl UnleashStore {
             let action_text = claim.action_id.map(|id| id.to_string());
             let hash_text = claim.object_hash.to_string();
             if let Some(existing) = load_evidence_row(tx, claim.evidence_id)? {
-                if existing.kind == "claim"
-                    && existing.run_id == run_text
-                    && existing.action_id == action_text
-                    && existing.snapshot_ref.as_deref() == Some(claim.snapshot_ref.as_str())
-                    && existing.object_hash == hash_text
-                    && existing.producer_id == claim.producer_id
-                    && existing.availability == "available"
-                    && existing.object_state.as_deref() == Some("live")
-                {
+                let matched = claim_replay_matches(
+                    tx,
+                    &existing,
+                    &claim,
+                    run_text.as_deref(),
+                    action_text.as_deref(),
+                    &hash_text,
+                )?;
+                if matched {
                     return Ok(());
                 }
                 return Err(contract_err(
@@ -205,15 +205,15 @@ impl UnleashStore {
             let action_text = observation.action_id.map(|id| id.to_string());
             let hash_text = observation.object_hash.to_string();
             if let Some(existing) = load_evidence_row(tx, observation.evidence_id)? {
-                if existing.kind == "observation"
-                    && existing.run_id == run_text
-                    && existing.action_id == action_text
-                    && existing.snapshot_ref.as_deref() == Some(observation.snapshot_ref.as_str())
-                    && existing.object_hash == hash_text
-                    && existing.producer_id == observation.producer_id
-                    && existing.availability == "available"
-                    && existing.object_state.as_deref() == Some("live")
-                {
+                let matched = observation_replay_matches(
+                    tx,
+                    &existing,
+                    &observation,
+                    run_text.as_deref(),
+                    action_text.as_deref(),
+                    &hash_text,
+                )?;
+                if matched {
                     return Ok(());
                 }
                 return Err(contract_err(
@@ -401,7 +401,7 @@ fn verify_closure_observations_tx(
     expected_run: Option<&str>,
 ) -> Result<(), StoreError> {
     if let Some(claim_action_id) = claim.action.as_deref() {
-        verify_observed_action_state(tx, claim_action_id)?;
+        verify_observed_action_for_run(tx, claim_action_id, expected_run)?;
         verify_no_contradicting_action_observations(
             tx,
             claim_action_id,
@@ -409,12 +409,12 @@ fn verify_closure_observations_tx(
             expected_run,
         )?;
     }
-    if request.require_observation && request.observation_ids.is_empty() {
-        return Err(contract_err(
-            ReasonCode::EvidenceUnavailable,
-            "contractual closure requires at least one durable observation receipt",
-        ));
-    }
+    verify_closure_request_preconditions(
+        tx,
+        request,
+        request.require_observation,
+        &request.observation_ids,
+    )?;
     let mut matched_claim_action = false;
     for &observation_id in &request.observation_ids {
         let verified = verify_observation_for_closure(
@@ -610,7 +610,7 @@ fn verify_observation_for_closure(
         ));
     }
     if let Some(action_id) = observation.action_id.as_deref() {
-        verify_observed_action_state(tx, action_id)?;
+        verify_observed_action_for_run(tx, action_id, expected_run)?;
     }
     Ok(VerifiedObservation {
         action_id: observation.action_id,
@@ -738,4 +738,129 @@ fn contract_err(reason: ReasonCode, message: impl Into<String>) -> StoreError {
         reason: Some(reason),
         message: message.into(),
     }
+}
+
+fn claim_replay_matches(
+    tx: &Transaction<'_>,
+    existing: &StoredEvidence,
+    claim: &WorkerClaimRecord,
+    run_text: Option<&str>,
+    action_text: Option<&str>,
+    hash_text: &str,
+) -> Result<bool, StoreError> {
+    Ok(existing.kind == "claim"
+        && existing.run_id.as_deref() == run_text
+        && existing.action_id.as_deref() == action_text
+        && existing.snapshot_ref.as_deref() == Some(claim.snapshot_ref.as_str())
+        && existing.object_hash == hash_text
+        && existing.producer_id == claim.producer_id
+        && existing.availability == "available"
+        && existing.object_state.as_deref() == Some("live")
+        && evidence_schema_version_matches(tx, claim.evidence_id, claim.schema_version)?)
+}
+
+fn observation_replay_matches(
+    tx: &Transaction<'_>,
+    existing: &StoredEvidence,
+    observation: &TrustedObservationRecord,
+    run_text: Option<&str>,
+    action_text: Option<&str>,
+    hash_text: &str,
+) -> Result<bool, StoreError> {
+    Ok(existing.kind == "observation"
+        && existing.run_id.as_deref() == run_text
+        && existing.action_id.as_deref() == action_text
+        && existing.snapshot_ref.as_deref() == Some(observation.snapshot_ref.as_str())
+        && existing.object_hash == hash_text
+        && existing.producer_id == observation.producer_id
+        && existing.availability == "available"
+        && existing.object_state.as_deref() == Some("live")
+        && evidence_schema_version_matches(
+            tx,
+            observation.evidence_id,
+            observation.schema_version,
+        )?)
+}
+
+fn evidence_schema_version_matches(
+    tx: &Transaction<'_>,
+    evidence_id: Uuid,
+    expected_schema_version: u32,
+) -> Result<bool, StoreError> {
+    let stored: Option<i64> = tx
+        .query_row(
+            "SELECT schema_version FROM evidence WHERE evidence_id = ?1",
+            [evidence_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored == Some(i64::from(expected_schema_version)))
+}
+
+fn verify_observed_action_for_run(
+    tx: &Transaction<'_>,
+    action_id: &str,
+    expected_run: Option<&str>,
+) -> Result<(), StoreError> {
+    verify_observed_action_state(tx, action_id)?;
+    if let Some(run_id) = expected_run {
+        let action_run: Option<Option<String>> = tx
+            .query_row(
+                "SELECT run_id FROM actions WHERE action_id = ?1",
+                [action_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if action_run.flatten().as_deref() != Some(run_id) {
+            return Err(contract_err(
+                ReasonCode::EvidenceSnapshotMismatch,
+                format!("observed action {action_id} belongs to another run"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_closure_request_preconditions(
+    tx: &Transaction<'_>,
+    request: &ContractualClosureRequest,
+    require_observation: bool,
+    observation_ids: &[Uuid],
+) -> Result<(), StoreError> {
+    if require_observation && observation_ids.is_empty() {
+        return Err(contract_err(
+            ReasonCode::EvidenceUnavailable,
+            "contractual closure requires at least one durable observation receipt",
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for &observation_id in observation_ids {
+        if !seen.insert(observation_id) {
+            return Err(contract_err(
+                ReasonCode::ContractRejected,
+                format!("duplicate observation_id {observation_id} in contractual closure"),
+            ));
+        }
+    }
+    let judged_at_ms = request.judged_at_ms.as_i64();
+    for evidence_id in std::iter::once(request.claim_id).chain(observation_ids.iter().copied()) {
+        let observed_at: Option<i64> = tx
+            .query_row(
+                "SELECT observed_at_ms FROM evidence WHERE evidence_id = ?1",
+                [evidence_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(ts) = observed_at
+            && judged_at_ms < ts
+        {
+            return Err(contract_err(
+                ReasonCode::ContractRejected,
+                format!(
+                    "judgment timestamp ({judged_at_ms}) precedes cited evidence {evidence_id} ({ts})"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }

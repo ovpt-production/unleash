@@ -628,6 +628,14 @@ impl AutomationsState {
             if let BackendUpdate::Receipt { receipt } = update
                 && (tracked.operation == OperationName::CreateWorkflowDraft.as_str()
                     || tracked.operation == OperationName::SaveWorkflowDraft.as_str())
+                && (tracked.envelope.aggregate_id.is_nil()
+                    || receipt.aggregate_id == tracked.envelope.aggregate_id)
+                && (tracked.operation == OperationName::CreateWorkflowDraft.as_str()
+                    || self
+                        .workflow_draft
+                        .draft_id
+                        .as_deref()
+                        .is_none_or(|id| id == receipt.aggregate_id.to_string()))
             {
                 self.workflow_draft.draft_id = Some(receipt.aggregate_id.to_string());
                 self.workflow_draft.draft_revision = receipt.new_revision;
@@ -661,8 +669,11 @@ impl AutomationsState {
                 None
             }
             BackendUpdate::QueryAnswered {
-                operation, result, ..
-            } => self.project_query(*operation, result),
+                operation,
+                project_id,
+                result,
+                ..
+            } => self.project_query(*operation, *project_id, selected_project, result),
             BackendUpdate::QueryRefused { operation, error }
                 if matches!(
                     operation,
@@ -681,7 +692,13 @@ impl AutomationsState {
         }
     }
 
-    fn project_query(&mut self, operation: OperationName, result: &Value) -> Option<String> {
+    fn project_query(
+        &mut self,
+        operation: OperationName,
+        query_project_id: Option<ProjectId>,
+        selected_project: Option<ProjectId>,
+        result: &Value,
+    ) -> Option<String> {
         match operation {
             OperationName::ListGuidedTemplates => {
                 if let Some(parsed) = parse_guided_templates(result) {
@@ -696,8 +713,12 @@ impl AutomationsState {
             OperationName::SearchAutomations => self.project_search_automations(result),
             OperationName::GetAutomationDataRevision => self.project_data_revision(result),
             OperationName::GetAutomationEvaluation => self.project_dry_run_evaluation(result),
-            OperationName::GetWorkflowDraft => self.project_workflow_draft(result),
-            OperationName::GetWorkflowValidation => self.project_workflow_validation(result),
+            OperationName::GetWorkflowDraft => {
+                self.project_workflow_draft(query_project_id, selected_project, result);
+            }
+            OperationName::GetWorkflowValidation => {
+                self.project_workflow_validation(query_project_id, selected_project, result);
+            }
             _ => {}
         }
         None
@@ -749,37 +770,114 @@ impl AutomationsState {
     }
 
     fn project_dry_run_evaluation(&mut self, result: &Value) {
-        self.dry_run = Some(DryRunSummary {
-            draft_id: result
-                .get("draft_id")
-                .and_then(Value::as_str)
-                .map_or_else(|| String::from("draft"), sanitize_single_line),
-            step_id: result
-                .get("step_id")
-                .and_then(Value::as_str)
-                .map(sanitize_single_line),
-            run_id: result
-                .get("run_id")
-                .and_then(Value::as_str)
-                .map(sanitize_single_line),
-            target: result
-                .get("target")
-                .and_then(Value::as_str)
-                .map_or_else(|| String::from("fixture"), sanitize_single_line),
-            verdict: result
-                .get("verdict")
-                .and_then(Value::as_str)
-                .map_or_else(|| String::from("pending"), sanitize_single_line),
-            detail: result
-                .get("detail")
-                .and_then(Value::as_str)
-                .map_or_else(String::new, sanitize_single_line),
-            revision: Revision::new(result.get("revision").and_then(Value::as_u64).unwrap_or(0)),
-        });
+        let summary = if let Ok(typed) = serde_json::from_value::<
+            unleash_protocol::dto::workflows_auto::AutomationEvaluationProjection,
+        >(result.clone())
+        {
+            let target = serde_json::to_value(typed.target_category)
+                .ok()
+                .and_then(|v| v.as_str().map(sanitize_single_line))
+                .unwrap_or_else(|| sanitize_single_line(&typed.target_ref));
+            let verdict = serde_json::to_value(typed.state)
+                .ok()
+                .and_then(|v| v.as_str().map(sanitize_single_line))
+                .unwrap_or_else(|| String::from("pending"));
+            let detail = if typed.limitations.is_empty() {
+                result
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .map_or_else(String::new, sanitize_single_line)
+            } else {
+                typed
+                    .limitations
+                    .iter()
+                    .map(|item| sanitize_single_line(item))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            DryRunSummary {
+                draft_id: sanitize_single_line(&typed.draft_id),
+                step_id: result
+                    .get("step_id")
+                    .and_then(Value::as_str)
+                    .map(sanitize_single_line),
+                run_id: Some(sanitize_single_line(&typed.evaluation_run_id.to_string())),
+                target,
+                verdict,
+                detail,
+                revision: Revision::new(typed.revision),
+            }
+        } else {
+            let limitations_detail = result
+                .get("limitations")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(sanitize_single_line)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .filter(|s| !s.is_empty());
+            DryRunSummary {
+                draft_id: result
+                    .get("draft_id")
+                    .and_then(Value::as_str)
+                    .map_or_else(|| String::from("draft"), sanitize_single_line),
+                step_id: result
+                    .get("step_id")
+                    .and_then(Value::as_str)
+                    .map(sanitize_single_line),
+                run_id: result
+                    .get("evaluation_run_id")
+                    .or_else(|| result.get("run_id"))
+                    .and_then(Value::as_str)
+                    .map(sanitize_single_line),
+                target: result
+                    .get("target_category")
+                    .or_else(|| result.get("target"))
+                    .and_then(Value::as_str)
+                    .map_or_else(|| String::from("fixture"), sanitize_single_line),
+                verdict: result
+                    .get("state")
+                    .or_else(|| result.get("verdict"))
+                    .and_then(Value::as_str)
+                    .map_or_else(|| String::from("pending"), sanitize_single_line),
+                detail: result
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .map(sanitize_single_line)
+                    .or(limitations_detail)
+                    .unwrap_or_default(),
+                revision: Revision::new(
+                    result.get("revision").and_then(Value::as_u64).unwrap_or(0),
+                ),
+            }
+        };
+        self.dry_run = Some(summary);
         self.load_state = SpaceLoadState::Ready;
     }
 
-    fn project_workflow_draft(&mut self, result: &Value) {
+    fn project_workflow_draft(
+        &mut self,
+        query_project_id: Option<ProjectId>,
+        selected_project: Option<ProjectId>,
+        result: &Value,
+    ) {
+        let resp_project = result
+            .get("project_id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<Uuid>().ok())
+            .map(ProjectId::from_uuid)
+            .or(query_project_id);
+        if let (Some(sel), Some(resp_pid)) = (selected_project, resp_project)
+            && sel != resp_pid
+        {
+            return;
+        }
+        let prev_id = self.workflow_draft.draft_id.clone();
+        let prev_rev = self.workflow_draft.draft_revision;
+        let prev_text = self.workflow_draft.draft_text.clone();
         if let Some(id) = result.get("draft_id").and_then(Value::as_str) {
             self.workflow_draft.draft_id = Some(sanitize_single_line(id));
         }
@@ -789,10 +887,45 @@ impl AutomationsState {
         if let Some(text) = result.get("text").and_then(Value::as_str) {
             text.clone_into(&mut self.workflow_draft.draft_text);
         }
+        if self.workflow_draft.draft_id != prev_id
+            || self.workflow_draft.draft_revision != prev_rev
+            || self.workflow_draft.draft_text != prev_text
+        {
+            self.workflow_draft.validation_report_id = None;
+            self.workflow_draft.normalized_digest = None;
+            self.workflow_draft.validation_status = String::from("non validé");
+        }
         self.load_state = SpaceLoadState::Ready;
     }
 
-    fn project_workflow_validation(&mut self, result: &Value) {
+    fn project_workflow_validation(
+        &mut self,
+        query_project_id: Option<ProjectId>,
+        selected_project: Option<ProjectId>,
+        result: &Value,
+    ) {
+        let resp_project = result
+            .get("project_id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<Uuid>().ok())
+            .map(ProjectId::from_uuid)
+            .or(query_project_id);
+        if let (Some(sel), Some(resp_pid)) = (selected_project, resp_project)
+            && sel != resp_pid
+        {
+            return;
+        }
+        if let Some(resp_did) = result.get("draft_id").and_then(Value::as_str)
+            && self.workflow_draft.draft_id.as_deref() != Some(resp_did)
+        {
+            return;
+        }
+        if let Some(resp_rev) = result.get("draft_revision").and_then(Value::as_u64)
+            && self.workflow_draft.draft_revision > Revision::INITIAL
+            && resp_rev != self.workflow_draft.draft_revision.as_u64()
+        {
+            return;
+        }
         self.workflow_draft.validation_report_id = result
             .get("validation_report_id")
             .and_then(Value::as_str)

@@ -66,7 +66,45 @@ pub struct ObservationReport {
     /// Limites de capture ou de visibilité constatées.
     pub capture_limits: Vec<String>,
     /// Résultat consolidé des assertions métier obligatoires.
+    #[serde(default)]
     pub mandatory_assertions_passed: bool,
+}
+
+const MAX_OBSERVATION_REVISION: u64 = 9_007_199_254_740_991;
+const MAX_OBSERVATION_ID_LEN: usize = 256;
+const MAX_OBSERVATION_REASON_LEN: usize = 4096;
+const MAX_OBSERVATION_REFS_ITEMS: usize = 4096;
+const MAX_OBSERVATION_CAPTURE_LIMITS: usize = 128;
+const MAX_OBSERVATION_CAPTURE_LIMIT_LEN: usize = 2048;
+
+fn validate_obs_ref_list(
+    field: &str,
+    items: &[String],
+    max_items: usize,
+    max_item_len: usize,
+    unique: bool,
+) -> Result<(), AutomationError> {
+    if items.len() > max_items {
+        return Err(AutomationError::ContractViolation {
+            reason: format!("{field} dépasse la limite maximale ({max_items} éléments)"),
+        });
+    }
+    let mut seen = BTreeSet::new();
+    for item in items {
+        if item.trim().is_empty() || item.chars().count() > max_item_len {
+            return Err(AutomationError::ContractViolation {
+                reason: format!(
+                    "élément invalide dans {field} (longueur attendue 1..={max_item_len})"
+                ),
+            });
+        }
+        if unique && !seen.insert(item.as_str()) {
+            return Err(AutomationError::ContractViolation {
+                reason: format!("doublon interdit dans {field} : `{item}`"),
+            });
+        }
+    }
+    Ok(())
 }
 
 impl ObservationReport {
@@ -84,11 +122,57 @@ impl ObservationReport {
                 ),
             });
         }
-        if self.run_id.trim().is_empty() || self.step_activation_id.trim().is_empty() {
+        if self.run_id.trim().is_empty()
+            || self.run_id.chars().count() > MAX_OBSERVATION_ID_LEN
+            || self.step_activation_id.trim().is_empty()
+            || self.step_activation_id.chars().count() > MAX_OBSERVATION_ID_LEN
+        {
             return Err(AutomationError::ContractViolation {
-                reason: "run_id et step_activation_id obligatoires".to_owned(),
+                reason: "run_id et step_activation_id obligatoires (1..=256 caractères)".to_owned(),
             });
         }
+        if self.observed_revision > MAX_OBSERVATION_REVISION {
+            return Err(AutomationError::ContractViolation {
+                reason: format!(
+                    "observed_revision hors plage JSON sûre ({} > {MAX_OBSERVATION_REVISION})",
+                    self.observed_revision
+                ),
+            });
+        }
+        if self.reason.trim().is_empty() || self.reason.chars().count() > MAX_OBSERVATION_REASON_LEN
+        {
+            return Err(AutomationError::ContractViolation {
+                reason: "reason obligatoire (1..=4096 caractères)".to_owned(),
+            });
+        }
+        validate_obs_ref_list(
+            "action_refs",
+            &self.action_refs,
+            MAX_OBSERVATION_REFS_ITEMS,
+            MAX_OBSERVATION_ID_LEN,
+            true,
+        )?;
+        validate_obs_ref_list(
+            "assertion_refs",
+            &self.assertion_refs,
+            MAX_OBSERVATION_REFS_ITEMS,
+            MAX_OBSERVATION_ID_LEN,
+            true,
+        )?;
+        validate_obs_ref_list(
+            "log_refs",
+            &self.log_refs,
+            MAX_OBSERVATION_REFS_ITEMS,
+            MAX_OBSERVATION_ID_LEN,
+            true,
+        )?;
+        validate_obs_ref_list(
+            "capture_limits",
+            &self.capture_limits,
+            MAX_OBSERVATION_CAPTURE_LIMITS,
+            MAX_OBSERVATION_CAPTURE_LIMIT_LEN,
+            false,
+        )?;
         if self.effect_state == EffectState::Unknown
             && (self.safe_to_continue
                 || self.outcome != ObservationOutcome::Unknown
@@ -225,7 +309,7 @@ pub enum SupervisorDecision {
 }
 
 impl SupervisorDecision {
-    fn evidence_coords(&self) -> (&str, u64) {
+    pub(super) fn evidence_coords(&self) -> (&str, u64) {
         match self {
             Self::Continue {
                 evidence_bundle_id,
@@ -295,6 +379,12 @@ pub struct CompletedBlockRecord {
     pub block_id: String,
     /// Nombre d'actions mécaniques du bloc.
     pub action_count: u32,
+    /// Identifiant d'activation de l'étape ayant scellé le bloc.
+    #[serde(default)]
+    pub step_activation_id: String,
+    /// Révision observée ayant scellé le bloc.
+    #[serde(default)]
+    pub observed_revision: u64,
     /// Empreinte du rapport d'observation du bloc.
     pub observation_digest: Sha256Digest,
     /// Décision appliquée à la clôture (le cas échéant).
@@ -337,6 +427,9 @@ pub enum SupervisionState {
         expected_account: String,
         /// `true` une fois `AcceptStep` reçu (la réobservation reste requise).
         intervention_declared_done: bool,
+        /// État à restaurer après réobservation humaine réussie.
+        #[serde(default)]
+        resume_state: Option<Box<SupervisionState>>,
     },
     /// Suspendu sur au moins un effet externe inconnu (`UNRESOLVED_EFFECT`).
     SuspendedUnknownEffect {
@@ -414,6 +507,9 @@ pub struct SupervisionCheckpoint {
     pub state: SupervisionState,
     /// Dernière observation enregistrée en attente de décision ou réconciliation.
     pub last_observation: Option<ObservationReport>,
+    /// Identifiant du run épinglé dès la première observation de la session.
+    #[serde(default)]
+    pub run_id: Option<String>,
     /// Portes d'approbation déjà validées.
     pub approved_gates: Vec<String>,
     /// Effets externes restant à réconcilier.
@@ -447,6 +543,7 @@ struct CheckpointDigestPayload<'a> {
     fence: u64,
     state: &'a SupervisionState,
     last_observation: &'a Option<ObservationReport>,
+    run_id: &'a Option<String>,
     approved_gates: &'a [String],
     unresolved_effects: &'a [String],
     any_confirmed_success_in_block: bool,
@@ -477,6 +574,7 @@ impl SupervisionCheckpoint {
             fence: self.fence,
             state: &self.state,
             last_observation: &self.last_observation,
+            run_id: &self.run_id,
             approved_gates: &self.approved_gates,
             unresolved_effects: &self.unresolved_effects,
             any_confirmed_success_in_block: self.any_confirmed_success_in_block,
@@ -508,6 +606,7 @@ pub struct SupervisionSession {
     fence: u64,
     state: SupervisionState,
     last_observation: Option<ObservationReport>,
+    run_id: Option<String>,
     approved_gates: BTreeSet<String>,
     unresolved_effects: BTreeSet<String>,
     any_confirmed_success_in_block: bool,
@@ -573,6 +672,7 @@ impl SupervisionSession {
             fence: 1,
             state: SupervisionState::Ready,
             last_observation: None,
+            run_id: None,
             approved_gates: BTreeSet::new(),
             unresolved_effects: BTreeSet::new(),
             any_confirmed_success_in_block: false,
@@ -630,15 +730,29 @@ impl SupervisionSession {
         self.check_fence(fence)?;
         let block = self.prepare_block_execution()?;
         observation.validate()?;
-        let observed = canonical_jcs_digest(&observation)?;
-        if self
-            .completed_blocks
-            .iter()
-            .any(|b| b.observation_digest == observed)
+        if let Some(expected_run) = &self.run_id
+            && expected_run != &observation.run_id
         {
+            return Err(AutomationError::StaleEvidence {
+                reason: format!(
+                    "run_id divergent dans la session : attendu `{expected_run}`, reçu `{}`",
+                    observation.run_id
+                ),
+            });
+        }
+        let observed = canonical_jcs_digest(&observation)?;
+        if self.completed_blocks.iter().any(|b| {
+            b.observation_digest == observed
+                || (!b.step_activation_id.is_empty()
+                    && b.step_activation_id == observation.step_activation_id
+                    && b.observed_revision == observation.observed_revision)
+        }) {
             return Err(AutomationError::ContractViolation {
                 reason: "observation déjà enregistrée dans un bloc terminé".to_owned(),
             });
+        }
+        if self.run_id.is_none() {
+            self.run_id = Some(observation.run_id.clone());
         }
         self.iterations_used += 1;
         self.total_actions_executed = self
@@ -756,8 +870,10 @@ impl SupervisionSession {
                     });
                 }
                 let obs_digest = canonical_jcs_digest(&observation)?;
+                let activation_id = observation.step_activation_id.clone();
+                let obs_rev = observation.observed_revision;
                 self.last_observation = Some(observation);
-                self.seal_block(block, obs_digest, None);
+                self.seal_block(block, activation_id, obs_rev, obs_digest, None);
                 Ok(())
             }
             CheckpointPolicy::LeaderReview => {
@@ -832,12 +948,19 @@ impl SupervisionSession {
                 reason: "challenge humain invalide depuis l'état courant".to_owned(),
             });
         }
-        self.state = SupervisionState::WaitingHumanEvidence {
-            block_index: self.next_block_index,
-            reason: challenge.reason,
-            expected_account: challenge.expected_account,
-            intervention_declared_done: false,
-        };
+        let previous_state = std::mem::replace(
+            &mut self.state,
+            SupervisionState::WaitingHumanEvidence {
+                block_index: self.next_block_index,
+                reason: challenge.reason,
+                expected_account: challenge.expected_account,
+                intervention_declared_done: false,
+                resume_state: None,
+            },
+        );
+        if let SupervisionState::WaitingHumanEvidence { resume_state, .. } = &mut self.state {
+            *resume_state = Some(Box::new(previous_state));
+        }
         Ok(())
     }
 
@@ -873,6 +996,7 @@ impl SupervisionSession {
         let SupervisionState::WaitingHumanEvidence {
             expected_account,
             intervention_declared_done,
+            resume_state,
             ..
         } = &self.state
         else {
@@ -897,7 +1021,10 @@ impl SupervisionSession {
                     .to_owned(),
             });
         }
-        self.state = SupervisionState::Ready;
+        self.state = resume_state
+            .as_deref()
+            .cloned()
+            .unwrap_or(SupervisionState::Ready);
         Ok(())
     }
 
@@ -997,33 +1124,20 @@ impl SupervisionSession {
                     });
                 }
                 let obs_digest = canonical_jcs_digest(&obs)?;
-                self.seal_block(&block, obs_digest, Some(decision));
+                self.seal_block(
+                    &block,
+                    obs.step_activation_id,
+                    obs.observed_revision,
+                    obs_digest,
+                    Some(decision),
+                );
                 Ok(())
             }
             SupervisorDecision::Reconcile {
                 reason,
                 target_action_refs,
                 ..
-            } => {
-                if target_action_refs.is_empty()
-                    || target_action_refs.iter().any(|r| r.trim().is_empty())
-                {
-                    return Err(AutomationError::ContractViolation {
-                        reason:
-                            "SupervisorDecision::Reconcile exige >= 1 référence d'action non vide"
-                                .to_owned(),
-                    });
-                }
-                for action_ref in target_action_refs {
-                    let _ = self.unresolved_effects.insert(action_ref.clone());
-                }
-                self.state = SupervisionState::SuspendedUnknownEffect {
-                    block_index,
-                    unresolved_action_refs: self.unresolved_effects.iter().cloned().collect(),
-                    reason: reason.clone(),
-                };
-                Ok(())
-            }
+            } => self.apply_reconcile_decision(block_index, &obs, reason, target_action_refs),
             SupervisorDecision::Correct {
                 corrective_branch_id,
                 ..
@@ -1039,7 +1153,13 @@ impl SupervisionSession {
                     });
                 }
                 let obs_digest = canonical_jcs_digest(&obs)?;
-                self.seal_block(&block, obs_digest, Some(decision));
+                self.seal_block(
+                    &block,
+                    obs.step_activation_id,
+                    obs.observed_revision,
+                    obs_digest,
+                    Some(decision),
+                );
                 Ok(())
             }
             SupervisorDecision::Escalate { reason, .. } => {
@@ -1056,6 +1176,47 @@ impl SupervisionSession {
                 Ok(())
             }
         }
+    }
+
+    fn apply_reconcile_decision(
+        &mut self,
+        block_index: usize,
+        obs: &ObservationReport,
+        reason: &str,
+        target_action_refs: &[String],
+    ) -> Result<(), AutomationError> {
+        if target_action_refs.is_empty() || target_action_refs.iter().any(|r| r.trim().is_empty()) {
+            return Err(AutomationError::ContractViolation {
+                reason: "SupervisorDecision::Reconcile exige >= 1 référence d'action non vide"
+                    .to_owned(),
+            });
+        }
+        if target_action_refs
+            .iter()
+            .any(|r| !obs.action_refs.contains(r))
+        {
+            return Err(AutomationError::ContractViolation {
+                reason: "SupervisorDecision::Reconcile ne peut cibler que des actions de la dernière observation"
+                    .to_owned(),
+            });
+        }
+        for action_ref in target_action_refs {
+            let _ = self.unresolved_effects.insert(action_ref.clone());
+        }
+        if obs.effect_state == EffectState::Known
+            && obs
+                .action_refs
+                .iter()
+                .any(|r| !self.unresolved_effects.contains(r))
+        {
+            self.any_confirmed_success_in_block = true;
+        }
+        self.state = SupervisionState::SuspendedUnknownEffect {
+            block_index,
+            unresolved_action_refs: self.unresolved_effects.iter().cloned().collect(),
+            reason: reason.to_owned(),
+        };
+        Ok(())
     }
 
     fn validate_decision_target(
@@ -1184,7 +1345,13 @@ impl SupervisionSession {
                     && obs.safe_to_continue
                 {
                     let obs_digest = canonical_jcs_digest(&obs)?;
-                    self.seal_block(&block, obs_digest, None);
+                    self.seal_block(
+                        &block,
+                        obs.step_activation_id,
+                        obs.observed_revision,
+                        obs_digest,
+                        None,
+                    );
                 } else {
                     let code = if self.any_confirmed_failure_in_block {
                         "PARTIAL_EFFECT_FAILURE".to_owned()
@@ -1238,10 +1405,35 @@ impl SupervisionSession {
             });
         }
         observation.validate()?;
-        if self.last_observation.as_ref().is_some_and(|last| {
-            last.step_activation_id == observation.step_activation_id
-                && last.observed_revision > observation.observed_revision
-        }) {
+        let Some(last) = &self.last_observation else {
+            return Err(AutomationError::ContractViolation {
+                reason: "observation initiale manquante pour la réobservation du bloc".to_owned(),
+            });
+        };
+        if let Some(expected_run) = &self.run_id
+            && expected_run != &observation.run_id
+        {
+            return Err(AutomationError::StaleEvidence {
+                reason: format!(
+                    "réobservation issue d'un autre run : attendu `{expected_run}`, reçu `{}`",
+                    observation.run_id
+                ),
+            });
+        }
+        if last.run_id != observation.run_id
+            || last.step_activation_id != observation.step_activation_id
+        {
+            return Err(AutomationError::StaleEvidence {
+                reason: format!(
+                    "réobservation étrangère au bloc en attente : attendu `{}`/`{}`, reçu `{}`/`{}`",
+                    last.run_id,
+                    last.step_activation_id,
+                    observation.run_id,
+                    observation.step_activation_id
+                ),
+            });
+        }
+        if last.observed_revision > observation.observed_revision {
             return Err(AutomationError::StaleEvidence {
                 reason: "réobservation antérieure au dernier constat du bloc".to_owned(),
             });
@@ -1297,6 +1489,7 @@ impl SupervisionSession {
             fence: self.fence,
             state: &self.state,
             last_observation: &self.last_observation,
+            run_id: &self.run_id,
             approved_gates: &approved_gates,
             unresolved_effects: &unresolved_effects,
             any_confirmed_success_in_block: self.any_confirmed_success_in_block,
@@ -1322,6 +1515,7 @@ impl SupervisionSession {
             fence: self.fence,
             state: self.state.clone(),
             last_observation: self.last_observation.clone(),
+            run_id: self.run_id.clone(),
             approved_gates,
             unresolved_effects,
             any_confirmed_success_in_block: self.any_confirmed_success_in_block,
@@ -1372,6 +1566,7 @@ impl SupervisionSession {
             fence: next_fence,
             state: checkpoint.state,
             last_observation: checkpoint.last_observation,
+            run_id: checkpoint.run_id,
             approved_gates: checkpoint.approved_gates.into_iter().collect(),
             unresolved_effects: checkpoint.unresolved_effects.into_iter().collect(),
             any_confirmed_success_in_block: checkpoint.any_confirmed_success_in_block,
@@ -1391,12 +1586,16 @@ impl SupervisionSession {
     fn seal_block(
         &mut self,
         block: &BlockSpec,
+        step_activation_id: String,
+        observed_revision: u64,
         observation_digest: Sha256Digest,
         decision: Option<SupervisorDecision>,
     ) {
         self.completed_blocks.push(CompletedBlockRecord {
             block_id: block.block_id.clone(),
             action_count: block.action_count,
+            step_activation_id,
+            observed_revision,
             observation_digest,
             decision,
             fence: self.fence,
@@ -1501,6 +1700,21 @@ fn validate_checkpoint_for_resume(
             reason: "état Completed incohérent avec next_block_index".to_owned(),
         });
     }
+    if let SupervisionState::WaitingHumanEvidence {
+        resume_state: Some(inner),
+        ..
+    } = &checkpoint.state
+        && !matches!(
+            inner.as_ref(),
+            SupervisionState::Ready
+                | SupervisionState::AwaitingApproval { .. }
+                | SupervisionState::AwaitingSupervisorDecision { .. }
+        )
+    {
+        return Err(AutomationError::ContractViolation {
+            reason: "état resume_state invalide dans WaitingHumanEvidence".to_owned(),
+        });
+    }
     Ok(next_fence)
 }
 
@@ -1580,6 +1794,14 @@ pub fn authorize_repair_job(spec: &RepairJobSpec) -> Result<RepairDraftPlan, Aut
             message: "repair_draft_id et incident_ref obligatoires".to_owned(),
         });
     }
+    let next_version = || {
+        spec.source_version
+            .checked_add(1)
+            .ok_or_else(|| AutomationError::InputInvalid {
+                message: "source_version au plafond u64::MAX : aucune version cible valide"
+                    .to_owned(),
+            })
+    };
     match &spec.mandate {
         RepairMandate::None => Err(AutomationError::PermissionDenied {
             reason: "un incident ou une dérive n'accorde pas de mandat de réparation".to_owned(),
@@ -1590,10 +1812,11 @@ pub fn authorize_repair_job(spec: &RepairJobSpec) -> Result<RepairDraftPlan, Aut
                     reason: "acteur humain requis pour le mandat de réparation".to_owned(),
                 });
             }
+            let target_draft_version = next_version()?;
             Ok(RepairDraftPlan {
                 repair_draft_id: spec.repair_draft_id.clone(),
                 source_version: spec.source_version,
-                target_draft_version: spec.source_version.saturating_add(1),
+                target_draft_version,
                 source_digest: spec.source_digest,
                 incident_ref: spec.incident_ref.clone(),
                 allocated_cost_microusd: spec.new_cost_microusd,
@@ -1610,10 +1833,11 @@ pub fn authorize_repair_job(spec: &RepairJobSpec) -> Result<RepairDraftPlan, Aut
                     ),
                 });
             }
+            let target_draft_version = next_version()?;
             Ok(RepairDraftPlan {
                 repair_draft_id: spec.repair_draft_id.clone(),
                 source_version: spec.source_version,
-                target_draft_version: spec.source_version.saturating_add(1),
+                target_draft_version,
                 source_digest: spec.source_digest,
                 incident_ref: spec.incident_ref.clone(),
                 allocated_cost_microusd: spec.new_cost_microusd,

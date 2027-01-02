@@ -149,6 +149,8 @@ import {
   decodeRecordList,
   extractErrorDetails,
   formatEnumLabel,
+  isOutcomeUnknownError,
+  isSuccessReceiptState,
   readOptionalString,
   useProjectDirectory,
 } from "./spaces/shared";
@@ -219,10 +221,15 @@ const DAEMON_STATUS_REQUEST: GuiQueryInput = { project_id: null, payload: {} };
 const DAEMON_HEALTH_POLL_MS = 3000;
 const RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 10_000] as const;
 
-type WorkflowRouteView = "runs" | "drafts" | "timeline";
+type WorkflowRouteView = "runs" | "drafts" | "automations" | "timeline";
 
 function routeSubViewToWorkflowView(subView: string | null): WorkflowRouteView | undefined {
-  if (subView === "runs" || subView === "drafts" || subView === "timeline") {
+  if (
+    subView === "runs" ||
+    subView === "drafts" ||
+    subView === "automations" ||
+    subView === "timeline"
+  ) {
     return subView;
   }
   return undefined;
@@ -914,7 +921,7 @@ export function App({
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectBackoffIndexRef = useRef(0);
   const pollNowRef = useRef<() => void>(() => {});
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState<boolean>(() => shouldAutoStartTour("unleash"));
   const paletteCloseReasonRef = useRef<"cancel" | "navigate">("cancel");
@@ -1164,7 +1171,7 @@ export function App({
 
   useEffect(() => {
     document.title = formatUnleashPageTitle(isWebAuthBlocked ? null : activeSpace);
-  }, [activeSpace, isWebAuthBlocked]);
+  }, [activeSpace, isWebAuthBlocked, locale]);
 
   useEffect(() => {
     // R2-V1-AUI-0958 : lire event.detail en priorité avant tout repli localStorage
@@ -2650,23 +2657,57 @@ export function App({
     }
   }, [hectorHandoff, selectSpace]);
 
+  const pendingInlineCreateRef = useRef<{
+    readonly name: string;
+    readonly projectId: string;
+    readonly commandId: string;
+  } | null>(null);
+  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreRetryFocusRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!isWebAuthPending && isWebAuthUnreachable && restoreRetryFocusRef.current) {
+      restoreRetryFocusRef.current = false;
+      retryBtnRef.current?.focus();
+    }
+  }, [isWebAuthPending, isWebAuthUnreachable]);
+
   const handleCreateProjectInline = useCallback(
     async (projectName: string) => {
       const trimmed = projectName.trim();
       if (!trimmed) return;
-      const newProjectId = newUuid();
-      await transport.submitCommand("CreateProject", {
-        command_id: newUuid(),
-        project_id: newProjectId,
-        aggregate_id: newProjectId,
-        expected_revision: 0,
-        payload: {
-          project_id: newProjectId,
-          name: trimmed,
-          description: "",
-        },
-      });
-      handleTopBarSelect(newProjectId, null);
+      const existing = pendingInlineCreateRef.current;
+      const intent =
+        existing && existing.name === trimmed
+          ? existing
+          : { name: trimmed, projectId: newUuid(), commandId: newUuid() };
+      pendingInlineCreateRef.current = intent;
+      let receipt;
+      try {
+        receipt = await transport.submitCommand("CreateProject", {
+          command_id: intent.commandId,
+          project_id: intent.projectId,
+          aggregate_id: intent.projectId,
+          expected_revision: 0,
+          payload: {
+            name: trimmed,
+          },
+        });
+      } catch (error) {
+        const details = extractErrorDetails(error);
+        if (!isOutcomeUnknownError(details) && details.code !== "OutcomeUnknown") {
+          pendingInlineCreateRef.current = null;
+        }
+        throw error;
+      }
+      if (receipt.command_id !== intent.commandId || receipt.aggregate_id !== intent.projectId) {
+        throw new Error(t("ui.spaces.shared.recu_incoherent_avec_la_cible"));
+      }
+      pendingInlineCreateRef.current = null;
+      if (!isSuccessReceiptState(receipt.state)) {
+        throw new Error(formatEnumLabel(receipt.state));
+      }
+      handleTopBarSelect(intent.projectId, null);
       setConnectedAttempt((n) => n + 1);
       refreshConnectedHome();
       setLiveStatus(t("m321.topbar.inlineProjectCreated", { name: trimmed }));
@@ -2792,9 +2833,13 @@ export function App({
                   </div>
                   <div className="ovpt-auth-gate__actions">
                     <button
+                      ref={retryBtnRef}
                       type="button"
                       className="ovpt-auth-gate__cta"
-                      onClick={refreshConnectedHome}
+                      onClick={() => {
+                        restoreRetryFocusRef.current = true;
+                        refreshConnectedHome();
+                      }}
                       data-testid="app-btn-retry"
                     >
                       {t("auth.probe.retry")}

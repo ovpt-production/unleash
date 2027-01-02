@@ -687,6 +687,10 @@ impl LogSpool {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Pagination disque + tail volatile + frontière UTF-8 (110 lignes <= 120 G6) autonome pour le probe M338-UNL-B013."
+)]
 fn read_log_page(
     spool_dir: &Path,
     index: &SpoolIndex,
@@ -705,16 +709,17 @@ fn read_log_page(
     let mut remaining = max_bytes;
     let mut segments_out = Vec::new();
     let effective_start = after_offset.max(index.oldest_available_offset);
+    let u64_from = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
 
-    for seg in &index.segments {
+    for seg in index
+        .segments
+        .iter()
+        .filter(|s| s.end_offset > effective_start)
+    {
         if remaining == 0 {
             break;
         }
-        if seg.end_offset <= effective_start {
-            continue;
-        }
-        let seg_path = spool_dir.join(&seg.filename);
-        let raw_bytes = fs::read(&seg_path)?;
+        let raw_bytes = fs::read(spool_dir.join(&seg.filename))?;
         let skip =
             usize::try_from(effective_start.saturating_sub(seg.start_offset)).unwrap_or(usize::MAX);
         let available = raw_bytes.get(skip..).unwrap_or(&[]);
@@ -723,14 +728,11 @@ fn read_log_page(
             continue;
         }
         let slice = available.get(..take).unwrap_or(&[]);
-        let start_off = seg
-            .start_offset
-            .saturating_add(u64::try_from(skip).unwrap_or(u64::MAX));
-        let end_off = start_off.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
+        let start_off = seg.start_offset.saturating_add(u64_from(skip));
         segments_out.push(LogReadSegment {
             segment_seq: Some(seg.segment_seq),
             start_offset: start_off,
-            end_offset: end_off,
+            end_offset: start_off.saturating_add(u64_from(slice.len())),
             sha256: Some(seg.sha256),
             is_volatile: false,
             bytes: slice.to_vec(),
@@ -739,25 +741,56 @@ fn read_log_page(
     }
 
     let durable_head = index.durable_watermark_offset;
-    let volatile_len_u64 = u64::try_from(volatile_tail.len()).unwrap_or(u64::MAX);
-    let volatile_head = durable_head.saturating_add(volatile_len_u64);
-
+    let volatile_head = durable_head.saturating_add(u64_from(volatile_tail.len()));
     if remaining > 0 && !volatile_tail.is_empty() && effective_start < volatile_head {
         let skip = usize::try_from(effective_start.saturating_sub(durable_head)).unwrap_or(0);
         let available = volatile_tail.get(skip..).unwrap_or(&[]);
         let take = available.len().min(remaining);
         if take > 0 {
             let slice = available.get(..take).unwrap_or(&[]);
-            let start_off = durable_head.saturating_add(u64::try_from(skip).unwrap_or(0));
-            let end_off = start_off.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
+            let start_off = durable_head.saturating_add(u64_from(skip));
             segments_out.push(LogReadSegment {
                 segment_seq: None,
                 start_offset: start_off,
-                end_offset: end_off,
+                end_offset: start_off.saturating_add(u64_from(slice.len())),
                 sha256: None,
                 is_volatile: true,
                 bytes: slice.to_vec(),
             });
+            remaining = remaining.saturating_sub(take);
+        }
+    }
+
+    let total_read: usize = segments_out.iter().map(|s| s.bytes.len()).sum();
+    let page_end = segments_out
+        .last()
+        .map_or(effective_start, |s| s.end_offset);
+    if remaining == 0 && page_end < volatile_head && total_read > 1 {
+        let mut tail: Vec<u8> = segments_out
+            .iter()
+            .rev()
+            .flat_map(|s| s.bytes.iter().rev().copied())
+            .take(4)
+            .collect();
+        tail.reverse();
+        let trim_len = (1..=3.min(tail.len()))
+            .find(|&b| {
+                tail.get(tail.len().saturating_sub(b)..)
+                    .and_then(|s| std::str::from_utf8(s).err())
+                    .is_some_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+            })
+            .unwrap_or(0);
+        let mut to_trim = usize::from(trim_len < total_read) * trim_len;
+        while let Some(last) = (to_trim > 0).then(|| segments_out.last_mut()).flatten() {
+            if last.bytes.len() <= to_trim {
+                to_trim = to_trim.saturating_sub(last.bytes.len());
+                segments_out.pop();
+            } else {
+                last.bytes
+                    .truncate(last.bytes.len().saturating_sub(to_trim));
+                last.end_offset = last.end_offset.saturating_sub(u64_from(to_trim));
+                break;
+            }
         }
     }
 

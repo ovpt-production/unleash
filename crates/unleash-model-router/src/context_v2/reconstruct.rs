@@ -129,6 +129,11 @@ pub fn reconstruct_explicit_context(
             reason: format!("history item count exceeds {MAX_MANIFEST_SEGMENTS}"),
         });
     }
+    if input.trigger_refs.len() > MAX_MANIFEST_SEGMENTS {
+        return Err(ContextV2Error::InvalidManifest {
+            reason: format!("trigger_refs count exceeds {MAX_MANIFEST_SEGMENTS}"),
+        });
+    }
 
     let mut ordered: Vec<(usize, &DurableHistoryItem)> =
         input.history_items.iter().enumerate().collect();

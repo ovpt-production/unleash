@@ -83,11 +83,19 @@
   }
 
   function readCookie() {
-    if (typeof document === "undefined" || typeof document.cookie !== "string") {
+    if (typeof document === "undefined") {
       return null;
     }
-    var match = /(?:^|;\s*)ovpt_theme=(light|dark|system)(?:;|$)/.exec(document.cookie);
-    return match ? match[1] : null;
+    try {
+      var raw = document.cookie;
+      if (typeof raw !== "string") {
+        return null;
+      }
+      var match = /(?:^|;\s*)ovpt_theme=(light|dark|system)(?:;|$)/.exec(raw);
+      return match ? match[1] : null;
+    } catch (_err) {
+      return null;
+    }
   }
 
   function writeCookie(preference) {
@@ -210,9 +218,10 @@
 
   function notifySubscribers() {
     var snapshot = { theme: currentTheme, preference: currentPreference };
-    for (var i = 0; i < listeners.length; i += 1) {
+    var activeListeners = listeners.slice();
+    for (var i = 0; i < activeListeners.length; i += 1) {
       try {
-        listeners[i](snapshot);
+        activeListeners[i](snapshot);
       } catch (_err) {
         // Isolate subscriber exceptions.
       }

@@ -827,10 +827,11 @@ async fn t_f012_r03_probe_normalizes_disjoint_cache_usage_per_provider() -> Test
     let tls = TlsFixture::new()?;
     let roots = ProbeTlsRoots::pinned(std::slice::from_ref(&tls.ca_der))?;
 
-    // OpenAI Responses : total 1000 dont 600 cachés -> normalisé à input=400, cached=600.
+    // OpenAI Responses : total 1010 dont 1000 input (600 cachés) et 10 output -> normalisé à input=400, cached=600.
     let openai_cached = RESPONSES
         .replace("\"input_tokens\":0", "\"input_tokens\":1000")
         .replace("\"output_tokens\":2", "\"output_tokens\":10")
+        .replace("\"total_tokens\":2", "\"total_tokens\":1010")
         .replace("\"cached_tokens\":0", "\"cached_tokens\":600")
         .replace("\"reasoning_tokens\":1", "\"reasoning_tokens\":0");
     let (_, ex_openai) = exchange(

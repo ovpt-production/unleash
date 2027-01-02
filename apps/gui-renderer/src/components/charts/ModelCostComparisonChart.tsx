@@ -25,16 +25,26 @@ type CostRow = {
   readonly tier: "local" | "self_hosted" | "cloud";
 };
 
-const CLOUD_REFERENCE_BARS: readonly CostRow[] = [
-  { model: "Gemini Flash (réf.)", inputUsd: 0.15, outputUsd: 0.6, tier: "cloud" },
-  { model: "GPT-5 Mini (réf.)", inputUsd: 0.25, outputUsd: 1.0, tier: "cloud" },
-  { model: "Claude Haiku (réf.)", inputUsd: 0.8, outputUsd: 4.0, tier: "cloud" },
-];
+function getCloudReferenceBars(): readonly CostRow[] {
+  const refSuffix = t("ui.components.charts.ModelCostComparisonChart.reference_suffix");
+  return [
+    { model: `Gemini Flash (${refSuffix})`, inputUsd: 0.15, outputUsd: 0.6, tier: "cloud" },
+    { model: `GPT-5 Mini (${refSuffix})`, inputUsd: 0.25, outputUsd: 1.0, tier: "cloud" },
+    { model: `Claude Haiku (${refSuffix})`, inputUsd: 0.8, outputUsd: 4.0, tier: "cloud" },
+  ];
+}
 
-const REFERENCE_COMPARISON: readonly CostRow[] = [
-  { model: "Modèle local", inputUsd: 0, outputUsd: 0, tier: "local" },
-  ...CLOUD_REFERENCE_BARS,
-];
+function getReferenceComparison(): readonly CostRow[] {
+  return [
+    {
+      model: t("ui.components.charts.ModelCostComparisonChart.modele_local_fade8f"),
+      inputUsd: 0,
+      outputUsd: 0,
+      tier: "local",
+    },
+    ...getCloudReferenceBars(),
+  ];
+}
 
 function compactModelChartLabel(modelId: string): string {
   const lower = modelId.toLowerCase();
@@ -113,9 +123,9 @@ export function ModelCostComparisonChart({
               tier: enterpriseLocked ? "self_hosted" : "local",
             },
           ]
-        : [...REFERENCE_COMPARISON]
+        : [...getReferenceComparison()]
       : withReferences
-        ? [...profileRows.slice(0, 3), ...CLOUD_REFERENCE_BARS]
+        ? [...profileRows.slice(0, 3), ...getCloudReferenceBars()]
         : profileRows.slice(0, 6);
 
   const needsKey = new Set(rows.map((row) => row.model)).size !== rows.length;
@@ -178,7 +188,8 @@ export function ModelCostComparisonChart({
         >
           {t("ui.components.charts.ModelCostComparisonChart.entree_vs_sortie_540102")}
         </span>
-        {profileRows.length > rows.length - (withReferences ? CLOUD_REFERENCE_BARS.length : 0) ? (
+        {profileRows.length >
+        rows.length - (withReferences ? getCloudReferenceBars().length : 0) ? (
           <span className="ui-chart-caption">
             {withReferences
               ? t(

@@ -82,6 +82,9 @@ pub enum WorktreeContractViolation {
     /// `next_cursor` n'est pas `null` alors que la page est vide.
     #[error("next_cursor doit être null quand la page est vide")]
     UnexpectedCursor,
+    /// `next_cursor` ne respecte pas le format réutilisable en entrée de `ListWorktrees`.
+    #[error("next_cursor mal formé : 1 à 512 caractères alphanumériques, tirets ou tirets bas")]
+    MalformedCursor,
 }
 
 /// Charge utile fermée de la requête `ListWorktrees`.
@@ -503,6 +506,11 @@ impl ListWorktreesResult {
         }
         if self.items.is_empty() && self.next_cursor.is_some() {
             return Err(WorktreeContractViolation::UnexpectedCursor);
+        }
+        if let Some(cursor) = self.next_cursor.as_deref()
+            && !is_well_formed_cursor(cursor)
+        {
+            return Err(WorktreeContractViolation::MalformedCursor);
         }
         Ok(())
     }

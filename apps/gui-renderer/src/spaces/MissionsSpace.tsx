@@ -29,6 +29,9 @@ import {
 import { isOrchestrationCommandLocked, useOrchestrationCommand } from "./useOrchestrationCommand";
 import "./orchestrationSpaces.css";
 import { t, useI18n, createLocalizedMap } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
+import { UiSelect } from "../components/ui/UiSelect";
+import { UiCheckbox } from "../components/ui/UiCheckbox";
 
 const VERDICTS = [
   {
@@ -732,8 +735,7 @@ export function MissionsSpace({
         <div className="space-actions">
           {missionRows.length > 0 || activeOnly ? (
             <label className="space-checkbox">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={activeOnly}
                 onChange={(event) => {
                   const nextActive = event.currentTarget.checked;
@@ -750,8 +752,7 @@ export function MissionsSpace({
           ) : null}
           {canQueryAllProjects ? (
             <label className="space-checkbox">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={allProjectsMode}
                 onChange={(event) => {
                   const nextAll = event.currentTarget.checked;
@@ -959,10 +960,10 @@ export function MissionsSpace({
             <span className="badge" data-testid="missions-badge-item-l932">
               {formatEnumLabel(mission.state)}
             </span>
-            <details className="space-muted">
-              <summary data-testid="missions-disclosure-details-techniques-de-la-mis">
+            <UiDisclosure className="space-muted">
+              <UiDisclosureSummary data-testid="missions-disclosure-details-techniques-de-la-mis">
                 {t("ui.spaces.MissionsSpace.details_techniques_de_la_mis_1046c9")}
-              </summary>
+              </UiDisclosureSummary>
               <dl className="space-kv-list">
                 <div>
                   <dt>{t("auth.username")}</dt>
@@ -977,7 +978,7 @@ export function MissionsSpace({
                   <dd className="mono">{mission.ownerRef}</dd>
                 </div>
               </dl>
-            </details>
+            </UiDisclosure>
           </div>
         ) : null}
       </section>
@@ -1121,7 +1122,7 @@ export function MissionsSpace({
               <div className="space-form-grid">
                 <label className="space-field">
                   <span>{t("ui.components.ui.StructuredDetailModal.decision_288791")}</span>
-                  <select
+                  <UiSelect
                     className="control-input"
                     value={verdict}
                     onChange={(event) => {
@@ -1138,7 +1139,7 @@ export function MissionsSpace({
                         {item.label}
                       </option>
                     ))}
-                  </select>
+                  </UiSelect>
                 </label>
                 <label className="space-field">
                   <span>{t("ui.spaces.MissionsSpace.motif_de_la_decision_87bb23")}</span>
@@ -1154,8 +1155,7 @@ export function MissionsSpace({
                 </label>
               </div>
               <label className="space-checkbox">
-                <input
-                  type="checkbox"
+                <UiCheckbox
                   checked={confirmedRevision}
                   onChange={(event) => {
                     setConfirmed(
@@ -1236,8 +1236,7 @@ export function MissionsSpace({
           <div className="panel-header">
             <h3>Alertes</h3>
             <label className="space-checkbox">
-              <input
-                type="checkbox"
+              <UiCheckbox
                 checked={showResolvedAlerts}
                 onChange={(event) => {
                   setShowResolvedAlerts(event.currentTarget.checked);
@@ -1327,19 +1326,18 @@ export function MissionsSpace({
           ) : null}
         </section>
       ) : (
-        <details className="orchestration-disclosure">
-          <summary data-testid="missions-disclosure-etat-des-alertes-aucun-proje">
+        <UiDisclosure className="orchestration-disclosure">
+          <UiDisclosureSummary data-testid="missions-disclosure-etat-des-alertes-aucun-proje">
             {!projectId
               ? t("ui.spaces.MissionsSpace.etat_des_alertes_aucun_proje_26c38b")
               : alerts.state === "loading"
                 ? t("ui.spaces.MissionsSpace.etat_des_alertes_chargement_97791d")
                 : t("ui.spaces.MissionsSpace.etat_des_alertes_aucune_aler_c9330e")}
-          </summary>
+          </UiDisclosureSummary>
           {projectId ? (
             <div className="space-stack space-mt-1">
               <label className="space-checkbox">
-                <input
-                  type="checkbox"
+                <UiCheckbox
                   checked={showResolvedAlerts}
                   onChange={(event) => {
                     setShowResolvedAlerts(event.currentTarget.checked);
@@ -1364,7 +1362,7 @@ export function MissionsSpace({
               {t("ui.spaces.MissionsSpace.aucun_projet_selectionne_30ecd1")}
             </p>
           )}
-        </details>
+        </UiDisclosure>
       )}
 
       <CommandFeedbackBox

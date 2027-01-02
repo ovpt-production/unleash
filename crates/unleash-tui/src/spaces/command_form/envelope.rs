@@ -56,8 +56,20 @@ pub(super) fn build_command_envelope_parts(
         || payload_git_integration(op, &map, &mut aggregate_id, &mut payload)
         || payload_worktrees_and_deps(op, &map, &mut aggregate_id, &mut payload)
         || payload_agents_and_conv(op, &map, &mut aggregate_id, &mut payload)
-        || payload_workflow_drafts(op, &map, &mut aggregate_id, &mut payload)
-        || payload_workflow_publish_sim(op, &map, &mut aggregate_id, &mut payload)
+        || payload_workflow_drafts(
+            op,
+            &map,
+            &mut aggregate_id,
+            &mut expected_revision,
+            &mut payload,
+        )
+        || payload_workflow_publish_sim(
+            op,
+            &map,
+            &mut aggregate_id,
+            &mut expected_revision,
+            &mut payload,
+        )
         || payload_workflow_runs(op, &map, &mut aggregate_id, &mut payload)
         || payload_workflow_run_steps(op, &map, &mut aggregate_id, &mut payload)
         || payload_automation_drafts(
@@ -687,6 +699,7 @@ fn payload_workflow_drafts(
     op: OperationName,
     map: &BTreeMap<&'static str, String>,
     aggregate_id: &mut Uuid,
+    expected_revision: &mut Revision,
     payload: &mut Map<String, Value>,
 ) -> bool {
     match op {
@@ -704,9 +717,10 @@ fn payload_workflow_drafts(
         }
         OperationName::ValidateWorkflowDraft => {
             let did = str_or(map, "draft_id", &aggregate_id.to_string());
-            if let Ok(u) = did.parse::<Uuid>() {
-                *aggregate_id = u;
+            if aggregate_id.is_nil() || did.parse::<Uuid>().ok() == Some(*aggregate_id) {
+                *aggregate_id = crate::backend::fresh_uuid();
             }
+            *expected_revision = Revision::INITIAL;
             payload.insert(String::from("draft_id"), Value::String(did));
             payload.insert(
                 String::from("draft_revision"),
@@ -719,11 +733,10 @@ fn payload_workflow_drafts(
             if let Ok(u) = did.parse::<Uuid>() {
                 *aggregate_id = u;
             }
+            let rev = u64_or(map, "draft_revision", expected_revision.as_u64().max(1));
+            *expected_revision = Revision::new(rev);
             payload.insert(String::from("draft_id"), Value::String(did));
-            payload.insert(
-                String::from("draft_revision"),
-                Value::from(u64_or(map, "draft_revision", 1)),
-            );
+            payload.insert(String::from("draft_revision"), Value::from(rev));
         }
         OperationName::DraftWorkflowFromIntent => {
             payload.insert(
@@ -743,6 +756,7 @@ fn payload_workflow_publish_sim(
     op: OperationName,
     map: &BTreeMap<&'static str, String>,
     aggregate_id: &mut Uuid,
+    expected_revision: &mut Revision,
     payload: &mut Map<String, Value>,
 ) -> bool {
     match op {
@@ -762,11 +776,10 @@ fn payload_workflow_publish_sim(
             if let Ok(u) = did.parse::<Uuid>() {
                 *aggregate_id = u;
             }
+            let rev = u64_or(map, "draft_revision", expected_revision.as_u64().max(1));
+            *expected_revision = Revision::new(rev);
             payload.insert(String::from("draft_id"), Value::String(did));
-            payload.insert(
-                String::from("draft_revision"),
-                Value::from(u64_or(map, "draft_revision", 1)),
-            );
+            payload.insert(String::from("draft_revision"), Value::from(rev));
             payload.insert(
                 String::from("validation_report_id"),
                 Value::String(str_or(map, "validation_report_id", "")),
@@ -2313,14 +2326,17 @@ fn sync_saved_guided_payload(draft: &mut GuidedSetupDraftState, payload: &Map<St
     if let Some(mp) = payload.get("model_policy").and_then(Value::as_str) {
         draft.model_policy = sanitize_single_line(mp);
     }
-    if let Some(obj) = payload.get("parameters").and_then(Value::as_object) {
-        draft.parameters = Some(obj.clone());
+    if let Some(val) = payload.get("parameters") {
+        draft.parameters = val.as_object().cloned();
     }
-    if let Some(pref) = payload.get("provider_profile_ref").and_then(Value::as_str) {
-        draft.provider_profile_ref = Some(sanitize_single_line(pref));
+    if let Some(val) = payload.get("provider_profile_ref") {
+        draft.provider_profile_ref = val
+            .as_str()
+            .map(sanitize_single_line)
+            .filter(|s| !s.is_empty());
     }
-    if let Some(b) = payload.get("budget_micros").and_then(Value::as_u64) {
-        draft.budget_micros = Some(b);
+    if let Some(val) = payload.get("budget_micros") {
+        draft.budget_micros = val.as_u64();
     }
     if let Some(arr) = payload.get("policy_refs").and_then(Value::as_array) {
         draft.policy_refs = arr
@@ -2359,9 +2375,25 @@ pub(super) fn sync_context_after_completed(
         | OperationName::ApplyGuidedSetup => {
             sync_guided_after_completed(state, op, agg, rev, result_ref, envelope);
         }
-        OperationName::CreateWorkflowDraft | OperationName::SaveWorkflowDraft => {
-            state.spaces.automations.workflow_draft.draft_id = Some(agg.to_string());
-            state.spaces.automations.workflow_draft.draft_revision = rev;
+        OperationName::CreateWorkflowDraft => {
+            if envelope.aggregate_id.is_nil() || agg == envelope.aggregate_id {
+                state.spaces.automations.workflow_draft.draft_id = Some(agg.to_string());
+                state.spaces.automations.workflow_draft.draft_revision = rev;
+            }
+        }
+        OperationName::SaveWorkflowDraft => {
+            let matches_envelope = envelope.aggregate_id.is_nil() || agg == envelope.aggregate_id;
+            let matches_active = state
+                .spaces
+                .automations
+                .workflow_draft
+                .draft_id
+                .as_deref()
+                .is_none_or(|id| id == agg.to_string());
+            if matches_envelope && matches_active {
+                state.spaces.automations.workflow_draft.draft_id = Some(agg.to_string());
+                state.spaces.automations.workflow_draft.draft_revision = rev;
+            }
         }
         OperationName::DeclareWorkIntent => {
             state.spaces.knowledge.active_intent = Some((agg, rev.as_u64().max(1)));

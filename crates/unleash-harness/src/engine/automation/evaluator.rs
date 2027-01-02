@@ -2,6 +2,8 @@
 //! Évaluation dry-run et validation d'un brouillon d'automatisation (`REQ-AUTO-002`,
 //! `REQ-AUTO-003`, `REQ-AUTO-004`, `REQ-AUTO-015`, `REQ-AUTO-016`) avec strictement zéro effet externe.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unleash_domain::{ModelPolicy, Sha256Digest};
@@ -222,6 +224,9 @@ pub struct AutomationEvaluationReport {
     pub model_denied_attempt_count: u64,
     /// Bornes calculées lors de la compilation `v1.2`.
     pub bounds_summary: Option<EvaluationBoundsSummary>,
+    /// Empreintes normalisées des données d'échantillon effectivement évaluées.
+    #[serde(default)]
+    pub sample_input_digests: Vec<Sha256Digest>,
     /// Verdicts détaillés par contrôle.
     pub checks: Vec<EvaluationCheckVerdict>,
     /// Contradictions conservées entre trace/claim et oracle indépendant.
@@ -253,6 +258,7 @@ struct EvaluationDigestBody<'a> {
     model_dispatch_count: u64,
     model_denied_attempt_count: u64,
     bounds_summary: &'a Option<EvaluationBoundsSummary>,
+    sample_input_digests: &'a [Sha256Digest],
     checks: &'a [EvaluationCheckVerdict],
     contradictions: &'a [String],
     #[serde(with = "verdict_status_serde")]
@@ -280,6 +286,7 @@ impl AutomationEvaluationReport {
             model_dispatch_count: self.model_dispatch_count,
             model_denied_attempt_count: self.model_denied_attempt_count,
             bounds_summary: &self.bounds_summary,
+            sample_input_digests: &self.sample_input_digests,
             checks: &self.checks,
             contradictions: &self.contradictions,
             overall_verdict: self.overall_verdict,
@@ -294,6 +301,7 @@ impl AutomationEvaluationReport {
 struct DryRunCounters {
     external_effects_count: u64,
     model_denied_attempt_count: u64,
+    sample_input_digests: Vec<Sha256Digest>,
 }
 
 #[derive(Default)]
@@ -568,6 +576,7 @@ pub fn evaluate_automation_draft(
         model_dispatch_count: 0,
         model_denied_attempt_count: counters.model_denied_attempt_count,
         bounds_summary: &bounds_summary,
+        sample_input_digests: &counters.sample_input_digests,
         checks: &checks,
         contradictions: &contradictions,
         overall_verdict,
@@ -590,6 +599,7 @@ pub fn evaluate_automation_draft(
         model_dispatch_count: 0,
         model_denied_attempt_count: counters.model_denied_attempt_count,
         bounds_summary,
+        sample_input_digests: counters.sample_input_digests,
         checks,
         contradictions,
         overall_verdict,
@@ -633,11 +643,25 @@ fn run_dry_run_sample(
 ) {
     match &request.sample_data {
         EvaluationSampleData::None => {
-            checks.push(check_pass(
-                "dry_run_execution",
-                "Simulation dry-run sur échantillons",
-                "Validation statique complète (aucun échantillon fourni)".to_owned(),
-            ));
+            if request
+                .claim_check
+                .as_ref()
+                .is_some_and(|c| c.expected_all_matched.is_some())
+            {
+                checks.push(check_unknown(
+                    "dry_run_execution",
+                    "Simulation dry-run sur échantillons",
+                    "SAMPLE_DATA_MISSING",
+                    "déclaration expected_all_matched invérifiable sans données d'échantillon"
+                        .to_owned(),
+                ));
+            } else {
+                checks.push(check_pass(
+                    "dry_run_execution",
+                    "Simulation dry-run sur échantillons",
+                    "Validation statique complète (aucun échantillon fourni)".to_owned(),
+                ));
+            }
         }
         EvaluationSampleData::ReconcileCsv {
             left_csv,
@@ -737,6 +761,12 @@ fn run_reconcile_csv_dry_run(
         .saturating_add(gate.denied_attempt_count());
     match result {
         Ok(report) => {
+            counters
+                .sample_input_digests
+                .push(report.left_source_digest);
+            counters
+                .sample_input_digests
+                .push(report.right_source_digest);
             if let Some(expected) = request
                 .claim_check
                 .as_ref()
@@ -761,9 +791,11 @@ fn run_reconcile_csv_dry_run(
                 "dry_run_execution",
                 "Simulation dry-run sur échantillons",
                 format!(
-                    "Rapprochement dry-run terminé ({} concordantes, {} écarts)",
+                    "Rapprochement dry-run terminé ({} concordantes, {} écarts, left={}, right={})",
                     report.summary.matched_count,
-                    report.discrepancies.len()
+                    report.discrepancies.len(),
+                    report.left_source_digest,
+                    report.right_source_digest
                 ),
             ));
         }
@@ -796,6 +828,7 @@ fn run_replay_rows_dry_run(
             return;
         }
     };
+    counters.sample_input_digests.push(rev.normalized_digest);
     let items: Vec<Value> = rev
         .rows
         .iter()
@@ -908,13 +941,15 @@ fn run_supervised_dry_run(
 ) {
     let (blocks, observations, decisions, budget) = sample;
     if let Some(fail_check) =
-        validate_supervised_sample_inputs(params, compiled, blocks, observations, budget)
+        validate_supervised_sample_inputs(params, compiled, blocks, observations, decisions, budget)
     {
         checks.push(fail_check);
         return;
     }
 
-    let sample_data_digest = Sha256Digest::from_bytes(b"dry-run-supervised-sample");
+    let sample_data_digest = canonical_jcs_digest(&(blocks, observations, decisions))
+        .unwrap_or_else(|_| Sha256Digest::from_bytes(b"dry-run-supervised-sample"));
+    counters.sample_input_digests.push(sample_data_digest);
     let mut session = match SupervisionSession::new(
         request.requested_mode,
         request.requested_model_policy,
@@ -949,45 +984,15 @@ fn run_supervised_dry_run(
         }
     };
 
-    let fence = session.fence();
-    let mut dec_idx = 0_usize;
-    for obs in observations {
-        if obs.effect_state == EffectState::Known {
-            counters.external_effects_count = counters
-                .external_effects_count
-                .saturating_add(u64::try_from(obs.action_refs.len().max(1)).unwrap_or(1));
-        }
-        if let Err(err) = session.step_block(fence, obs.clone()) {
-            checks.push(dry_run_fail(err.reason_code(), err.to_string()));
-            return;
-        }
-        if matches!(
-            session.state(),
-            SupervisionState::AwaitingSupervisorDecision { .. }
-        ) {
-            let current_idx = dec_idx;
-            dec_idx += 1;
-            if let Some(fail) = invoke_dry_run_supervisor_decision(
-                &mut session,
-                fence,
-                &mut sup_gate,
-                params,
-                current_idx,
-            ) {
-                checks.push(fail);
-                return;
-            }
-        }
-    }
-
-    if !matches!(session.state(), SupervisionState::Completed { .. }) {
-        checks.push(dry_run_fail(
-            "CONTRACT_REJECTED",
-            format!(
-                "le dry-run supervisé doit atteindre l'état Completed (état observé : {:?})",
-                session.state()
-            ),
-        ));
+    if let Some(fail) = replay_supervised_dry_run_steps(
+        &mut session,
+        &mut sup_gate,
+        params,
+        observations,
+        decisions.len(),
+        counters,
+    ) {
+        checks.push(fail);
         return;
     }
 
@@ -1003,13 +1008,83 @@ fn run_supervised_dry_run(
     ));
 }
 
+fn replay_supervised_dry_run_steps(
+    session: &mut SupervisionSession,
+    sup_gate: &mut ModelDispatchGate<'_, DryRunSupervisorPort<'_>>,
+    params: &GuidedTemplateParams,
+    observations: &[ObservationReport],
+    supplied_decisions: usize,
+    counters: &mut DryRunCounters,
+) -> Option<EvaluationCheckVerdict> {
+    let fence = session.fence();
+    let mut dec_idx = 0_usize;
+    for obs in observations {
+        if obs.effect_state == EffectState::Known {
+            counters.external_effects_count = counters
+                .external_effects_count
+                .saturating_add(u64::try_from(obs.action_refs.len().max(1)).unwrap_or(1));
+        }
+        if let Err(err) = session.step_block(fence, obs.clone()) {
+            return Some(dry_run_fail(err.reason_code(), err.to_string()));
+        }
+        if matches!(
+            session.state(),
+            SupervisionState::AwaitingSupervisorDecision { .. }
+        ) {
+            let current_idx = dec_idx;
+            dec_idx += 1;
+            if let Some(fail) =
+                invoke_dry_run_supervisor_decision(session, fence, sup_gate, params, current_idx)
+            {
+                return Some(fail);
+            }
+        }
+    }
+    if dec_idx != supplied_decisions {
+        return Some(dry_run_fail(
+            "CONTRACT_REJECTED",
+            format!(
+                "{} décision(s) superviseur excédentaire(s) non consommée(s) sur {} fournie(s)",
+                supplied_decisions.saturating_sub(dec_idx),
+                supplied_decisions
+            ),
+        ));
+    }
+    if !matches!(session.state(), SupervisionState::Completed { .. }) {
+        return Some(dry_run_fail(
+            "CONTRACT_REJECTED",
+            format!(
+                "le dry-run supervisé doit atteindre l'état Completed (état observé : {:?})",
+                session.state()
+            ),
+        ));
+    }
+    None
+}
+
 fn validate_supervised_sample_inputs(
     params: &GuidedTemplateParams,
     compiled: &crate::templates::CompiledTemplateWorkflow,
     blocks: &[BlockSpec],
     observations: &[ObservationReport],
+    decisions: &[SupervisorDecision],
     budget: &SupervisionBudget,
 ) -> Option<EvaluationCheckVerdict> {
+    let mut seen_coords: BTreeMap<(&str, u64), &SupervisorDecision> = BTreeMap::new();
+    for decision in decisions {
+        let coords = decision.evidence_coords();
+        if let Some(prev) = seen_coords.insert(coords, decision)
+            && *prev != *decision
+        {
+            return Some(dry_run_fail(
+                "CONTRACT_REJECTED",
+                format!(
+                    "décisions superviseur contradictoires pour le même point de revue `{}`@{}",
+                    coords.0, coords.1
+                ),
+            ));
+        }
+    }
     if observations.is_empty() {
         return Some(dry_run_fail(
             "CONTRACT_REJECTED",
@@ -1090,6 +1165,21 @@ fn check_fail(id: &str, label: &str, reason_code: &str, detail: String) -> Evalu
         check_id: id.to_owned(),
         label: label.to_owned(),
         status: VerdictStatus::Fail,
+        reason_code: Some(reason_code.to_owned()),
+        detail,
+    }
+}
+
+fn check_unknown(
+    id: &str,
+    label: &str,
+    reason_code: &str,
+    detail: String,
+) -> EvaluationCheckVerdict {
+    EvaluationCheckVerdict {
+        check_id: id.to_owned(),
+        label: label.to_owned(),
+        status: VerdictStatus::Unknown,
         reason_code: Some(reason_code.to_owned()),
         detail,
     }

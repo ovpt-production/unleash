@@ -133,26 +133,52 @@ async function scanThread(
 async function readThread(
   request: ThreadRequest,
   isCurrent: () => boolean,
-  previous?: ThreadSnapshot,
+  getPrevious?: () => ThreadSnapshot | undefined,
 ): Promise<ThreadSnapshot | undefined> {
+  const initialPrevious = getPrevious?.();
   // AUI-1054 : lecture directe de la fin du fil (1 requête) pour éviter de balayer toutes les pages.
-  if (!previous || previous.mode === "tail") {
+  if (!initialPrevious || initialPrevious.mode === "tail") {
     try {
       const tailProjection = await fetchConversationPage(request, TAIL_CURSOR);
       if (!isCurrent()) return undefined;
       if (isTailCursor(tailProjection.next)) {
+        const latestPrevious = getPrevious?.() ?? initialPrevious;
         if (
-          previous &&
-          previous.mode === "tail" &&
-          previous.pages.length > 1 &&
-          tailProjection.conversation.revision >= previous.revision
+          latestPrevious &&
+          latestPrevious.mode === "tail" &&
+          latestPrevious.pages.length > 1 &&
+          tailProjection.conversation.revision >= latestPrevious.revision
         ) {
-          const olderPages = previous.pages.slice(0, -1);
+          const olderPages = latestPrevious.pages.slice(0, -1);
+          const previousTail = latestPrevious.pages[latestPrevious.pages.length - 1];
+          const tailMessageIds = new Set(tailProjection.messages.map((message) => message.id));
+          const displacedMessages = previousTail
+            ? previousTail.projection.messages.filter((message) => !tailMessageIds.has(message.id))
+            : [];
+          const carryPages: ThreadPage[] =
+            displacedMessages.length > 0 && previousTail
+              ? [
+                  ...olderPages,
+                  {
+                    cursor: previousTail.cursor,
+                    projection: {
+                      ...previousTail.projection,
+                      messages: displacedMessages,
+                      turns: [],
+                    },
+                  },
+                ]
+              : olderPages;
           const mergedPages: ThreadPage[] = [
-            ...olderPages,
+            ...carryPages,
             { cursor: TAIL_CURSOR, projection: tailProjection },
           ];
-          return combine(mergedPages, tailProjection.conversation, "tail", previous.olderCursor);
+          return combine(
+            mergedPages,
+            tailProjection.conversation,
+            "tail",
+            latestPrevious.olderCursor,
+          );
         }
         return combine(
           [{ cursor: TAIL_CURSOR, projection: tailProjection }],
@@ -173,6 +199,7 @@ async function readThread(
     }
   }
 
+  const previous = getPrevious?.() ?? initialPrevious;
   const activeIndex = previous?.pages.findIndex((page) => page.projection.turns.some(isGenerating));
   if (previous && activeIndex !== undefined && activeIndex > 0) {
     const anchor = previous.pages[activeIndex];
@@ -231,13 +258,30 @@ export function useChatThread(
     async function read(previous?: ThreadSnapshot) {
       if (request === null) return;
       try {
-        const snapshot = await readThread(request, () => current, previous);
+        const snapshot = await readThread(
+          request,
+          () => current,
+          () => snapshotRef.current ?? previous,
+        );
         if (!current || snapshot === undefined) return;
+        const latest = snapshotRef.current;
+        if (latest !== null && snapshot.revision < latest.revision) {
+          if (latest.detail.turns.some(isGenerating)) {
+            timer = window.setTimeout(
+              () => void read(snapshotRef.current ?? latest),
+              POLL_DELAY_MS,
+            );
+          }
+          return;
+        }
         snapshotRef.current = snapshot;
         const data = snapshot.detail;
         setSettled({ request, attempt, result: { state: "ready", data }, snapshot });
         if (data.turns.some(isGenerating)) {
-          timer = window.setTimeout(() => void read(snapshot), POLL_DELAY_MS);
+          timer = window.setTimeout(
+            () => void read(snapshotRef.current ?? snapshot),
+            POLL_DELAY_MS,
+          );
         }
       } catch (error) {
         if (!current) return;
@@ -288,13 +332,20 @@ export function useChatThread(
       if (requestRef.current !== activeRequest || attemptRef.current !== targetAttempt) {
         return false;
       }
-      // Préserver la cohérence de révision : si le fil a changé, re-ancrer proprement la fin.
-      if (olderProjection.conversation.revision !== currentSnapshot.revision) {
+      const latestSnapshot = snapshotRef.current ?? currentSnapshot;
+      // Préserver la cohérence de révision : si le fil a avancé pendant le chargement de l’historique,
+      // ne jamais écraser un instantané plus récent par une révision antérieure.
+      if (
+        latestSnapshot.revision !== currentSnapshot.revision ||
+        olderProjection.conversation.revision !== latestSnapshot.revision
+      ) {
         const refreshed = await readThread(
           activeRequest,
           () => requestRef.current === activeRequest && attemptRef.current === targetAttempt,
+          () => snapshotRef.current ?? latestSnapshot,
         );
-        if (refreshed) {
+        const currentAfterRefresh = snapshotRef.current ?? latestSnapshot;
+        if (refreshed && refreshed.revision >= currentAfterRefresh.revision) {
           snapshotRef.current = refreshed;
           setSettled({
             request: activeRequest,
@@ -307,8 +358,8 @@ export function useChatThread(
         return false;
       }
       const merged = combine(
-        [{ cursor: cursorToLoad, projection: olderProjection }, ...currentSnapshot.pages],
-        currentSnapshot.detail.conversation,
+        [{ cursor: cursorToLoad, projection: olderProjection }, ...latestSnapshot.pages],
+        latestSnapshot.detail.conversation,
         "tail",
         isTailCursor(olderProjection.next) ? olderProjection.next : null,
       );

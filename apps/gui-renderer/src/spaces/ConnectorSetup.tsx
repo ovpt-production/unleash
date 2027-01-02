@@ -9,6 +9,7 @@ import { newUuid } from "../ipc/uuid";
 import { CatalogDetails, CatalogMeta } from "./catalogPresentation";
 import { isValidUuid, type SecretRefRow, type useSpaceCommand } from "./shared";
 import { t, useI18n, createLocalizedMap } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 export const PROVIDER_DISPLAY: Readonly<Record<string, string>> = {
   google_drive: "Google Drive",
@@ -629,10 +630,10 @@ export function ConnectorSetup({
             ) : null}
           </div>
         ) : null}
-        <details className="ovpt-disclosure">
-          <summary data-testid="connector-setup-disclosure-options-d-authentification">
+        <UiDisclosure className="ovpt-disclosure">
+          <UiDisclosureSummary data-testid="connector-setup-disclosure-options-d-authentification">
             {t("ui.spaces.ConnectorSetup.options_d_authentification_b85879")}
-          </summary>
+          </UiDisclosureSummary>
           <div className="ovpt-disclosure__body space-stack">
             {knownScopes.length > 0 ? (
               <SmartField
@@ -704,7 +705,7 @@ export function ConnectorSetup({
               />
             </label>
           </div>
-        </details>
+        </UiDisclosure>
         <div className="space-actions">
           <Button
             className="control-button control-button-primary"

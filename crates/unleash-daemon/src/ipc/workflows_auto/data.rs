@@ -144,7 +144,7 @@ pub(super) async fn cmd_import_automation_data(
         auth,
         ReplayCheckSpec {
             expected_result_ref: Some(&expected_ref),
-            expected_receipt_aggregate_id: None,
+            expected_receipt_aggregate_id: non_nil_uuid(cmd.aggregate_id),
         },
     )
     .await?
@@ -491,7 +491,7 @@ fn persist_imported_automation_data(
         .map(unleash_protocol::canonicalize_to_vec)
         .transpose()
         .map_err(|_| internal_ipc_error("Encodage du schéma CSV impossible", Some(cid)))?;
-    let res = store.import_automation_data_with_schema(
+    let res = store.import_automation_data_with_schema_and_agg(
         ImportAutomationDataRequest {
             command_id: cid,
             request_id: params_in.req_id,
@@ -506,7 +506,7 @@ fn persist_imported_automation_data(
             content,
             row_count,
         },
-        schema,
+        (schema, params_in.cmd_clone.aggregate_id),
     );
     match res {
         Ok(commit) => {
@@ -1587,6 +1587,10 @@ fn push_named_columns(
         }
     }
     Ok(())
+}
+
+const fn non_nil_uuid(id: uuid::Uuid) -> Option<uuid::Uuid> {
+    if id.is_nil() { None } else { Some(id) }
 }
 
 #[cfg(test)]

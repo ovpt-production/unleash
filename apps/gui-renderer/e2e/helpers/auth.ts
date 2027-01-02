@@ -244,9 +244,22 @@ export async function waitForDaemonConnected(page: Page, timeoutMs = 20_000): Pr
   await badge.waitFor({ state: "visible", timeout: timeoutMs });
   await page.waitForFunction(
     () => {
-      const el = document.querySelector('[data-testid="connection-status-badge"]');
-      const text = (el?.textContent ?? "").toLowerCase();
-      return text.includes("connecté") && !text.includes("déconnecté");
+      const el = document.querySelector<HTMLElement>('[data-testid="connection-status-badge"]');
+      if (!el) {
+        return false;
+      }
+      const badgeState = el.dataset.connectionState;
+      if (badgeState !== undefined) {
+        return badgeState === "connected";
+      }
+      const pill = document.querySelector<HTMLElement>('[data-testid="global-health-pill"]');
+      if (pill?.dataset.connectionState !== undefined) {
+        return pill.dataset.connectionState === "connected";
+      }
+      const text = el.textContent.toLowerCase();
+      const frConnected = text.includes("connecté") && !text.includes("déconnecté");
+      const enConnected = /\bconnected\b/.test(text) && !/\bdisconnected\b/.test(text);
+      return frConnected || enConnected;
     },
     undefined,
     { timeout: timeoutMs },

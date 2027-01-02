@@ -118,8 +118,11 @@ export function isSyncedSkillsReadError(catalog: SyncedSkillsCatalog | null | un
 export function isSyncedSkillsTruncated(catalog: SyncedSkillsCatalog | null | undefined): boolean {
   if (!catalog) return false;
   if (catalog.truncated === true) return true;
-  if (typeof catalog.total_count === "number" && catalog.total_count > catalog.skills.length) {
-    return true;
+  if (typeof catalog.total_count === "number") {
+    return catalog.total_count > catalog.skills.length;
+  }
+  if (typeof catalog.truncated === "boolean") {
+    return catalog.truncated;
   }
   if (typeof catalog.limit === "number" && catalog.limit > 0 && catalog.count >= catalog.limit) {
     return true;
@@ -564,8 +567,11 @@ export function parseSyncedSkillsCatalog(value: unknown): SyncedSkillsCatalog {
     readOptionalNonEmptyString(rec.error);
   const truncated =
     rec.truncated === true ||
-    (totalCount !== null && totalCount > skills.length) ||
-    (limit !== null && limit > 0 && count >= limit);
+    (totalCount !== null
+      ? totalCount > skills.length
+      : typeof rec.truncated === "boolean"
+        ? rec.truncated
+        : limit !== null && limit > 0 && count >= limit);
   return {
     skills,
     synced_at: syncedAt,

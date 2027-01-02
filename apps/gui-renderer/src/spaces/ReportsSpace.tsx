@@ -10,6 +10,7 @@ import { SmartField } from "../components/SmartField";
 import {
   buildUnleashToHectorArtifactLink,
   buildUnleashToScribeDeepLink,
+  parseSuiteInboundContext,
   resolveOvptSuiteContext,
 } from "../components/suite/ovptSuiteContext";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -65,6 +66,7 @@ import {
   useUrlSearchParamSync,
 } from "./shared";
 import { t, useI18n } from "../i18n";
+import { UiSelect } from "../components/ui/UiSelect";
 
 const REPORT_WINDOW_SIZE = 100;
 const MAX_AUTOMATION_AUTO_HOPS = 10;
@@ -731,17 +733,26 @@ export function ReportsSpace({
   }, [page, resultPage]);
   const [damPublishBusy, setDamPublishBusy] = useState(false);
   const [damPublishStatus, setDamPublishStatus] = useState<{
+    readonly projectId: string | null;
+    readonly reportId: string;
     readonly text: string;
     readonly scribeUrl: string | null;
   } | null>(null);
   const [hectorSendBusy, setHectorSendBusy] = useState(false);
   const [hectorSendStatus, setHectorSendStatus] = useState<{
+    readonly projectId: string | null;
+    readonly reportId: string;
     readonly text: string;
     readonly hectorUrl: string | null;
   } | null>(null);
   const suiteContext = useMemo(() => resolveOvptSuiteContext({ currentApp: "unleash" }), []);
+  const hectorHandoff = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const inbound = parseSuiteInboundContext(window.location.search, suiteContext);
+    return inbound.from === "hector" && inbound.inspect ? { missionId: inbound.inspect } : null;
+  }, [suiteContext]);
   const hectorBaseUrl = suiteContext.byId.hector ?? null;
-  const scribeBaseUrl = suiteContext.byId.scribe ?? null;
+  const scribeBaseUrl = runtime.scribePublicUrl ?? suiteContext.byId.scribe ?? null;
   const activeLocale = locale;
   const listedReport = selectedReportId
     ? (reports.find((report) => report.reportId === selectedReportId) ?? null)
@@ -790,6 +801,26 @@ export function ReportsSpace({
     resolvedReport && snapshot?.status
       ? { ...resolvedReport, status: snapshot.status }
       : resolvedReport;
+  const selectedReportTargetRef = useRef<{
+    readonly projectId: string | null;
+    readonly reportId: string | null;
+  }>({ projectId: activeProject, reportId: selectedReport?.reportId ?? null });
+  selectedReportTargetRef.current = {
+    projectId: activeProject,
+    reportId: selectedReport?.reportId ?? null,
+  };
+  const visibleDamPublishStatus =
+    damPublishStatus &&
+    damPublishStatus.projectId === activeProject &&
+    damPublishStatus.reportId === selectedReport?.reportId
+      ? damPublishStatus
+      : null;
+  const visibleHectorSendStatus =
+    hectorSendStatus &&
+    hectorSendStatus.projectId === activeProject &&
+    hectorSendStatus.reportId === selectedReport?.reportId
+      ? hectorSendStatus
+      : null;
 
   const automationsReq = useMemo<GuiQueryInput | null>(
     () =>
@@ -1342,7 +1373,7 @@ export function ReportsSpace({
                 <div className="space-actions space-actions-align-end">
                   <label className="space-field">
                     <span>{t("ui.spaces.ReportsSpace.format_d_export_86f0ee")}</span>
-                    <select
+                    <UiSelect
                       className="control-input"
                       value={exportFormat}
                       onChange={(event) => {
@@ -1354,7 +1385,7 @@ export function ReportsSpace({
                         {t("ui.spaces.ReportsSpace.markdown_md_b8306d")}
                       </option>
                       <option value="json">{t("ui.spaces.ReportsSpace.json_json_d49304")}</option>
-                    </select>
+                    </UiSelect>
                   </label>
                   <Button
                     className="control-button"
@@ -1416,57 +1447,108 @@ export function ReportsSpace({
                     className="control-button control-button-primary"
                     data-testid="publish-artifact-dam-btn"
                     isPending={damPublishBusy}
-                    isDisabled={damPublishBusy}
+                    isDisabled={
+                      !actionsEnabled ||
+                      damPublishBusy ||
+                      !snapshot ||
+                      snapshot.id !== selectedReport.reportId
+                    }
                     onPress={() => {
+                      if (
+                        !actionsEnabled ||
+                        damPublishBusy ||
+                        !snapshot ||
+                        snapshot.id !== selectedReport.reportId
+                      ) {
+                        return;
+                      }
+                      const targetProjectId = activeProject;
+                      const targetReportId = selectedReport.reportId;
                       const title = reportTitle(
                         selectedReport.title,
                         selectedReport.scope,
                         selectedReport.reportId,
                         projectName,
                       );
-                      const mdContent =
-                        snapshot && snapshot.id === selectedReport.reportId
-                          ? buildCompleteReportMarkdown(selectedReport, snapshot, projectName)
-                          : `# ${title}\n\nID: ${selectedReport.reportId}`;
+                      const mdContent = buildCompleteReportMarkdown(
+                        selectedReport,
+                        snapshot,
+                        projectName,
+                      );
+                      const damWorkspaceId =
+                        runtime.dataWorkspaceScope?.slug.trim() || activeProject || "default";
                       setDamPublishBusy(true);
                       setDamPublishStatus(null);
-                      void publishArtifactToDam({
-                        title,
-                        format: "md",
-                        content_markdown: mdContent,
-                        dam_workspace_id: activeProject ?? "default",
-                        open_in_scribe: true,
-                      })
-                        .then((res) => {
+                      void (async () => {
+                        try {
+                          const res = await publishArtifactToDam({
+                            title,
+                            format: "md",
+                            content_markdown: mdContent,
+                            dam_workspace_id: damWorkspaceId,
+                            open_in_scribe: true,
+                          });
+                          if (
+                            typeof selectedReportTargetRef !== "undefined" &&
+                            (selectedReportTargetRef.current.projectId !== targetProjectId ||
+                              selectedReportTargetRef.current.reportId !== targetReportId)
+                          ) {
+                            return;
+                          }
                           const scribeUrl = buildUnleashToScribeDeepLink(scribeBaseUrl, {
+                            ...(res.asset_id ? { docId: res.asset_id } : {}),
                             action: "publish",
                             query: res.title,
                             workspace: res.dam_workspace_id,
                             lang: activeLocale,
                           });
                           setDamPublishStatus({
+                            projectId: targetProjectId,
+                            reportId: targetReportId,
                             text:
                               res.status === "published" && res.asset_id
                                 ? t("m321.dam.publishedOk", { id: res.asset_id })
                                 : t("m321.dam.publishedFallback"),
                             scribeUrl,
                           });
-                        })
-                        .catch(() => {
+                        } catch (err) {
+                          if (
+                            typeof selectedReportTargetRef !== "undefined" &&
+                            (selectedReportTargetRef.current.projectId !== targetProjectId ||
+                              selectedReportTargetRef.current.reportId !== targetReportId)
+                          ) {
+                            return;
+                          }
+                          const statusDescriptor =
+                            typeof err === "object" && err !== null
+                              ? Object.getOwnPropertyDescriptor(err, "status")
+                              : undefined;
+                          const isConflict = statusDescriptor?.value === 409;
+                          if (isConflict) {
+                            setDamPublishStatus({
+                              projectId: targetProjectId,
+                              reportId: targetReportId,
+                              text: t("m321.dam.conflictError"),
+                              scribeUrl: null,
+                            });
+                            return;
+                          }
                           const scribeUrl = buildUnleashToScribeDeepLink(scribeBaseUrl, {
                             action: "publish",
                             query: title,
-                            workspace: activeProject,
+                            workspace: damWorkspaceId,
                             lang: activeLocale,
                           });
                           setDamPublishStatus({
+                            projectId: targetProjectId,
+                            reportId: targetReportId,
                             text: t("m321.dam.publishedFallback"),
                             scribeUrl,
                           });
-                        })
-                        .finally(() => {
+                        } finally {
                           setDamPublishBusy(false);
-                        });
+                        }
+                      })();
                     }}
                   >
                     {damPublishBusy ? t("m321.dam.publishing") : t("m321.dam.publishAndScribe")}
@@ -1475,53 +1557,107 @@ export function ReportsSpace({
                     className="control-button"
                     data-testid="report-send-to-hector"
                     isPending={hectorSendBusy}
-                    isDisabled={hectorSendBusy}
+                    isDisabled={
+                      !actionsEnabled ||
+                      hectorSendBusy ||
+                      !snapshot ||
+                      snapshot.id !== selectedReport.reportId ||
+                      !(hectorHandoff?.missionId ?? selectedReport.missionId ?? snapshot.missionId)
+                    }
                     onPress={() => {
+                      const targetMissionId =
+                        hectorHandoff?.missionId ??
+                        selectedReport.missionId ??
+                        snapshot?.missionId ??
+                        null;
+                      if (
+                        !actionsEnabled ||
+                        hectorSendBusy ||
+                        !snapshot ||
+                        snapshot.id !== selectedReport.reportId ||
+                        !targetMissionId
+                      ) {
+                        return;
+                      }
+                      const targetProjectId = activeProject;
+                      const targetReportId = selectedReport.reportId;
                       const title = reportTitle(
                         selectedReport.title,
                         selectedReport.scope,
                         selectedReport.reportId,
                         projectName,
                       );
-                      const mdContent =
-                        snapshot && snapshot.id === selectedReport.reportId
-                          ? buildCompleteReportMarkdown(selectedReport, snapshot, projectName)
-                          : `# ${title}\n\nID: ${selectedReport.reportId}`;
+                      const mdContent = buildCompleteReportMarkdown(
+                        selectedReport,
+                        snapshot,
+                        projectName,
+                      );
+                      const workspaceSlug =
+                        runtime.dataWorkspaceScope?.slug.trim() || activeProject || "default";
                       setHectorSendBusy(true);
                       setHectorSendStatus(null);
                       const missionLink = buildUnleashToHectorArtifactLink(suiteContext, {
-                        missionId: selectedReport.reportId,
+                        missionId: targetMissionId,
                         title,
-                        workspace: activeProject,
+                        workspace: workspaceSlug,
                         lang: activeLocale,
                       });
-                      void sendArtifactToHector({
-                        mission_id: selectedReport.reportId,
-                        title,
-                        content_markdown: mdContent,
-                        artifact_kind: "report",
-                        workspace: activeProject ?? "default",
-                      })
-                        .then((res) => {
+                      void (async () => {
+                        try {
+                          const res = await sendArtifactToHector({
+                            mission_id: targetMissionId,
+                            title,
+                            content_markdown: mdContent,
+                            artifact_kind: "report",
+                            workspace: workspaceSlug,
+                          });
+                          if (
+                            typeof selectedReportTargetRef !== "undefined" &&
+                            (selectedReportTargetRef.current.projectId !== targetProjectId ||
+                              selectedReportTargetRef.current.reportId !== targetReportId)
+                          ) {
+                            return;
+                          }
+                          const verifiedArtifactId =
+                            typeof res.artifact_id === "string" && res.artifact_id.trim().length > 0
+                              ? res.artifact_id.trim()
+                              : null;
                           setHectorSendStatus({
+                            projectId: targetProjectId,
+                            reportId: targetReportId,
                             text:
                               res.status === "ingested"
-                                ? t("m321.hector.ingestedOk", {
-                                    id: res.artifact_id ?? res.mission_id,
-                                  })
+                                ? verifiedArtifactId
+                                  ? t("m321.hector.ingestedOk", { id: verifiedArtifactId })
+                                  : t("m321.hector.ingestedUnverified")
                                 : t("m321.hector.ingestedFallback"),
                             hectorUrl: missionLink ?? hectorBaseUrl,
                           });
-                        })
-                        .catch(() => {
+                        } catch (err) {
+                          if (
+                            typeof selectedReportTargetRef !== "undefined" &&
+                            (selectedReportTargetRef.current.projectId !== targetProjectId ||
+                              selectedReportTargetRef.current.reportId !== targetReportId)
+                          ) {
+                            return;
+                          }
+                          const statusDescriptor =
+                            typeof err === "object" && err !== null
+                              ? Object.getOwnPropertyDescriptor(err, "status")
+                              : undefined;
+                          const isConflict = statusDescriptor?.value === 409;
                           setHectorSendStatus({
-                            text: t("m321.hector.ingestedFallback"),
-                            hectorUrl: missionLink ?? hectorBaseUrl,
+                            projectId: targetProjectId,
+                            reportId: targetReportId,
+                            text: isConflict
+                              ? t("m321.hector.conflictError")
+                              : t("m321.hector.ingestedFallback"),
+                            hectorUrl: isConflict ? null : (missionLink ?? hectorBaseUrl),
                           });
-                        })
-                        .finally(() => {
+                        } finally {
                           setHectorSendBusy(false);
-                        });
+                        }
+                      })();
                     }}
                   >
                     {hectorSendBusy
@@ -1569,16 +1705,16 @@ export function ReportsSpace({
                     {t("m321.reports.inspectInTimeline")}
                   </Button>
                 </div>
-                {damPublishStatus ? (
+                {visibleDamPublishStatus ? (
                   <div
                     className="space-receipt-card space-actions space-mt-2"
                     role="status"
                     data-testid="report-dam-publish-status"
                   >
-                    <span>{damPublishStatus.text}</span>
-                    {damPublishStatus.scribeUrl ? (
+                    <span>{visibleDamPublishStatus.text}</span>
+                    {visibleDamPublishStatus.scribeUrl ? (
                       <a
-                        href={damPublishStatus.scribeUrl}
+                        href={visibleDamPublishStatus.scribeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="control-button control-button-primary"
@@ -1594,16 +1730,16 @@ export function ReportsSpace({
                     {exportDisabledMessage}
                   </p>
                 ) : null}
-                {hectorSendStatus ? (
+                {visibleHectorSendStatus ? (
                   <div
                     className="space-receipt-card space-actions space-mt-2"
                     role="status"
                     data-testid="report-hector-ingest-status"
                   >
-                    <span>{hectorSendStatus.text}</span>
-                    {hectorSendStatus.hectorUrl ? (
+                    <span>{visibleHectorSendStatus.text}</span>
+                    {visibleHectorSendStatus.hectorUrl ? (
                       <a
-                        href={hectorSendStatus.hectorUrl}
+                        href={visibleHectorSendStatus.hectorUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="control-button control-button-primary"

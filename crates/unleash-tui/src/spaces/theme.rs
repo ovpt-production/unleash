@@ -281,11 +281,13 @@ impl TrackedMutation {
         )
     }
 
-    /// Applique une mise à jour backend si elle correspond à `command_id`.
+    /// Applique une mise à jour backend si elle correspond à `command_id` et à l'agrégat ciblé.
     pub fn apply_backend_update(&mut self, update: &BackendUpdate) -> bool {
         match update {
             BackendUpdate::Receipt { receipt }
-                if receipt.command_id == self.envelope.command_id =>
+                if receipt.command_id == self.envelope.command_id
+                    && (self.envelope.aggregate_id.is_nil()
+                        || receipt.aggregate_id == self.envelope.aggregate_id) =>
             {
                 self.outcome = CommandOutcome::Receipted(receipt.clone());
                 true

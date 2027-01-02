@@ -55,7 +55,7 @@ APPLE_CALVER_VERSION_RE = re.compile(
     r"(?P<yy>[0-9]{2})\.(?P<mm>0[1-9]|1[0-2])\.(?P<dd>0[1-9]|[12][0-9]|3[01])\.(?P<fix>0|[1-9][0-9]*)(?:-(?P<pre>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?"
 )
 APPLE_PRERELEASE_STAGE_RE = re.compile(
-    r"^(?P<stage>dev|alpha|a|beta|b|rc)(?:[.\-_]?(?P<num>[0-9]+))?$"
+    r"^(?P<stage>dev|alpha|beta|rc)(?:\.(?P<num>0|[1-9][0-9]*))?$"
 )
 APPLE_CORE_VERSION_RE = re.compile(
     r"(?P<major>[0-9]+)\.(?P<minor>[0-9]+)(?:\.(?P<patch>[0-9]+))?(?:-(?P<pre>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?"
@@ -191,25 +191,23 @@ def debian_version(tag: str) -> str:
 
 
 def _prerelease_build_offset(prerelease: str) -> int:
-    """Map a prerelease label to a strictly monotonic, collision-free offset (< 99_000).
+    """Map a canonical prerelease label to a strictly monotonic, collision-free offset (< 99_000).
 
-    Fail-closed on unknown stages, multi-dot compound suffixes (e.g. `rc.1.2`), or counters > 9998
+    Fail-closed on unknown stages, non-canonical spellings (e.g. leading zeros like `alpha.02`,
+    aliases, uppercase), multi-dot compound suffixes (e.g. `rc.1.2`), or counters > 9998
     so two distinct tags can never collide or invert ordering (`FIAB-049`).
     """
-    lower = prerelease.lower()
     stage_ranks = {
-        "dev": 5_000,
-        "alpha": 10_000,
-        "a": 10_000,
-        "beta": 20_000,
-        "b": 20_000,
-        "rc": 30_000,
+        "dev": 10_000,
+        "alpha": 20_000,
+        "beta": 30_000,
+        "rc": 40_000,
     }
-    match = APPLE_PRERELEASE_STAGE_RE.fullmatch(lower)
+    match = APPLE_PRERELEASE_STAGE_RE.fullmatch(prerelease)
     if match is None:
         raise ValueError(
             f"unsupported or ambiguous prerelease label for monotonic Apple versioning: {prerelease!r} "
-            "(expected dev|alpha|beta|rc with optional single counter 0..9998)"
+            "(expected canonical dev|alpha|beta|rc with optional '.N' counter 0..9998)"
         )
     base = stage_ranks[match["stage"]]
     num_raw = match["num"]
@@ -220,8 +218,9 @@ def _prerelease_build_offset(prerelease: str) -> int:
         raise ValueError(
             f"prerelease counter exceeds monotonic bound (<=9998): {prerelease!r}"
         )
-    # Bare stage (`rc`) -> base + 0; numbered (`rc.0`, `rc.1`, ...) -> base + 1 + counter
-    # guarantees `rc < rc.0 < rc.1 < ... < rc.9998 < stable (99_000)` with zero clamping or overlap.
+    # Disjoint 10,000-slot bands per stage:
+    # bare stage (`dev`) -> base + 0; numbered (`dev.0`..`dev.9998`) -> base + 1..base + 9_999
+    # guarantees `dev.9998 (19_999) < alpha (20_000) < ... < rc.9998 (49_999) < stable (99_000)`.
     return base + 1 + counter
 
 

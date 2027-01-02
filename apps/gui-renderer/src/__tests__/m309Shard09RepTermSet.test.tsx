@@ -1015,8 +1015,20 @@ describe("M309 Shard-09 — TerminalsSpace (AUI-0931..0939, AUI-3087..3089, AUI-
         }),
         ReadEvidence: ({ payload }) =>
           payload.evidence_id === EVIDENCE_OK
-            ? reply({ evidence: { evidence_id: EVIDENCE_OK, availability: "available" } })
-            : reply({ evidence: { evidence_id: EVIDENCE_PURGED, availability: "purged" } }),
+            ? reply({
+                evidence: {
+                  evidence_id: EVIDENCE_OK,
+                  action_id: ACTION_A,
+                  availability: "available",
+                },
+              })
+            : reply({
+                evidence: {
+                  evidence_id: EVIDENCE_PURGED,
+                  action_id: ACTION_A,
+                  availability: "purged",
+                },
+              }),
       },
       commands: {
         ReconcileAction: (req) => receipt(req),

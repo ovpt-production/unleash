@@ -382,10 +382,9 @@ pub fn transition_action(
             match outcome {
                 ReconcileOutcome::ConfirmedSuccess => Ok(ActionState::ObservedSuccess),
                 ReconcileOutcome::ConfirmedFailureNoEffect => Ok(ActionState::Cancelled),
-                ReconcileOutcome::StillRunning => Ok(ActionState::CancelRequested),
-                ReconcileOutcome::Conflict | ReconcileOutcome::Unknown => {
-                    Ok(ActionState::OutcomeUnknown)
-                }
+                ReconcileOutcome::StillRunning
+                | ReconcileOutcome::Conflict
+                | ReconcileOutcome::Unknown => Ok(ActionState::CancelRequested),
             }
         }
 

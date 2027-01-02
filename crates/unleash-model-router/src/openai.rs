@@ -30,6 +30,19 @@ pub struct OpenAiUsage {
     pub reasoning: Option<u64>,
 }
 
+impl OpenAiUsage {
+    /// Verifies arithmetic consistency of provider-reported counters:
+    /// `input + output == total` (without overflow), `cache <= input`, and `reasoning <= output`.
+    #[must_use]
+    pub fn is_coherent(&self) -> bool {
+        self.input.checked_add(self.output) == Some(self.total)
+            && self.cache.is_none_or(|cached| cached <= self.input)
+            && self
+                .reasoning
+                .is_none_or(|reasoning| reasoning <= self.output)
+    }
+}
+
 /// A completed Responses result, distinct from provider availability errors.
 #[derive(Debug, PartialEq)]
 pub enum OpenAiOutcome {
@@ -39,6 +52,11 @@ pub enum OpenAiOutcome {
         text: String,
         /// Validated tool proposals.
         tools: Vec<ToolProposal>,
+        /// Provider-reported counters when present.
+        usage: Option<OpenAiUsage>,
+    },
+    /// Completed transport stream carrying neither non-blank text nor tool proposals.
+    Empty {
         /// Provider-reported counters when present.
         usage: Option<OpenAiUsage>,
     },
@@ -450,6 +468,12 @@ struct State {
     done: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UsagePolicy {
+    Strict,
+    Diagnostic { incoherent: bool },
+}
+
 /// Decoder and stateful assembler for the supported Responses event subset.
 #[derive(Debug)]
 pub struct OpenAiStream {
@@ -463,6 +487,7 @@ pub struct OpenAiStream {
     terminal: bool,
     pending: Option<OpenAiOutcome>,
     failed: bool,
+    usage_policy: UsagePolicy,
 }
 
 impl OpenAiStream {
@@ -482,7 +507,47 @@ impl OpenAiStream {
             terminal: false,
             pending: None,
             failed: false,
+            usage_policy: UsagePolicy::Strict,
         })
+    }
+
+    /// Build a stream decoder for callers that surface an explicit `usage_incoherent` flag
+    /// instead of failing closed when provider counters are arithmetically inconsistent.
+    ///
+    /// # Errors
+    /// Invalid or excessive schemas fail before any stream is consumed.
+    pub(crate) fn new_with_usage_diagnostics(
+        contracts: BTreeMap<String, Value>,
+    ) -> Result<Self, StreamError> {
+        let mut stream = Self::new(contracts)?;
+        stream.usage_policy = UsagePolicy::Diagnostic { incoherent: false };
+        Ok(stream)
+    }
+
+    /// Whether arithmetically inconsistent provider usage counters were discarded.
+    #[must_use]
+    pub const fn usage_incoherent(&self) -> bool {
+        matches!(
+            self.usage_policy,
+            UsagePolicy::Diagnostic { incoherent: true }
+        )
+    }
+
+    fn resolve_usage(
+        &mut self,
+        wire: Option<WireUsage>,
+    ) -> Result<Option<OpenAiUsage>, StreamError> {
+        let Some(usage) = wire.map(OpenAiUsage::from) else {
+            return Ok(None);
+        };
+        if usage.is_coherent() {
+            return Ok(Some(usage));
+        }
+        if let UsagePolicy::Diagnostic { incoherent } = &mut self.usage_policy {
+            *incoherent = true;
+            return Ok(None);
+        }
+        Err(StreamError::InvalidEvent)
     }
 
     /// Whether a validated event supplied nonempty assistant text or refusal content.
@@ -598,16 +663,16 @@ impl OpenAiStream {
                     .map(|v| v.reason.as_str())
                 {
                     Some("max_output_tokens") => {
+                        let usage = self.resolve_usage(response.usage)?;
                         self.terminal = true;
-                        return Ok(Some(OpenAiOutcome::Truncated {
-                            usage: response.usage.map(Into::into),
-                        }));
+                        return Ok(Some(OpenAiOutcome::Truncated { usage }));
                     }
                     Some("content_filter") => {
+                        let usage = self.resolve_usage(response.usage)?;
                         self.terminal = true;
                         return Ok(Some(OpenAiOutcome::Refusal {
                             reason: String::from("content_filter"),
-                            usage: response.usage.map(Into::into),
+                            usage,
                         }));
                     }
                     _ => return Err(StreamError::InvalidEvent),
@@ -1018,7 +1083,7 @@ impl OpenAiStream {
                 }
             }
         }
-        let usage = response.usage.map(Into::into);
+        let usage = self.resolve_usage(response.usage)?;
         self.terminal = true;
         if let Some(reason) = refusal {
             return Ok(Some(OpenAiOutcome::Refusal { reason, usage }));
@@ -1026,7 +1091,11 @@ impl OpenAiStream {
         let result = self.tools.accept(r#"{"type":"complete"}"#)?;
         match result {
             Some(ModelOutcome::Success { tools, .. }) => {
-                Ok(Some(OpenAiOutcome::Success { text, tools, usage }))
+                if text.trim().is_empty() && tools.is_empty() {
+                    Ok(Some(OpenAiOutcome::Empty { usage }))
+                } else {
+                    Ok(Some(OpenAiOutcome::Success { text, tools, usage }))
+                }
             }
             Some(ModelOutcome::InvalidSchema) => Ok(Some(OpenAiOutcome::InvalidSchema { usage })),
             _ => Err(StreamError::InvalidEvent),

@@ -699,6 +699,7 @@ export type ReportSummaryProjection = {
   readonly reportId: string;
   readonly title: string;
   readonly scope: string;
+  readonly missionId?: string | null;
   readonly status: string;
   readonly verdict: string | null;
   readonly costSummary: string | null;
@@ -717,6 +718,7 @@ export function decodeReportSummaryList(value: unknown): ReportSummaryProjection
         reportId,
         title: readStr(rec, "title", reportId),
         scope: readStr(rec, "scope", "project"),
+        missionId: readOptStr(rec, "mission_id"),
         status: readStr(rec, "status", "complete"),
         verdict: readOptStr(rec, "verdict"),
         costSummary: readOptStr(rec, "cost_summary"),

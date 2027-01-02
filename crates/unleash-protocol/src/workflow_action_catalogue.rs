@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
 use crate::MAX_WIRE_REVISION;
+use crate::wire_object::WireObject;
 
 /// Support established by the daemon, distinct from an authorization or a run result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -20,7 +21,7 @@ pub enum WorkflowActionExecutionSupport {
 
 /// Descriptive catalogue entry, independent of any existing draft or client JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(try_from = "RawWorkflowActionCatalogueEntry")]
+#[serde(try_from = "WireObject<RawWorkflowActionCatalogueEntry>")]
 pub struct WorkflowActionCatalogueEntry {
     /// Exact operation identifier from the publication authority.
     pub operation_id: String,
@@ -49,10 +50,12 @@ fn present_reason<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
     String::deserialize(deserializer).map(Some)
 }
 
-impl TryFrom<RawWorkflowActionCatalogueEntry> for WorkflowActionCatalogueEntry {
+impl TryFrom<WireObject<RawWorkflowActionCatalogueEntry>> for WorkflowActionCatalogueEntry {
     type Error = &'static str;
 
-    fn try_from(raw: RawWorkflowActionCatalogueEntry) -> Result<Self, Self::Error> {
+    fn try_from(
+        WireObject(raw): WireObject<RawWorkflowActionCatalogueEntry>,
+    ) -> Result<Self, Self::Error> {
         if raw.operation_id.is_empty()
             || raw.operation_id.len() > 512
             || !raw

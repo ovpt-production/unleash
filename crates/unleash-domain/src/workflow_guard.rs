@@ -108,23 +108,12 @@ fn eval_guard<'a>(
         .and_then(Value::as_str)
         .ok_or_else(|| "opérateur `op` absent dans la garde".to_owned())?;
 
-    if let Some(saved) = rows
-        && obj
-            .get("path")
-            .and_then(Value::as_str)
-            .is_some_and(is_row_path)
-    {
-        return match saved.get(format!("{pointer}/path")) {
-            Some(Value::Bool(true)) => Ok(GuardTruth::True),
-            Some(Value::Bool(false)) => Ok(GuardTruth::False),
-            Some(Value::Null) => Ok(GuardTruth::Unknown),
-            _ => Err("projection des prédicats de lignes incomplète".to_owned()),
-        };
-    }
-
     match op {
         "exists" => {
             let path = required_path(obj)?;
+            if let Some(truth) = lookup_saved_row_predicate(rows, path, pointer)? {
+                return Ok(truth);
+            }
             Ok(match read(path) {
                 ProjectionRead::Present(_) => GuardTruth::True,
                 ProjectionRead::Absent => GuardTruth::False,
@@ -149,6 +138,9 @@ fn eval_guard<'a>(
             let expected = obj
                 .get("value")
                 .ok_or_else(|| "champ `value` absent pour `eq`".to_owned())?;
+            if let Some(truth) = lookup_saved_row_predicate(rows, path, pointer)? {
+                return Ok(truth);
+            }
             compare_read(path, op, read(path), |obs| scalar_equals(obs, expected))
         }
         "ne" => {
@@ -156,6 +148,9 @@ fn eval_guard<'a>(
             let expected = obj
                 .get("value")
                 .ok_or_else(|| "champ `value` absent pour `ne`".to_owned())?;
+            if let Some(truth) = lookup_saved_row_predicate(rows, path, pointer)? {
+                return Ok(truth);
+            }
             compare_read(path, op, read(path), |obs| {
                 scalar_equals(obs, expected).map(|eq| !eq)
             })
@@ -166,6 +161,9 @@ fn eval_guard<'a>(
                 .get("values")
                 .and_then(Value::as_array)
                 .ok_or_else(|| "champ `values` absent pour `in`".to_owned())?;
+            if let Some(truth) = lookup_saved_row_predicate(rows, path, pointer)? {
+                return Ok(truth);
+            }
             compare_read(path, op, read(path), |obs| {
                 let mut found = false;
                 for expected in values {
@@ -180,6 +178,9 @@ fn eval_guard<'a>(
                 .get("value")
                 .and_then(safe_integer)
                 .ok_or_else(|| format!("borne entière sûre absente pour `{op}`"))?;
+            if let Some(truth) = lookup_saved_row_predicate(rows, path, pointer)? {
+                return Ok(truth);
+            }
             compare_read(path, op, read(path), |obs| {
                 let observed = safe_integer(obs)?;
                 Some(match op {
@@ -192,6 +193,22 @@ fn eval_guard<'a>(
             })
         }
         other => Err(format!("opérateur de garde inconnu `{other}`")),
+    }
+}
+
+fn lookup_saved_row_predicate(
+    rows: Option<&Value>,
+    path: &str,
+    pointer: &str,
+) -> Result<Option<GuardTruth>, String> {
+    let Some(saved) = rows.filter(|_| is_row_path(path)) else {
+        return Ok(None);
+    };
+    match saved.get(format!("{pointer}/path")) {
+        Some(Value::Bool(true)) => Ok(Some(GuardTruth::True)),
+        Some(Value::Bool(false)) => Ok(Some(GuardTruth::False)),
+        Some(Value::Null) => Ok(Some(GuardTruth::Unknown)),
+        _ => Err("projection des prédicats de lignes incomplète".to_owned()),
     }
 }
 
@@ -282,22 +299,27 @@ fn read_projection_path<'a>(
     top_items: Option<&'a Value>,
 ) -> ProjectionRead<'a> {
     let trimmed = path.strip_prefix('/').unwrap_or(path);
-    let (head, suffix) = trimmed.split_once('/').unwrap_or((trimmed, ""));
+    let (head, suffix) = match trimmed.split_once('/') {
+        Some((h, s)) => (h, Some(s)),
+        None => (trimmed, None),
+    };
     match head {
         "input" => {
             if let Some(inputs) = pinned_inputs {
-                if suffix.is_empty() {
+                let Some(rel) = suffix else {
                     return ProjectionRead::Present(inputs);
-                }
-                if let Some(val) = resolve_json_pointer(inputs, suffix) {
+                };
+                if let Some(val) = resolve_json_pointer(inputs, rel) {
                     return ProjectionRead::Present(val);
                 }
             }
-            if let Some(items) = top_items {
-                if suffix == "rows" {
+            if let Some(items) = top_items
+                && (pinned_inputs.is_none() || items.as_array().is_some_and(|arr| !arr.is_empty()))
+            {
+                if suffix == Some("rows") {
                     return ProjectionRead::Present(items);
                 }
-                if let Some(sub) = suffix.strip_prefix("rows/") {
+                if let Some(sub) = suffix.and_then(|s| s.strip_prefix("rows/")) {
                     return resolve_json_pointer(items, sub)
                         .map_or(ProjectionRead::Absent, ProjectionRead::Present);
                 }
@@ -310,10 +332,10 @@ fn read_projection_path<'a>(
         }
         "facts" => {
             if let Some(facts) = admitted_facts {
-                if suffix.is_empty() {
+                let Some(rel) = suffix else {
                     return ProjectionRead::Present(facts);
-                }
-                if let Some(val) = resolve_json_pointer(facts, suffix) {
+                };
+                if let Some(val) = resolve_json_pointer(facts, rel) {
                     return ProjectionRead::Present(val);
                 }
             }
@@ -323,20 +345,37 @@ fn read_projection_path<'a>(
             let Some(results) = body_results else {
                 return ProjectionRead::Unknown;
             };
-            if suffix.is_empty() {
+            let Some(rel) = suffix else {
                 return ProjectionRead::Absent;
-            }
-            let (node_id, rest) = suffix.split_once('/').unwrap_or((suffix, ""));
+            };
+            let (node_id, rest) = match rel.split_once('/') {
+                Some((n, r)) => (n, Some(r)),
+                None => (rel, None),
+            };
             let Some(res_val) = results.get(node_id) else {
                 return ProjectionRead::Absent;
             };
-            if rest.is_empty() {
+            let Some(sub) = rest else {
                 return ProjectionRead::Present(res_val);
-            }
-            resolve_json_pointer(res_val, rest)
+            };
+            resolve_json_pointer(res_val, sub)
                 .map_or(ProjectionRead::Absent, ProjectionRead::Present)
         }
         _ => ProjectionRead::Absent,
+    }
+}
+
+fn parse_rfc6901_array_index(seg: &str) -> Option<usize> {
+    if seg == "0" {
+        return Some(0);
+    }
+    let bytes = seg.as_bytes();
+    if bytes.first().is_some_and(|b| matches!(b, b'1'..=b'9'))
+        && bytes.iter().all(u8::is_ascii_digit)
+    {
+        seg.parse::<usize>().ok()
+    } else {
+        None
     }
 }
 
@@ -347,7 +386,7 @@ fn resolve_json_pointer<'a>(root: &'a Value, rel_path: &str) -> Option<&'a Value
         match current {
             Value::Object(map) => current = map.get(&seg)?,
             Value::Array(arr) => {
-                let idx = seg.parse::<usize>().ok()?;
+                let idx = parse_rfc6901_array_index(&seg)?;
                 current = arr.get(idx)?;
             }
             _ => return None,

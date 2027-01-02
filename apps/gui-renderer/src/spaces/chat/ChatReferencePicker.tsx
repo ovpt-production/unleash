@@ -11,6 +11,7 @@ import { isValidUuid } from "../shared";
 import { optionalText, referenceKey, type ChatReference } from "./chatViews";
 import { useSearchTerm } from "./useSearchTerm";
 import { t, useI18n, createLocalizedMap } from "../../i18n";
+import { UiCheckbox } from "../../components/ui/UiCheckbox";
 
 type PagedReferences = {
   items: ChatReference[];
@@ -652,9 +653,8 @@ export function ChatReferencePicker({
                 return (
                   <li key={key} className="space-list-row">
                     <label className="space-checkbox" htmlFor={checkboxId}>
-                      <input
+                      <UiCheckbox
                         id={checkboxId}
-                        type="checkbox"
                         aria-label={reference.label}
                         data-testid={`chat-ref-checkbox-${reference.attachment.id}`}
                         checked={checked}

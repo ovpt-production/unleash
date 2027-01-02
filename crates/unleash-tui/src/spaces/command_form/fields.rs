@@ -214,10 +214,21 @@ pub(super) fn csv_f(
     }
 }
 
+fn preserves_raw_whitespace(key: &str) -> bool {
+    matches!(key, "text" | "content")
+}
+
 pub(super) fn field_map(fields: &[CommandFormField]) -> BTreeMap<&'static str, String> {
     fields
         .iter()
-        .map(|f| (f.key, f.value.trim().to_owned()))
+        .map(|f| {
+            let value = if preserves_raw_whitespace(f.key) {
+                f.value.clone()
+            } else {
+                f.value.trim().to_owned()
+            };
+            (f.key, value)
+        })
         .collect()
 }
 

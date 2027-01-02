@@ -26,6 +26,15 @@ from unleash_ipc import (  # noqa: E402
 )
 
 
+DEFAULT_COMPLETE_LOTS: tuple[str, ...] = ("lot-1", "lot-2", "lot-3")
+
+
+def default_inputs_for_level(level: str) -> dict[str, Any] | None:
+    if level.strip().lower() == "complete":
+        return {"lots": list(DEFAULT_COMPLETE_LOTS)}
+    return None
+
+
 def _obs_step(step_id: str, label: str, op_id: str = "demo.data.observe") -> dict[str, Any]:
     return {
         "id": step_id,
@@ -448,6 +457,7 @@ def run_demo(level: str, full_demo: bool) -> int:
         sys.stderr.write(f"[demo] Erreur : {err}\n")
         return 2
 
+    demo_inputs = default_inputs_for_level(level)
     t0 = time.monotonic()
     with DaemonSession() as cli:
         proj_id = cli.create_project(f"Demo Unleash ({level})")
@@ -461,13 +471,26 @@ def run_demo(level: str, full_demo: bool) -> int:
             wf_doc,
             workflow_id=wf_id,
             reason=f"make demo ({level})",
+            inputs=demo_inputs,
         )
         run_state = out["run"].get("state", "unknown")
         print(
             f"3/4 Workflow '{level}'   : validé -> publié ({out['workflow_id']} v1) -> exécuté (run {out['run_id']} : {run_state})"
         )
+        if out.get("timed_out"):
+            raise RuntimeError(f"Run expiré avant fin terminale: {out['run']}")
         if run_state != "succeeded":
             raise RuntimeError(f"Run attendu 'succeeded', obtenu: {out['run']}")
+        if demo_inputs and "lots" in demo_inputs and isinstance(out["run"].get("for_each_cursors"), list):
+            expected_lots = len(demo_inputs["lots"])
+            cursors = out["run"]["for_each_cursors"]
+            if not any(
+                isinstance(c, dict) and c.get("item_count") == expected_lots and c.get("next_index") == expected_lots
+                for c in cursors
+            ):
+                raise RuntimeError(
+                    f"Itérations for_each incomplètes (attendu {expected_lots} lots): {cursors}"
+                )
         if full_demo:
             _try_optional_live_llm(cli, proj_id)
         else:

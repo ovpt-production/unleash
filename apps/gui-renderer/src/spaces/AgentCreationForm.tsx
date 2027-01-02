@@ -20,6 +20,7 @@ import {
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 const TERMINAL_MISSION_STATES = new Set(["succeeded", "failed", "cancelled"]);
 
@@ -522,10 +523,10 @@ export function AgentCreationForm({
           <span className="tabular-nums">{String(resolvedRevision)}</span>.
         </p>
       ) : null}
-      <details className="ovpt-disclosure space-muted">
-        <summary data-testid="agent-creation-form-disclosure-details-techniques-de-la-tac">
+      <UiDisclosure className="ovpt-disclosure space-muted">
+        <UiDisclosureSummary data-testid="agent-creation-form-disclosure-details-techniques-de-la-tac">
           {t("ui.spaces.AgentCreationForm.details_techniques_de_la_tac_3168d9")}
-        </summary>
+        </UiDisclosureSummary>
         <div className="space-form-grid">
           <label className="space-field">
             <span>{t("ui.spaces.AgentCreationForm.tache_associee_identifiant_t_b50f9e")}</span>
@@ -558,7 +559,7 @@ export function AgentCreationForm({
             </label>
           ) : null}
         </div>
-      </details>
+      </UiDisclosure>
       {!canCreate ? (
         <p className="space-muted">
           {!projectId || !mission || mission.projectId !== projectId

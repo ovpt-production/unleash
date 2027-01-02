@@ -3,6 +3,7 @@
 import { Button } from "react-aria-components";
 import type { ChatSender } from "./useChatSend";
 import { t, useI18n, createLocalizedMap } from "../../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../../components/ui/UiDisclosure";
 
 const CHECK_MESSAGES: ReadonlyMap<
   "unconfirmed" | "historical" | "expired" | "unavailable",
@@ -76,14 +77,14 @@ export function ChatSendStatus({
       <div className="chat-feedback" role="alert" data-testid="chat-send-status-alert-item-l72">
         <strong>{t("ui.spaces.chat.ChatSendStatus.le_message_a_ete_refuse_ead16b")}</strong>
         <p>{humanReason}</p>
-        <details className="chat-technical">
-          <summary data-testid="chat-send-status-disclosure-technical-details">
+        <UiDisclosure className="chat-technical">
+          <UiDisclosureSummary data-testid="chat-send-status-disclosure-technical-details">
             {t("topbar.technicalDetails")}
-          </summary>
+          </UiDisclosureSummary>
           <p>{state.code}</p>
           {state.reason ? <p>{state.reason}</p> : null}
           {isReceiptStateRefusal ? <code>{state.details}</code> : null}
-        </details>
+        </UiDisclosure>
       </div>
     );
   }
@@ -101,12 +102,12 @@ export function ChatSendStatus({
         >
           {t("ui.spaces.chat.ChatSendStatus.reessayer_cet_envoi_a7bf7f")}{" "}
         </Button>
-        <details className="chat-technical">
-          <summary data-testid="chat-send-status-disclosure-technical-details-2">
+        <UiDisclosure className="chat-technical">
+          <UiDisclosureSummary data-testid="chat-send-status-disclosure-technical-details-2">
             {t("topbar.technicalDetails")}
-          </summary>
+          </UiDisclosureSummary>
           <p>{state.details}</p>
-        </details>
+        </UiDisclosure>
       </div>
     );
   }
@@ -151,13 +152,13 @@ export function ChatSendStatus({
           {t("ui.spaces.chat.ChatSendStatus.la_confirmation_automatique__c13b9d")}{" "}
         </p>
       ) : null}
-      <details className="chat-technical">
-        <summary data-testid="chat-send-status-disclosure-technical-details-3">
+      <UiDisclosure className="chat-technical">
+        <UiDisclosureSummary data-testid="chat-send-status-disclosure-technical-details-3">
           {t("topbar.technicalDetails")}
-        </summary>
+        </UiDisclosureSummary>
         <p>{state.details}</p>
         <code>{state.command.command_id}</code>
-      </details>
+      </UiDisclosure>
     </div>
   );
 }

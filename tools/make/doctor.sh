@@ -26,31 +26,45 @@ echo ""
 echo "1. Outils requis pour build & exécution locale"
 EXPECTED_RUST=$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' "$REPO_ROOT/rust-toolchain.toml" | head -n 1 || true)
 if command -v rustc >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1; then
-    RUST_VER=$(rustc --version)
-    if [ -n "$EXPECTED_RUST" ] && ! printf '%s' "$RUST_VER" | grep -q "$EXPECTED_RUST"; then
-        warn "rustc présent ($RUST_VER), toolchain recommandée : $EXPECTED_RUST (rustup toolchain install $EXPECTED_RUST)"
+    if RUST_VER=$(rustc --version 2>/dev/null) && [ -n "$RUST_VER" ]; then
+        if [ -n "$EXPECTED_RUST" ] && ! printf '%s' "$RUST_VER" | grep -q "$EXPECTED_RUST"; then
+            warn "rustc présent ($RUST_VER), toolchain recommandée : $EXPECTED_RUST (rustup toolchain install $EXPECTED_RUST)"
+        else
+            ok "Rust : $RUST_VER"
+        fi
     else
-        ok "Rust : $RUST_VER"
+        fail "rustc présent mais non fonctionnel (\`rustc --version\` a échoué)"
     fi
 else
     fail "rustc/cargo introuvables. Installer via : curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
 fi
 
 if command -v node >/dev/null 2>&1; then
-    NODE_VER=$(node --version)
-    ok "Node.js : $NODE_VER"
+    if NODE_VER=$(node --version 2>/dev/null) && [ -n "$NODE_VER" ]; then
+        ok "Node.js : $NODE_VER"
+    else
+        fail "node présent mais non fonctionnel (\`node --version\` a échoué)"
+    fi
 else
     fail "node introuvable. Installer Node >= 20 (macOS: brew install node@22 ; Ubuntu: nodejs.org / nvm)"
 fi
 
 if command -v pnpm >/dev/null 2>&1; then
-    ok "pnpm : $(pnpm --version)"
+    if PNPM_VER=$(pnpm --version 2>/dev/null) && [ -n "$PNPM_VER" ]; then
+        ok "pnpm : $PNPM_VER"
+    else
+        fail "pnpm présent mais non fonctionnel (\`pnpm --version\` a échoué). Vérifier corepack ou réinstaller pnpm"
+    fi
 else
     fail "pnpm introuvable. Installer via : corepack enable && corepack prepare pnpm@latest --activate"
 fi
 
 if command -v python3 >/dev/null 2>&1; then
-    ok "Python 3 : $(python3 --version 2>&1)"
+    if PY_VER=$(python3 --version 2>&1) && [ -n "$PY_VER" ]; then
+        ok "Python 3 : $PY_VER"
+    else
+        fail "python3 présent mais non fonctionnel (\`python3 --version\` a échoué)"
+    fi
 else
     fail "python3 introuvable. Installer Python >= 3.10"
 fi
@@ -62,6 +76,14 @@ for tool in curl openssl; do
         fail "$tool introuvable. Installer $tool via votre gestionnaire de paquets"
     fi
 done
+
+if [ -n "${UNLEASH_HOST_GUI_WORK_DIR:-}" ]; then
+    if command -v rsync >/dev/null 2>&1; then
+        ok "rsync : disponible (synchronisation frontend hors dépôt)"
+    else
+        fail "rsync introuvable (requis pour la copie frontend hors dépôt UNLEASH_HOST_GUI_WORK_DIR)"
+    fi
+fi
 
 echo ""
 echo "2. Cache & système de fichiers"

@@ -51,6 +51,12 @@ def find_binaries(profile: str | None = None) -> tuple[Path, Path]:
     else:
         target_dir = _resolve_cargo_target_dir(root)
         bdir = target_dir / prof
+        if not os.environ.get("CARGO_TARGET_DIR") and not (
+            (bdir / "unleash").is_file() and (bdir / "unleashd").is_file()
+        ):
+            local_bdir = root / "target" / prof
+            if (local_bdir / "unleash").is_file() and (local_bdir / "unleashd").is_file():
+                bdir = local_bdir
     return bdir / "unleash", bdir / "unleashd"
 
 
@@ -151,20 +157,94 @@ class EphemeralDaemon:
     authority_generation: str
 
 
+def _is_ready_record(parsed: Any) -> bool:
+    return (
+        isinstance(parsed, dict)
+        and isinstance(parsed.get("socket_path"), str)
+        and bool(parsed["socket_path"].strip())
+        and isinstance(parsed.get("authority_generation"), str)
+        and bool(parsed["authority_generation"].strip())
+    )
+
+
 def _wait_ready_json(proc: subprocess.Popen[bytes], timeout_s: float = 15.0) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_s
     assert proc.stdout is not None
+    last_ignored = ""
     while time.monotonic() < deadline:
         line = proc.stdout.readline()
         if line:
             text = line.decode("utf-8", errors="replace").strip()
             if text.startswith("{"):
-                return json.loads(text)
+                try:
+                    parsed = json.loads(text)
+                except json.JSONDecodeError:
+                    last_ignored = text
+                else:
+                    if _is_ready_record(parsed):
+                        return parsed
+                    last_ignored = text
+            elif text:
+                last_ignored = text
         if proc.poll() is not None:
             err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
             raise RuntimeError(f"unleashd s'est arrêté prématurément ({proc.returncode}): {err}")
         time.sleep(0.05)
-    raise TimeoutError("Timeout en attendant --ready-json d'unleashd")
+    suffix = f" (dernière ligne ignorée: {last_ignored!r})" if last_ignored else ""
+    raise TimeoutError(f"Timeout en attendant --ready-json d'unleashd{suffix}")
+
+
+def _is_validation_report_valid(val: Any) -> bool:
+    if not isinstance(val, dict):
+        return False
+    has_status = "status" in val and val["status"] is not None
+    has_valid = "valid" in val and val["valid"] is not None
+    if not has_status and not has_valid:
+        return False
+    if has_status and val["status"] != "valid":
+        return False
+    if has_valid and val["valid"] is not True:
+        return False
+    return True
+
+
+def _default_for_each_inputs(workflow_doc: Any) -> dict[str, Any] | None:
+    if not isinstance(workflow_doc, dict):
+        return None
+    body = workflow_doc.get("body")
+    if not isinstance(body, dict):
+        return None
+    derived: dict[str, Any] = {}
+    stack: list[Any] = [body]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        if node.get("kind") == "for_each":
+            items = node.get("items")
+            if isinstance(items, dict) and items.get("source") == "path":
+                path = items.get("path")
+                if isinstance(path, str) and path.startswith("/input/"):
+                    key = path[len("/input/") :]
+                    if key and "/" not in key and key not in derived:
+                        raw_max = node.get("max_items", 3)
+                        max_items = raw_max if isinstance(raw_max, int) and raw_max >= 1 else 3
+                        count = min(3, max_items)
+                        derived[key] = [f"lot-{idx}" for idx in range(1, count + 1)]
+            if isinstance(node.get("body"), dict):
+                stack.append(node["body"])
+        for child_key in ("steps", "branches"):
+            children = node.get(child_key)
+            if isinstance(children, list):
+                stack.extend(children)
+        cases = node.get("cases")
+        if isinstance(cases, list):
+            for case in cases:
+                if isinstance(case, dict) and isinstance(case.get("then"), dict):
+                    stack.append(case["then"])
+        if isinstance(node.get("otherwise"), dict):
+            stack.append(node["otherwise"])
+    return derived or None
 
 
 class UnleashCli:
@@ -340,7 +420,7 @@ class UnleashCli:
             {"validation_report_id": val_id},
             project_id=project_id,
         )
-        if val.get("status") != "valid" and val.get("valid") is not True:
+        if not _is_validation_report_valid(val):
             raise RuntimeError(f"Validation workflow refusée: {json.dumps(val, ensure_ascii=False)}")
         digest = val["normalized_digest"]
 
@@ -371,8 +451,9 @@ class UnleashCli:
             "selection_reason": reason,
             "scope_ref": scope_ref,
         }
-        if inputs is not None:
-            create_payload["inputs"] = inputs
+        effective_inputs = inputs if inputs is not None else _default_for_each_inputs(workflow_doc)
+        if effective_inputs is not None:
+            create_payload["inputs"] = effective_inputs
         self.command(
             "CreateRun",
             run_id,
@@ -382,15 +463,20 @@ class UnleashCli:
         )
         self.command("StartRun", run_id, 1, {}, project_id=project_id)
 
+        terminal_states = {"succeeded", "failed", "cancelled", "stopped"}
         run_state: dict[str, Any] = {}
+        timed_out = False
         if wait_terminal:
             deadline = time.monotonic() + timeout_s
+            reached_terminal = False
             while time.monotonic() < deadline:
                 run_state = self.query("GetRun", {"run_id": run_id}, project_id=project_id)
                 st = run_state.get("state")
-                if st in {"succeeded", "failed", "cancelled", "stopped"}:
+                if st in terminal_states:
+                    reached_terminal = True
                     break
                 time.sleep(0.15)
+            timed_out = not reached_terminal
         return {
             "draft_id": draft_id,
             "validation_report_id": val_id,
@@ -398,6 +484,7 @@ class UnleashCli:
             "normalized_digest": digest,
             "run_id": run_id,
             "run": run_state,
+            "timed_out": timed_out,
         }
 
 

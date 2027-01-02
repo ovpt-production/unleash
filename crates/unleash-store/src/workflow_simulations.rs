@@ -899,13 +899,13 @@ impl UnleashStore {
                     new_revision: applied.new_rev,
                     project_id: Some(ctx.project_id),
                     event_type,
-                    payload: json!({
-                        "run_id": run_id_str,
-                        "state": applied.next_state.to_string(),
-                        "pending_reconciliation_count": applied.pending_actions.len(),
-                        "has_active_activities": applied.has_active_activities,
-                        "reason": req.reason,
-                    }),
+                    payload: pause_run_event_payload(
+                        &run_id_str,
+                        applied.next_state,
+                        applied.pending_actions.len(),
+                        applied.has_active_activities,
+                        &req.reason,
+                    ),
                     result_ref: Some(format!("workflow-run:{run_id_str}")),
                 },
             )?;
@@ -1620,11 +1620,8 @@ fn read_normalize_draft_replay_tx(
 }
 
 fn canonicalize_workflow_draft_text(raw: &str) -> Result<(String, Sha256Digest), StoreError> {
-    let parsed: Value = serde_json::from_str(raw).map_err(|err| StoreError::InvalidArgument {
-        reason: None,
-        message: format!("brouillon non JSON pour normalisation : {err}"),
-    })?;
-    let normalized_text = canonicalize_to_string(&parsed)?;
+    let parsed = parse_workflow_draft_json_strict(raw)?;
+    let normalized_text = canonicalize_draft_json_exact(&parsed)?;
     if normalized_text.len() > MAX_DRAFT_UTF8_BYTES {
         return Err(StoreError::InvalidArgument {
             reason: None,
@@ -1634,6 +1631,9 @@ fn canonicalize_workflow_draft_text(raw: &str) -> Result<(String, Sha256Digest),
     let normalized_hash = Sha256Digest::from_bytes(normalized_text.as_bytes());
     Ok((normalized_text, normalized_hash))
 }
+// M338-D: keep SQL anchor line numbering intact for subsequent queries.
+// Strict parsing and exact IEEE-754 integer validation live at EOF.
+// See parse_workflow_draft_json_strict and canonicalize_draft_json_exact.
 
 fn simulate_workflow_tx(
     tx: &Transaction<'_>,
@@ -2527,13 +2527,13 @@ fn read_run_control_replay(
     run_id: RunId,
     receipt: CommandReceipt,
 ) -> Result<RunControlCommit, StoreError> {
-    let ctx = load_run_context_tx(tx, run_id)?;
-    let pending = list_pending_reconciliation_actions(tx, run_id)?;
+    let snap = load_run_control_replay_snapshot_tx(tx, run_id, &receipt)?;
+    let pending = snap.pending_reconciliation_action_ids;
     Ok(RunControlCommit {
         run_id,
-        state: ctx.state,
-        revision: ctx.revision,
-        ended_at_ms: ctx.ended_at_ms,
+        state: snap.state,
+        revision: snap.revision,
+        ended_at_ms: snap.ended_at_ms,
         pending_reconciliation_action_ids: pending,
         receipt,
         replayed: true,
@@ -2586,7 +2586,7 @@ pub(crate) fn settle_agent_runs_tx(
             let pl = json!({"run_id": rid, "state": "cancelled", "ended_at_ms": now});
             (t, Some(now.as_i64()), "RunTerminated", pl)
         } else {
-            let p: Option<bool> = tx.query_row("SELECT json_extract(payload_json,'$.code') IS NULL AND (json_extract(payload_json,'$.pause_requested')=1 OR json_extract(payload_json,'$.has_active_activities')=1) FROM events WHERE aggregate_type='workflow_run' AND aggregate_id=?1 AND event_type='RunBlocked' ORDER BY sequence DESC LIMIT 1", [&rs], |r| r.get(0)).optional()?;
+            let p = tx.query_row("SELECT json_extract(payload_json, '$.code') IS NULL AND COALESCE(json_extract(payload_json, '$.pause_requested')=1 OR json_extract(payload_json, '$.has_active_activities')=1, 0) FROM events WHERE aggregate_type='workflow_run' AND aggregate_id=?1 AND event_type='RunBlocked' ORDER BY sequence DESC LIMIT 1", [&rs], |r| r.get::<_, bool>(0)).optional()?;
             if p != Some(true) {
                 continue;
             }
@@ -3066,6 +3066,133 @@ fn t_f006_normalization_replay_keeps_one_revision() -> Result<(), StoreError> {
         Err(StoreError::InvariantViolation(_))
     ));
     Ok(())
+}
+
+fn pause_run_event_payload(
+    run_id_str: &str,
+    next_state: RunState,
+    pending_reconciliation_count: usize,
+    has_active_activities: bool,
+    reason: &str,
+) -> Value {
+    json!({
+        "run_id": run_id_str,
+        "state": next_state.to_string(),
+        "pause_requested": true,
+        "pending_reconciliation_count": pending_reconciliation_count,
+        "has_active_activities": has_active_activities,
+        "reason": reason,
+    })
+}
+
+fn parse_workflow_draft_json_strict(raw: &str) -> Result<Value, StoreError> {
+    unleash_protocol::parse_json_value_strict(raw).map_err(|err| StoreError::InvalidArgument {
+        reason: None,
+        message: format!("brouillon non JSON strict pour normalisation : {err}"),
+    })
+}
+
+fn canonicalize_draft_json_exact(parsed: &Value) -> Result<String, StoreError> {
+    if contains_unsafe_jcs_integer(parsed) {
+        return Err(StoreError::InvalidArgument {
+            reason: None,
+            message: "entier JSON hors précision exacte IEEE-754 pour normalisation".to_owned(),
+        });
+    }
+    let normalized_text = canonicalize_to_string(parsed)?;
+    let reparsed: Value = serde_json::from_str(&normalized_text).map_err(|err| {
+        StoreError::InvariantViolation(format!("sortie JCS illisible après normalisation : {err}"))
+    })?;
+    if reparsed != *parsed {
+        return Err(StoreError::InvalidArgument {
+            reason: None,
+            message: "la normalisation JCS ne préserve pas fidèlement les valeurs du brouillon"
+                .to_owned(),
+        });
+    }
+    Ok(normalized_text)
+}
+
+fn contains_unsafe_jcs_integer(value: &Value) -> bool {
+    const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
+    const MIN_SAFE_INT: i64 = -9_007_199_254_740_991;
+    match value {
+        Value::Number(num) => {
+            if let Some(u) = num.as_u64() {
+                u > MAX_SAFE_INT
+            } else if let Some(i) = num.as_i64() {
+                !(MIN_SAFE_INT..=9_007_199_254_740_991).contains(&i)
+            } else {
+                false
+            }
+        }
+        Value::Array(items) => items.iter().any(contains_unsafe_jcs_integer),
+        Value::Object(map) => map.values().any(contains_unsafe_jcs_integer),
+        _ => false,
+    }
+}
+
+struct ReplayedRunControlSnapshot {
+    state: RunState,
+    revision: Revision,
+    ended_at_ms: Option<TimestampMs>,
+    pending_reconciliation_action_ids: Vec<ActionId>,
+}
+
+fn load_run_control_replay_snapshot_tx(
+    tx: &Transaction<'_>,
+    run_id: RunId,
+    receipt: &CommandReceipt,
+) -> Result<ReplayedRunControlSnapshot, StoreError> {
+    let ctx = load_run_context_tx(tx, run_id)?;
+    let event_row: Option<(String, i64)> = tx
+        .query_row(
+            "SELECT payload_json, recorded_at_ms FROM events
+              WHERE causation_receipt_id = ?1
+              ORDER BY sequence DESC LIMIT 1",
+            [receipt.receipt_id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (state, ended_at_ms) = if let Some((payload_json, recorded_at_ms)) = event_row {
+        let payload: Value = serde_json::from_str(&payload_json)?;
+        let state_str = payload
+            .get("state")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                StoreError::InvariantViolation(
+                    "champ state manquant dans l'événement de contrôle".to_owned(),
+                )
+            })?;
+        let state = parse_run_state(state_str)?;
+        let ended_at_ms = if state == RunState::Cancelled {
+            payload
+                .get("ended_at_ms")
+                .and_then(Value::as_i64)
+                .map(TimestampMs::new)
+                .or(if ctx.revision == receipt.new_revision {
+                    ctx.ended_at_ms
+                } else {
+                    Some(TimestampMs::new(recorded_at_ms))
+                })
+        } else {
+            None
+        };
+        (state, ended_at_ms)
+    } else {
+        (ctx.state, ctx.ended_at_ms)
+    };
+    let pending_reconciliation_action_ids = if ctx.revision == receipt.new_revision {
+        list_pending_reconciliation_actions(tx, run_id)?
+    } else {
+        Vec::new()
+    };
+    Ok(ReplayedRunControlSnapshot {
+        state,
+        revision: receipt.new_revision,
+        ended_at_ms,
+        pending_reconciliation_action_ids,
+    })
 }
 
 #[cfg(test)]

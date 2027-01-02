@@ -631,7 +631,14 @@ fn cve_shield_invocation_attempt_and_action_state_machines() {
             ActionState::CancelRequested,
             ActionEvent::ApplyReconciliation(ReconcileOutcome::Conflict),
         ),
-        Ok(ActionState::OutcomeUnknown)
+        Ok(ActionState::CancelRequested)
+    );
+    assert_eq!(
+        transition_action(
+            ActionState::CancelRequested,
+            ActionEvent::ApplyReconciliation(ReconcileOutcome::Unknown),
+        ),
+        Ok(ActionState::CancelRequested)
     );
     // INV-012: Cannot retry from OutcomeUnknown
     assert_eq!(

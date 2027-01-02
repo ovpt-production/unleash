@@ -351,6 +351,9 @@ pub(crate) fn output_value(outcome: &AnthropicOutcome) -> Value {
         } => {
             json!({"kind":"complete","text":text,"tools":tools.iter().map(|t|json!({"id":t.id,"name":t.name,"arguments":t.arguments})).collect::<Vec<_>>(),"stop":match stop {crate::anthropic::StopReason::EndTurn=>json!({"kind":"end_turn"}),crate::anthropic::StopReason::StopSequence(value)=>json!({"kind":"stop_sequence","sequence":value}),crate::anthropic::StopReason::ToolUse=>json!({"kind":"tool_use"})},"usage":usage(u)})
         }
+        AnthropicOutcome::Empty { stop, usage: u } => {
+            json!({"kind":"empty","stop":match stop {crate::anthropic::StopReason::EndTurn=>json!({"kind":"end_turn"}),crate::anthropic::StopReason::StopSequence(value)=>json!({"kind":"stop_sequence","sequence":value}),crate::anthropic::StopReason::ToolUse=>json!({"kind":"tool_use"})},"usage":usage(u)})
+        }
         AnthropicOutcome::Refusal {
             explanation,
             usage: u,

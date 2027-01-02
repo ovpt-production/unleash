@@ -256,15 +256,22 @@ struct DecodedOutcome {
 /// Usage disjoint normalisé d'un flux `OpenAI Responses` ; `input_tokens` inclut `cached_tokens`
 /// sur le fil Responses : on soustrait `cached` pour obtenir l'entrée non cachée (F012-R03).
 /// Si `cached > input_tokens`, le compteur est incohérent (`usage_incoherent = true`, usage `None`).
-fn responses_usage(outcome: &OpenAiOutcome) -> (Option<ProbeUsage>, bool) {
+fn responses_usage(outcome: &OpenAiOutcome, stream_incoherent: bool) -> (Option<ProbeUsage>, bool) {
+    if stream_incoherent {
+        return (None, true);
+    }
     let Some(usage) = (match outcome {
         OpenAiOutcome::Success { usage, .. }
+        | OpenAiOutcome::Empty { usage }
         | OpenAiOutcome::Refusal { usage, .. }
         | OpenAiOutcome::Truncated { usage }
         | OpenAiOutcome::InvalidSchema { usage } => usage.as_ref(),
     }) else {
         return (None, false);
     };
+    if !usage.is_coherent() {
+        return (None, true);
+    }
     let uncached_input = match usage.cache {
         Some(cached) => match usage.input.checked_sub(cached) {
             Some(uncached) => uncached,
@@ -289,6 +296,7 @@ fn responses_usage(outcome: &OpenAiOutcome) -> (Option<ProbeUsage>, bool) {
 fn messages_usage(outcome: &AnthropicOutcome) -> Option<ProbeUsage> {
     let usage = match outcome {
         AnthropicOutcome::Success { usage, .. }
+        | AnthropicOutcome::Empty { usage, .. }
         | AnthropicOutcome::Refusal { usage, .. }
         | AnthropicOutcome::Truncated { usage, .. }
         | AnthropicOutcome::InvalidSchema { usage, .. } => usage,
@@ -314,6 +322,7 @@ fn messages_usage(outcome: &AnthropicOutcome) -> Option<ProbeUsage> {
 fn gemini_usage(outcome: &GeminiOutcome) -> (Option<ProbeUsage>, bool) {
     let usage = match outcome {
         GeminiOutcome::Complete { usage, .. }
+        | GeminiOutcome::Empty { usage, .. }
         | GeminiOutcome::Truncated { usage, .. }
         | GeminiOutcome::Refusal { usage, .. }
         | GeminiOutcome::InvalidSchema { usage, .. } => usage,
@@ -355,9 +364,9 @@ enum Decoder {
 impl Decoder {
     fn new(dialect: RemoteProbeDialect) -> Result<Self, StreamError> {
         match dialect {
-            RemoteProbeDialect::OpenaiResponses => {
-                Ok(Self::Responses(OpenAiStream::new(BTreeMap::new())?))
-            }
+            RemoteProbeDialect::OpenaiResponses => Ok(Self::Responses(
+                OpenAiStream::new_with_usage_diagnostics(BTreeMap::new())?,
+            )),
             RemoteProbeDialect::AnthropicMessages => {
                 Ok(Self::Messages(AnthropicStream::new(BTreeMap::new())?))
             }
@@ -395,6 +404,7 @@ impl Decoder {
         let decoded = match self {
             Self::Responses(stream) => {
                 let reported_model = stream.reported_model().map(str::to_owned);
+                let stream_incoherent = stream.usage_incoherent();
                 stream
                     .finish()
                     .map_err(|_| ExchangeFailure::Unknown)?
@@ -403,11 +413,12 @@ impl Decoder {
                             OpenAiOutcome::Success { .. } => ProbeTerminalKind::Complete,
                             OpenAiOutcome::Refusal { .. } => ProbeTerminalKind::Refusal,
                             OpenAiOutcome::Truncated { .. } => ProbeTerminalKind::Truncated,
-                            OpenAiOutcome::InvalidSchema { .. } => {
+                            OpenAiOutcome::Empty { .. } | OpenAiOutcome::InvalidSchema { .. } => {
                                 ProbeTerminalKind::InvalidContract
                             }
                         };
-                        let (usage, usage_incoherent) = responses_usage(&outcome);
+                        let (usage, usage_incoherent) =
+                            responses_usage(&outcome, stream_incoherent);
                         (
                             crate::transport::output_value(&outcome),
                             terminal_kind,
@@ -427,7 +438,8 @@ impl Decoder {
                             AnthropicOutcome::Success { .. } => ProbeTerminalKind::Complete,
                             AnthropicOutcome::Refusal { .. } => ProbeTerminalKind::Refusal,
                             AnthropicOutcome::Truncated { .. } => ProbeTerminalKind::Truncated,
-                            AnthropicOutcome::InvalidSchema { .. } => {
+                            AnthropicOutcome::Empty { .. }
+                            | AnthropicOutcome::InvalidSchema { .. } => {
                                 ProbeTerminalKind::InvalidContract
                             }
                         };
@@ -454,7 +466,7 @@ impl Decoder {
                             GeminiOutcome::Complete { .. } => ProbeTerminalKind::Complete,
                             GeminiOutcome::Refusal { .. } => ProbeTerminalKind::Refusal,
                             GeminiOutcome::Truncated { .. } => ProbeTerminalKind::Truncated,
-                            GeminiOutcome::InvalidSchema { .. } => {
+                            GeminiOutcome::Empty { .. } | GeminiOutcome::InvalidSchema { .. } => {
                                 ProbeTerminalKind::InvalidContract
                             }
                         };

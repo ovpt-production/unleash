@@ -63,6 +63,15 @@ pub enum CompilationDiagnostic {
         /// Type déclaré pour la valeur lue.
         expected: ResultOutputType,
     },
+    /// Le budget déclaré d'activations ne couvre pas même une tentative obligatoire de chaque étape.
+    InsufficientActivationBudget {
+        /// JSON Pointer du budget insuffisant.
+        pointer: String,
+        /// Nombre minimal d'activations obligatoires pour parcourir le workflow.
+        minimum_required: u64,
+        /// Plafond `budget.max_step_activations` déclaré.
+        declared_budget: u64,
+    },
 }
 
 impl fmt::Display for CompilationDiagnostic {
@@ -74,6 +83,9 @@ impl fmt::Display for CompilationDiagnostic {
             }
             Self::IncompatibleResultOutput { .. } => {
                 "comparaison incompatible avec le type déclaré de la sortie"
+            }
+            Self::InsufficientActivationBudget { .. } => {
+                "budget max_step_activations insuffisant pour une tentative de chaque étape"
             }
         };
         write!(formatter, "{message} ({self:?})")
@@ -331,6 +343,7 @@ fn same_integer_and_decimal(left: &Number, right: &Number) -> bool {
 }
 
 fn compilation_bounds(definition: &Definition) -> Result<CompilationBounds, CompileWorkflowError> {
+    let mut minimum_required = 0_u64;
     let activation_upper_bound = definition.body().walk().try_fold(0_u64, |total, node| {
         let activations = match node.kind() {
             NodeKind::Sequence(_) => 1,
@@ -351,15 +364,29 @@ fn compilation_bounds(definition: &Definition) -> Result<CompilationBounds, Comp
                 });
             }
         };
+        minimum_required = minimum_required
+            .checked_add(1)
+            .filter(|bound| *bound <= MAX_ACTIVATION_BOUND)
+            .ok_or(CompileWorkflowError::BoundOverflow)?;
         total
             .checked_add(activations)
             .filter(|bound| *bound <= MAX_ACTIVATION_BOUND)
             .ok_or(CompileWorkflowError::BoundOverflow)
     })?;
     let budget = definition.budget();
+    let max_step_activations = budget.max_step_activations().get();
+    if minimum_required > max_step_activations {
+        return Err(CompileWorkflowError::Diagnostic(
+            CompilationDiagnostic::InsufficientActivationBudget {
+                pointer: "/budget/max_step_activations".to_owned(),
+                minimum_required,
+                declared_budget: max_step_activations,
+            },
+        ));
+    }
     Ok(CompilationBounds {
         activation_upper_bound,
-        max_step_activations: budget.max_step_activations().get(),
+        max_step_activations,
         max_agent_executions: budget.max_agent_executions().get(),
         max_concurrent_action_executions: budget
             .max_concurrent_action_executions()

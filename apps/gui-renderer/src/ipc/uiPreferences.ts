@@ -110,12 +110,20 @@ export function isAllowedThemeOrigin(origin: string): boolean {
 }
 
 function readOvptThemeCookie(): ThemePreference | null {
-  if (typeof document === "undefined" || typeof document.cookie !== "string") {
+  if (typeof document === "undefined") {
     return null;
   }
-  const match = /(?:^|;\s*)ovpt_theme=(light|dark|system)(?:;|$)/.exec(document.cookie);
-  const value = match?.[1];
-  return isValidThemePreference(value) ? value : null;
+  try {
+    const raw = document.cookie;
+    if (typeof raw !== "string") {
+      return null;
+    }
+    const match = /(?:^|;\s*)ovpt_theme=(light|dark|system)(?:;|$)/.exec(raw);
+    const value = match?.[1];
+    return isValidThemePreference(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 function writeOvptThemeCookie(theme: ThemePreference): void {
@@ -365,6 +373,9 @@ let memoryUiScale: UiScalePercent | null = null;
 let uiScaleMemoryOnly = false;
 
 export function readShortcutModePreference(): SpaceShortcutMode {
+  if (shortcutModeMemoryOnly && memoryShortcutMode !== null) {
+    return memoryShortcutMode;
+  }
   if (typeof window === "undefined") {
     return memoryShortcutMode ?? "single_key";
   }
@@ -374,9 +385,6 @@ export function readShortcutModePreference(): SpaceShortcutMode {
       memoryShortcutMode = raw;
       shortcutModeMemoryOnly = false;
       return raw;
-    }
-    if (shortcutModeMemoryOnly && memoryShortcutMode !== null) {
-      return memoryShortcutMode;
     }
     memoryShortcutMode = null;
     return "single_key";
@@ -401,6 +409,9 @@ export function writeShortcutModePreference(mode: SpaceShortcutMode): void {
 }
 
 export function readUiScalePreference(): UiScalePercent {
+  if (uiScaleMemoryOnly && memoryUiScale !== null) {
+    return memoryUiScale;
+  }
   if (typeof window === "undefined") {
     return memoryUiScale ?? 100;
   }
@@ -420,9 +431,6 @@ export function readUiScalePreference(): UiScalePercent {
       memoryUiScale = 200;
       uiScaleMemoryOnly = false;
       return 200;
-    }
-    if (uiScaleMemoryOnly && memoryUiScale !== null) {
-      return memoryUiScale;
     }
     memoryUiScale = null;
     return 100;

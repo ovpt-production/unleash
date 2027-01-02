@@ -24,6 +24,7 @@ import {
 } from "./shared";
 import { isOrchestrationCommandLocked } from "./useOrchestrationCommand";
 import { t, useI18n } from "../i18n";
+import { UiDisclosure, UiDisclosureSummary } from "../components/ui/UiDisclosure";
 
 type Conversation = {
   id: string;
@@ -114,8 +115,13 @@ function decodeConversation(
   currentActorId: string | null,
 ) {
   const overview = asRecord(value);
+  const convRecord = asOptionalRecord(overview.conversation);
+  const conversationId =
+    readOptionalString(convRecord ?? overview, "conversation_id") ??
+    readOptionalString(overview, "conversation_id");
   const rawRecords = decodeRecordList(overview, ["messages"]);
   return {
+    conversationId,
     items: rawRecords.flatMap((record) => {
       const id = readOptionalString(record, "message_id");
       const authorRef = readOptionalString(record, "author")?.trim() || null;
@@ -261,12 +267,29 @@ function MissionMessageList({
     [currentActorId, sessionUserLabel],
   );
   const reading = useIpcRead(transport, "GetConversation", request, decodeMessages, attempt);
-  const nextCursor = reading.state === "ready" ? reading.data.nextCursor : null;
+  const conversationMismatch =
+    reading.state === "ready" &&
+    reading.data.conversationId !== null &&
+    reading.data.conversationId !== conversation.id;
+  const effectiveReading = useMemo(
+    () =>
+      conversationMismatch
+        ? ({
+            state: "error",
+            message: t("ui.spaces.MissionExchanges.fil_retourne_incoherent"),
+            code: "ConversationMismatch",
+            reasonCode: null,
+            retryClass: "never",
+          } as const)
+        : reading,
+    [conversationMismatch, reading],
+  );
+  const nextCursor = effectiveReading.state === "ready" ? effectiveReading.data.nextCursor : null;
 
   return (
     <>
       <QueryStateView
-        reading={reading}
+        reading={effectiveReading}
         emptyCheck={(data) => data.items.length === 0}
         emptyLabel={t("ui.spaces.MissionExchanges.ce_fil_ne_contient_encore_au_e30858")}
         errorLabel={t("ui.spaces.MissionExchanges.impossible_de_charger_ce_fil_cbf53b")}
@@ -280,10 +303,10 @@ function MissionMessageList({
                 <strong>{message.author}</strong>
                 <p>{message.body}</p>
                 {message.attachments.length > 0 ? (
-                  <details className="ovpt-disclosure space-muted">
-                    <summary data-testid="mission-exchanges-disclosure-references-du-message">
+                  <UiDisclosure className="ovpt-disclosure space-muted">
+                    <UiDisclosureSummary data-testid="mission-exchanges-disclosure-references-du-message">
                       {t("ui.spaces.MissionExchanges.references_du_message_8c26bc")}
-                    </summary>
+                    </UiDisclosureSummary>
                     <ul>
                       {message.attachments.map(({ target, kind }, index) => (
                         <li key={`${target}-${String(index)}`}>
@@ -291,15 +314,15 @@ function MissionMessageList({
                         </li>
                       ))}
                     </ul>
-                  </details>
+                  </UiDisclosure>
                 ) : null}
                 {message.visibleToN2 !== null || message.technicalAuthor ? (
-                  <details className="ovpt-disclosure space-muted">
-                    <summary data-testid="mission-exchanges-disclosure-details-du-message">
+                  <UiDisclosure className="ovpt-disclosure space-muted">
+                    <UiDisclosureSummary data-testid="mission-exchanges-disclosure-details-du-message">
                       {message.technicalAuthor
                         ? t("ui.spaces.MissionExchanges.details_du_message_0581ab")
                         : t("ui.spaces.MissionExchanges.visibilite_du_message_ee13ff")}
-                    </summary>
+                    </UiDisclosureSummary>
                     {message.visibleToN2 !== null ? (
                       <p>
                         {message.visibleToN2
@@ -313,7 +336,7 @@ function MissionMessageList({
                         <code>{message.technicalAuthor}</code>
                       </p>
                     ) : null}
-                  </details>
+                  </UiDisclosure>
                 ) : null}
               </li>
             ))}
@@ -553,6 +576,7 @@ export function MissionExchanges({
     needsDirectLookup &&
     directConvRead.state === "ready" &&
     directConvRead.data &&
+    directConvRead.data.id === requestedConversationId &&
     (!missionId || directConvRead.data.missionId === missionId)
       ? directConvRead.data
       : null;
@@ -573,8 +597,8 @@ export function MissionExchanges({
     needsDirectLookup &&
     directConvRead.state === "ready" &&
     directConvRead.data &&
-    missionId &&
-    directConvRead.data.missionId !== missionId,
+    ((missionId && directConvRead.data.missionId !== missionId) ||
+      directConvRead.data.id !== requestedConversationId),
   );
   const missingRequestedConversation =
     needsDirectLookup && directConvRead.state === "ready" && !directConvRead.data;
@@ -743,13 +767,13 @@ export function MissionExchanges({
         }
         return previous;
       });
-      if (submitted.opensConversation && submitted.missionId === missionId) {
+      if (submitted.opensConversation && submitted.missionId === missionId && newConversation) {
         pushUrlParamsState({ conversation: submitted.id, msgCursor: null });
         setSelection({ missionId, conversationId: submitted.id });
       }
     }
     setSubmitted(null);
-  }, [command.state, missionId, submitted]);
+  }, [command.state, missionId, newConversation, submitted]);
 
   function sendMessage() {
     if (!canSend || !projectId) return;
@@ -786,7 +810,7 @@ export function MissionExchanges({
           >
             {newConversation
               ? t("ui.spaces.MissionExchanges.choisir_un_fil_existant_f21b26")
-              : "Commencer un fil"}
+              : t("ui.spaces.MissionExchanges.commencer_un_fil")}
           </Button>
         ) : (
           <span
@@ -1035,15 +1059,15 @@ export function MissionExchanges({
               data-testid="mission-exchanges-input-message-humain"
             />
           </label>
-          <details
+          <UiDisclosure
             className="ovpt-disclosure space-muted"
             onToggle={(event) => {
               setShowReferences(event.currentTarget.open);
             }}
           >
-            <summary data-testid="mission-exchanges-disclosure-ajouter-une-reference">
+            <UiDisclosureSummary data-testid="mission-exchanges-disclosure-ajouter-une-reference">
               {t("ui.spaces.ChatSpace.ajouter_une_reference_ccaa72")}
-            </summary>
+            </UiDisclosureSummary>
             {references.state === "loading" ? (
               <p
                 role="status"
@@ -1123,7 +1147,7 @@ export function MissionExchanges({
                 ) : null}
               </div>
             ) : null}
-          </details>
+          </UiDisclosure>
           <div className="space-actions">
             <Button
               className="control-button control-button-primary"

@@ -352,6 +352,17 @@ fn t_f005_001_list_runs_dto_preserves_valid_page_boundaries() {
     replace(&mut first, "/revision", json!(0));
     let mut last = first.clone();
     replace(&mut last, "/revision", json!(9_007_199_254_740_991_u64));
+    let max_page: Vec<Value> = (1_u64..=100)
+        .map(|idx| {
+            let mut item = last.clone();
+            replace(
+                &mut item,
+                "/run_id",
+                json!(format!("00000000-0000-4000-8000-{idx:012x}")),
+            );
+            item
+        })
+        .collect();
 
     for (case, items, cursor) in [
         ("page de fin vide", json!([]), Value::Null),
@@ -359,7 +370,7 @@ fn t_f005_001_list_runs_dto_preserves_valid_page_boundaries() {
         ("curseur d'un octet", json!([first]), json!("_")),
         (
             "page de taille maximale",
-            json!(vec![last; 100]),
+            json!(max_page),
             json!("AZaz09-_".repeat(64)),
         ),
     ] {
